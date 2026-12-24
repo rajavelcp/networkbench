@@ -757,12 +757,14 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 
 - `tests/published-examples.test.ts` (2026-12-24, Rajavel's ask, as there is no lab) runs worked
   examples from Cisco's documents and RFCs, with the results they state, through the BGP, ACL and
-  remediation tools. AS numbers and public addresses are replaced as in the samples. Add one when a
+  remediation tools, and since 2026-12-25 the QoS analyzer, the OSPF explainer (RFC 2328's sample
+  AS, tables 12 and 13, whole) and the reference audit. AS numbers and public addresses are replaced as in the samples. Add one when a
   tool learns a rule from a document. It is a check against documents: never call it a device test.
 - When a published example contradicts itself or its own document, leave it out and tell Rajavel;
   do not bend a tool to match it. Known ones: RFC 6192 appendix A.1 has wrong wildcards for DNS, NTP,
   SSH and SNMP (IPv4), and the IOS "bestpath-reason" sample for 172.230.0.0/16 gives reasons its own
-  values do not support.
+  values do not support. The Catalyst 9300 QoS guide shows a parent class that shapes and also marks
+  over a child that queues, and says elsewhere that shaping is the only action allowed there.
 
 ## BGP route policy simulator
 
@@ -925,7 +927,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   a Nexus, with the other readings in the file's header. A line it does not read is named; a link
   or LSA it cannot read whole is left out with a limit, so the result says it may miss paths.
   Summary LSAs are read per area, external LSAs once, NSSA LSAs per area, with the P-bit from
-  "Type 7/5 translation" in Options (no Cisco sample shows an NSSA LSA: confirm on a device);
+  "Type 7/5 translation" in Options, clear when it says "No Type 7/5 translation" (Cisco document
+  212608 shows both);
   the summary table (no links) and OSPFv3 output are refused with what to paste instead. A
   round trip in the tests writes random databases in IOS's form and reads them back unchanged.
 - Page (milestone 3, built 2026-12-13, checked in a browser on 2026-12-18): the shared box
@@ -988,7 +991,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   the documents named in `cisco.ts`'s header (keep both true together):
   - IOS-XE: no keyword is match-all; `match [ip] dscp` up to eight values, any of them, `ip`
     for IPv4 only; `match precedence` on an IPv6 packet is "cannot tell" (undocumented);
-    `match not`, `match class-map` (a loop is refused), `match any`. An ACL used for
+    `match not`, `match class-map` or `match class`, as two guides write it (a loop is refused),
+    `match any`. An ACL used for
     classification counts its permit lines; one with a deny line is not modelled, as Cisco's
     documents differ (the Catalyst 9000 17 guide: deny not supported; the Catalyst 9400 16.6
     guide: a deny skips to the next ACL), and one with `log` is not modelled (unsupported).
@@ -1014,7 +1018,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   cover all of it. `analyze.ts` (tests in `tests/qos-analyze.test.ts`) reports a policy class
   that never matches, as earlier classes surely take all it may match ("covered", naming them)
   or it matches no packet ("empty", naming the line or the first pair of lines that cannot hold
-  together); a match line without which the class surely and maybe matches the same packets; a
+  together); a match line without which the class matches the same packets, whatever the lines that
+  cannot be read match (until 2026-12-25 two `match protocol` lines made each other "needless"); a
   child policy's class that no packet reaching its parent class can reach; references it cannot
   read (missing, near misses in case, another type, loops) and notes from Cisco's documents.
   A class that cannot tell never counts as taking traffic. Past `MAX_BOXES` a policy is "too
@@ -1120,8 +1125,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   (a name that exists as another kind of list), unused, and NX-OS VXLAN EVPN mappings (VLAN
   vn-segment, nve members, evpn vni, L3 VNI with associate-vrf). It never says what the router
   does with a missing object, only that it is missing.
+- Checked against about 6,500 example blocks of Cisco's IOS-XE and NX-OS guides on 2026-12-25. A
+  range or list on `member vni` counts as each VNI named elsewhere, and `vni N l3` needs no VLAN.
+  Free text (`description`, `remark`, a VLAN's `name`) names nothing.
 - Interfaces, VLANs and OSPF processes are never reported unused; NX-OS `default` and
-  `management` VRFs and VLAN 1 are built in; channel-group creates its port-channel.
+  `management` VRFs, VLAN 1 and Null0 are built in; channel-group creates its port-channel.
 - AAA, IKE and IPsec, Flexible NetFlow, time-range and interface template references were added on
   2026-12-24 (tests in `tests/config-login-crypto.test.ts`: one valid configuration with no finding,
   then each reference broken in turn). Not checked on a device. AAA servers, IKE profiles and

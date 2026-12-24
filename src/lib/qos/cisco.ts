@@ -16,7 +16,8 @@
 //     packets only, without it IPv4 and IPv6. "match [ip] precedence" the same way, except that
 //     no document says what precedence means for an IPv6 packet, so that is "cannot tell".
 //   - "match not" makes its one criterion "an unsuccessful match criterion".
-//   - "match class-map" nests one class in another.
+//   - "match class-map" nests one class in another. The MQC guide's and the Catalyst 9300 guide's
+//     examples write it "match class NAME", read the same way.
 //   - "match access-group {number | name NAME}". What a deny line means differs between the
 //     documents: the Catalyst 9000 guide (17) says deny-based classification is not supported,
 //     the Catalyst 9400 guide (16.6) that a matched deny skips to the next ACL. So an ACL with a
@@ -32,7 +33,8 @@
 //   - "The permit and deny ACL keywords are ignored in the matching": every line of an ACL is a
 //     match, and an explicit deny-all makes the ACL match all traffic.
 //   - "match [not] dscp", "match [not] precedence", "match [not] cos": comma lists, with ranges
-//     shown for precedence and CoS ("match cos 4,5-6"). No document shows a DSCP range, "match
+//     shown for precedence and CoS ("match cos 4,5-6"). "match access-group name", and "match
+//     access-list NAME" as the guide writes it for an ACL with a DSCP mask, name an ACL. No document shows a DSCP range, "match
 //     class-map", "match any", or "not" on an access-group, so those are not modelled.
 //
 // The rule throughout, as in the ACL analyzer: never guess. A match line that is not understood,
@@ -197,9 +199,10 @@ export function readMatch(node: ConfigLine, platform: Platform): MatchLine {
 		if (!nx && rest.length === 2 && isNumber(rest[1])) return { ...line, criterion: { kind: 'acl', name: rest[1], numbered: true } };
 		return unknown(`“${node.text}” is not an access-group match this tool reads: it takes “match access-group name NAME”${nx ? '' : ' or a number'}.`);
 	}
-	if (keyword === 'class-map') {
-		if (nx) return unknown('Cisco’s NX-OS QoS guide shows no “match class-map”, so the line is not modelled.');
-		if (rest.length !== 2) return unknown('“match class-map” takes one class-map name.');
+	if (nx && keyword === 'access-list' && rest.length === 2 && !not) return { ...line, criterion: { kind: 'acl', name: rest[1], numbered: false } };
+	if (keyword === 'class-map' || keyword === 'class') {
+		if (nx) return unknown(`Cisco’s NX-OS QoS guide shows no “match ${keyword}”, so the line is not modelled.`);
+		if (rest.length !== 2) return unknown(`“match ${keyword}” takes one class-map name.`);
 		return { ...line, criterion: { kind: 'class', name: rest[1] } };
 	}
 	if (keyword === 'any' && rest.length === 1) {
@@ -252,8 +255,10 @@ export function parseQos(text: string, choice: PlatformChoice = 'auto'): QosConf
 					if (rest[1]?.toLowerCase() !== 'qos') continue;
 					rest = rest.slice(2);
 				}
-				const direction = rest[0]?.toLowerCase();
-				if ((direction === 'input' || direction === 'output') && rest.length === 2)
+				// "in" and "out" as Cisco's guides shorten them.
+				const word = rest[0]?.toLowerCase();
+				const direction = word === 'in' || word === 'input' ? 'input' : word === 'out' || word === 'output' ? 'output' : null;
+				if (direction && rest.length === 2)
 					config.attachments.push({ line: child.line, text: child.text, interface: node.words.slice(1).join(' '), direction, policy: rest[1] });
 			}
 			continue;
@@ -284,7 +289,7 @@ export function parseQos(text: string, choice: PlatformChoice = 'auto'): QosConf
 			}
 			for (const child of node.children) {
 				if (child.lower[0] === 'match') map.matches.push(readMatch(child, platform));
-				else if (child.lower[0] !== 'description') config.skipped.push({ line: child.line, text: child.text, reason: 'Only match lines are read in a class-map.' });
+				else if (!['description', 'exit', 'end'].includes(child.lower[0])) config.skipped.push({ line: child.line, text: child.text, reason: 'Only match lines are read in a class-map.' });
 			}
 			continue;
 		}
@@ -305,6 +310,7 @@ export function parseQos(text: string, choice: PlatformChoice = 'auto'): QosConf
 				policy.classes.push(entry);
 			}
 			for (const line of child.children) {
+				if (line.lower[0] === 'exit' || line.lower[0] === 'end') continue;
 				if (line.lower[0] === 'service-policy') entry.child = line.words[line.words.length - 1];
 				else entry.actions.push(readAction(line, platform));
 			}

@@ -139,6 +139,10 @@ export interface Reference {
 	vrf?: string;
 	// The name as written, when it differs from the key.
 	display?: string;
+	// "vni 50001 l3" in a VRF: the L3 VNI that needs no VLAN.
+	noVlan?: boolean;
+	// The line lists VNIs in a range or list, and this is one of them.
+	inRange?: boolean;
 }
 
 export interface Use {
@@ -213,6 +217,21 @@ export function vlanList(text: string): string[] | null {
 	return out;
 }
 
+// The interface named at words[i], written as one word or two ("Ethernet1/1", "serial 0"); undefined
+// when it has no number, as every interface name does.
+function interfaceAt(words: string[], i: number): string | undefined {
+	const [name, next] = [words[i], words[i + 1]];
+	if (!name || /^\d/.test(name)) return undefined;
+	if (/\d/.test(name)) return name;
+	return next && /^\d/.test(next) && /^[a-z-]+$/i.test(name) ? `${name}${next}` : undefined;
+}
+
+// "2001001,2001007-2001010" as pairs of first and last, or null when it is not a list of numbers.
+function vniRanges(text: string): [number, number][] | null {
+	const parts = text.split(',').map((part) => /^(\d+)(?:-(\d+))?$/.exec(part));
+	return parts.every((m) => m !== null) ? parts.map((m) => [Number(m[1]), Number(m[2] ?? m[1])]) : null;
+}
+
 const isAddress = (s: string | undefined) => !!s && (/^\d+\.\d+\.\d+\.\d+$/.test(s) || s.includes(':'));
 
 // --- Reading
@@ -235,6 +254,11 @@ function scanLine(node: ConfigLine, out: Scan) {
 		const i = lower.indexOf(word, from);
 		return i < 0 ? undefined : words[i + 1];
 	};
+	const refInterface = (name: string | undefined) => {
+		if (name) ref('interface', interfaceName(name), { display: name });
+	};
+	// Free text, whose words name nothing.
+	if (lower[0] === 'description' || lower[0] === 'remark' || (lower[0] === 'name' && node.parent?.lower[0] === 'vlan')) return;
 	const v6 = lower[0] === 'ipv6' || !!ancestor(node, 'address-family', 'ipv6');
 
 	// Definitions at the top level.
@@ -266,8 +290,11 @@ function scanLine(node: ConfigLine, out: Scan) {
 		if (lower[0] === 'ip' && lower[1] === 'sla' && /^\d+$/.test(words[2] ?? '') && words.length === 3) return def('ip-sla', words[2]);
 		if (lower[0] === 'ip' && lower[1] === 'sla' && lower[2] === 'schedule') return ref('ip-sla', words[3]);
 		if (lower[0] === 'interface' && words.length >= 2) {
-			const name = interfaceName(words.slice(1).join(''));
-			def('interface', name, { display: words.slice(1).join('') });
+			// "interface Serial0/1.20 point-to-point", "interface Virtual-Template1 type tunnel": the words
+			// after the name are not part of it.
+			const display = interfaceAt(words, 1) ?? words.slice(1).join('');
+			const name = interfaceName(display);
+			def('interface', name, { display });
 			const svi = /^vlan(\d+)$/.exec(name);
 			if (svi) ref('vlan', svi[1], { soft: true });
 			return;
@@ -284,7 +311,7 @@ function scanLine(node: ConfigLine, out: Scan) {
 		if ((lower[0] === 'tacacs' || lower[0] === 'radius') && lower[1] === 'server' && words.length === 3) return def(`${lower[0]}-server` as Kind, words[2]);
 		if (lower[0] === 'aaa') {
 			if (lower[1] === 'group' && lower[2] === 'server') return def('aaa-group', words[4]);
-			if (lower[1] === 'authentication' && lower[2] === 'login' && words.length > 4 && !['default', 'console'].includes(lower[3])) def('login-list', words[3]);
+			if (lower[1] === 'authentication' && lower[2] === 'login' && words.length > 4 && lower[3] !== 'default') def('login-list', words[3]);
 			return serverGroups();
 		}
 		if (lower[0] === 'crypto') return cryptoLine();
@@ -318,7 +345,7 @@ function scanLine(node: ConfigLine, out: Scan) {
 		for (const v of vlanList(parent.words[1]) ?? []) def('vni', words[1], { vlan: v });
 		return;
 	}
-	if (parent && p0 === 'vrf' && parent.lower[1] === 'context' && lower[0] === 'vni') return ref('vni', words[1], { vrf: parent.words[2] });
+	if (parent && p0 === 'vrf' && parent.lower[1] === 'context' && lower[0] === 'vni') return ref('vni', words[1], { vrf: parent.words[2], noVlan: lower[2] === 'l3' });
 	if (parent && p0 === 'interface' && parent.lower[1]?.startsWith('nve') && lower[0] === 'member' && lower[1] === 'vni') return ref('vni', words[2]);
 	if (ancestor(node, 'evpn') && lower[0] === 'vni' && lower[2] === 'l2') return ref('vni', words[1]);
 	if (parent && p0 === 'object-group' && lower[0] === 'group-object') return ref('object-group', words[1]);
@@ -343,6 +370,11 @@ function scanLine(node: ConfigLine, out: Scan) {
 		if (a === 'ikev2' && b === 'policy' && lower[0] === 'proposal') return ref('ikev2-proposal', words[1]);
 		if (a === 'ikev2' && b === 'profile' && lower[0] === 'keyring') return lower[1] === 'aaa' ? undefined : ref('ikev2-keyring', lower[1] === 'local' ? words[2] : words[1]);
 		if (a === 'isakmp' && b === 'profile' && lower[0] === 'keyring') return ref('crypto-keyring', words[1]);
+		if (a === 'ikev2' && b === 'authorization') {
+			const v6Route = lower[3] === 'ipv6';
+			if (lower.slice(0, 3).join(' ') === 'route set access-list') return ref(v6Route ? 'acl6' : 'acl4', words[v6Route ? 4 : 3]);
+			if (lower[0] === 'ipv6' && lower[1] === 'subnet-acl') return ref('acl6', words[2]);
+		}
 		if (lower[0] === 'match' && lower[1] === 'fvrf' && lower[2] !== 'any') return ref('vrf', words[2]);
 		if (entry && lower[0] === 'match' && lower[1] === 'address' && words.length === 3) return ref(parent.lower[2] === 'ipv6' ? 'acl6' : 'acl4', words[2]);
 		if (lower[0] === 'set' && (entry || (a === 'ipsec' && b === 'profile'))) {
@@ -354,18 +386,29 @@ function scanLine(node: ConfigLine, out: Scan) {
 	if (p0 === 'line' && lower[0] === 'login' && lower[1] === 'authentication') return ref('login-list', words[2]);
 	if (lower[0] === 'ip' && lower[1] === 'http' && lower.includes('login-authentication')) return ref('login-list', after('login-authentication'));
 	if (parent && p0 === 'policy-map' && lower[0] === 'class') {
-		const name = words.at(-1);
+		// "class NAME", "class type inspect http NAME", and options after the name.
+		const option = lower.findIndex((w, i) => i > 1 && ['fragment', 'service-fragment', 'insert-before'].includes(w));
+		const name = words.at(option < 0 ? -1 : option - 1);
 		if (name && name.toLowerCase() !== 'class-default') ref('class-map', name);
 		return;
 	}
 	if (parent && p0 === 'class' && ancestor(node, 'policy-map') && lower[0] === 'service-policy') return ref('policy-map', words.at(-1));
-	if (parent && p0 === 'class-map' && lower[0] === 'match' && lower[1] === 'access-group') {
-		return lower[2] === 'name' ? ref(['acl4', 'acl6'], words[3]) : ref('acl4', words[2]);
+	// The class-maps of a color-aware policer.
+	if (ancestor(node, 'policy-map') && (lower.includes('conform-color') || lower.includes('exceed-color'))) {
+		ref('class-map', after('conform-color'));
+		return ref('class-map', after('exceed-color'));
+	}
+	if (parent && p0 === 'class-map' && lower[0] === 'match') {
+		const at = lower[1] === 'not' ? 2 : 1;
+		if (lower[at] === 'access-group') return lower[at + 1] === 'name' ? ref(['acl4', 'acl6'], words[at + 2]) : ref('acl4', words[at + 1]);
+		// Cisco's guides write it both ways.
+		if (lower[at] === 'class-map' || lower[at] === 'class') return ref('class-map', words[at + 1]);
 	}
 
 	// route-map match and set lines.
 	if (parent && p0 === 'route-map' && (lower[0] === 'match' || lower[0] === 'set')) {
 		const rest = (from: number) => words.slice(from).filter((w) => w.toLowerCase() !== 'exact-match');
+		const interfaces = (from: number) => words.forEach((_, i) => i >= from && refInterface(interfaceAt(words, i)));
 		const head = lower.slice(1, 4).join(' ');
 		if (lower[0] === 'match') {
 			for (const [prefix, kind] of [
@@ -381,13 +424,18 @@ function scanLine(node: ConfigLine, out: Scan) {
 			if (lower[1] === 'ip' && (lower[2] === 'address' || lower[2] === 'next-hop')) return rest(3).forEach((n) => ref('acl4', n));
 			if (lower[1] === 'ipv6' && (lower[2] === 'address' || lower[2] === 'next-hop')) return rest(3).forEach((n) => ref('acl6', n));
 			if (lower[1] === 'as-path') return rest(2).forEach((n) => ref('as-path', n));
-			if (lower[1] === 'community') return rest(2).forEach((n) => ref('community-list', n));
-			if (lower[1] === 'interface') return rest(2).forEach((n) => ref('interface', interfaceName(n), { display: n }));
+			if (lower[1] === 'community') return rest(2).filter((n, i) => !(i > 0 && n.toLowerCase() === 'exact')).forEach((n) => ref('community-list', n));
+			if (lower[1] === 'interface') return interfaces(2);
+			if (lower[1] === 'track') return ref('track', words[2]);
 			return;
 		}
 		if (lower[1] === 'comm-list') return ref('community-list', words[2]);
-		if (lower[1] === 'vrf') return ref('vrf', words[2]);
-		if (lower[1] === 'interface') return words.slice(2).forEach((n) => ref('interface', interfaceName(n), { display: n }));
+		if (lower[1] === 'interface') return interfaces(2);
+		// "set vrf NAME", "set ip vrf NAME next-hop verify-availability ADDRESS 1 track 1".
+		if (['vrf', 'ip', 'ipv6'].includes(lower[1])) {
+			ref('vrf', after('vrf'));
+			if (lower.includes('verify-availability')) ref('track', after('track'));
+		}
 		return;
 	}
 
@@ -399,6 +447,7 @@ function scanLine(node: ConfigLine, out: Scan) {
 	if (p0 === 'interface' && lower[0] === 'crypto' && lower[1] === 'map') return ref('crypto-map', words[2]);
 	if (p0 === 'interface' && lower[0] === 'source' && lower[1] === 'template') return ref('template', words[2]);
 	if (lower[0] === 'tunnel' && lower[1] === 'protection' && lower[2] === 'ipsec' && lower[3] === 'profile') return ref('ipsec-profile', words[4]);
+	if (lower[0] === 'tunnel' && lower[1] === 'protection' && lower[2] === 'ipsec' && lower[3] === 'policy') return ref(lower[4] === 'ipv6' ? 'acl6' : 'acl4', words[5]);
 	if (lower[0] === 'tunnel' && lower[1] === 'source' && lower[2] !== 'dynamic' && !isAddress(words[2])) {
 		const name = words.slice(2).join('');
 		return ref('interface', interfaceName(name), { display: name });
@@ -434,38 +483,55 @@ function scanLine(node: ConfigLine, out: Scan) {
 		if (lower[0] === 'template' && lower[1] === 'peer') return def('peer-template', words[2]);
 		if (lower[0] === 'template' && lower[1] === 'peer-session') return def('peer-session', words[2]);
 		if (lower[0] === 'template' && lower[1] === 'peer-policy') return def('peer-policy', words[2]);
-		if (lower[0] === 'inherit' && lower[1] === 'peer') return ref('peer-template', words[2]);
-		if (lower[0] === 'inherit' && lower[1] === 'peer-session') return ref('peer-session', words[2]);
-		if (lower[0] === 'inherit' && lower[1] === 'peer-policy') return ref('peer-policy', words[2]);
+		if (lower[0] === 'bgp' && lower[1] === 'listen') return ref('peer-group', after('peer-group'));
+		// "inherit peer-session NAME", or "neighbor ADDRESS inherit peer-session NAME" on IOS-XE.
+		const inherit = lower[0] === 'neighbor' ? 2 : 0;
+		if (lower[inherit] === 'inherit') {
+			const kind = ({ peer: 'peer-template', 'peer-session': 'peer-session', 'peer-policy': 'peer-policy' } as const)[lower[inherit + 1]];
+			if (kind) return ref(kind, words[inherit + 2]);
+		}
 	}
 
 	// Anywhere else: references by keyword.
+	const leak = lower[0] === 'import' || lower[0] === 'export';
 	for (let i = 0; i < lower.length - 1; i++) {
 		const w = lower[i];
 		const next = words[i + 1];
-		if (w === 'route-map' || ['advertise-map', 'exist-map', 'non-exist-map', 'suppress-map', 'unsuppress-map', 'inject-map', 'attribute-map', 'table-map'].includes(w)) ref('route-map', next);
-		else if (w === 'map' && (lower[i - 1] === 'import' || lower[i - 1] === 'export' || lower[i - 2] === 'import' || lower[i - 2] === 'export')) ref('route-map', next);
+		// "neighbor ADDRESS description ...": the rest is free text.
+		if (w === 'description') return;
+		if (w === 'route-map') {
+			// "bgp route-map priority" is an option, not a name.
+			if (lower[0] !== 'bgp' || next.toLowerCase() !== 'priority') ref('route-map', next);
+		} else if (['advertise-map', 'exist-map', 'non-exist-map', 'suppress-map', 'unsuppress-map', 'inject-map', 'attribute-map', 'table-map'].includes(w)) {
+			// At the top level, "table-map NAME" defines a QoS table map.
+			if (!top) ref('route-map', next);
+		} else if (w === 'map' && leak) ref('route-map', next);
 		else if (w === 'prefix-list') ref(v6 ? 'prefix6' : 'prefix4', next);
-		else if (w === 'prefix' && lower[i - 1] === 'distribute-list') ref(v6 ? 'prefix6' : 'prefix4', next);
+		else if ((w === 'prefix' || w === 'gateway') && lower.slice(0, i).includes('distribute-list')) ref(v6 ? 'prefix6' : 'prefix4', next);
 		else if (w === 'filter-list') {
+			// "area 1 filter-list route-map NAME in" on NX-OS: the next word is read on its own.
+			if (next.toLowerCase() === 'route-map') continue;
 			if (next.toLowerCase() === 'prefix') ref(v6 ? 'prefix6' : 'prefix4', words[i + 2]);
 			else ref('as-path', next);
 			i++;
-		} else if (w === 'distribute-list' && !['prefix', 'prefix-list', 'route-map', 'gateway'].includes(next.toLowerCase())) ref(v6 ? 'acl6' : 'acl4', next);
+		} else if (w === 'distribute-list' && !['prefix', 'prefix-list', 'route-map', 'gateway', 'eigrp'].includes(next.toLowerCase())) ref(v6 ? 'acl6' : 'acl4', next);
+		else if (w === 'service-policy') return ref('policy-map', words.at(-1));
 		else if (w === 'use-vrf') ref('vrf', next);
 		else if (w === 'vrf' && lower[i - 1] !== 'limit-resource') {
 			const n = next.toLowerCase();
-			if (n === 'forwarding' || n === 'member') ref('vrf', words[i + 2]);
+			// Words that stand for the global table, or for every VRF, on these lines.
+			const keyword = (n === 'global' && ['redistribute', 'route-replicate'].includes(lower[0])) || (leak && ['map', 'advertise-vpn', 'allow-vpn'].includes(n));
+			if (keyword) continue;
+			if (n === 'forwarding' || n === 'member' || n === 'receive') ref('vrf', words[i + 2]);
 			else if (!['definition', 'context', 'select', 'auto', 'upgrade-cli', 'mgmt', 'all'].includes(n)) ref('vrf', next);
 			i++;
 		} else if (w === 'source-interface' || w === 'update-source' || w === 'unnumbered') {
-			let n = next;
-			if (['traps', 'informs'].includes(n.toLowerCase())) n = words[i + 2];
-			if (n && words[i + 2] && /^\d/.test(words[i + 2]) && /^[a-z-]+$/i.test(n)) n = `${n}${words[i + 2]}`;
-			if (n) ref('interface', interfaceName(n), { display: n });
-		} else if (w === 'interface' && i > 0 && lower[0] !== 'match') ref('interface', interfaceName(next), { display: next });
+			refInterface(interfaceAt(words, ['traps', 'informs'].includes(next.toLowerCase()) ? i + 2 : i + 1));
+		} else if (w === 'interface' && i > 0 && lower[0] !== 'match') refInterface(interfaceAt(words, i + 1));
 		else if (w === 'key-chain') ref('key-chain', lower[i + 1] === 'eigrp' ? words[i + 3] : next);
-		else if (w === 'track' && /^\d+$/.test(next) && (i > 0 || !top)) ref('track', next);
+		else if ((w === 'track' && (i > 0 || !top)) || w === 'object-track' || w === 'track-object') {
+			if (/^\d+$/.test(next)) ref('track', next);
+		}
 	}
 }
 
@@ -495,7 +561,7 @@ const ACL_WORDS = ['access-list', 'access-group', 'access-class', 'list', 'acl',
 const NUMBER_CONTEXT: Partial<Record<Kind, Set<string>>> = {
 	acl4: new Set(ACL_WORDS),
 	acl6: new Set(ACL_WORDS),
-	track: new Set(['track', 'object']),
+	track: new Set(['track', 'object', 'object-track', 'track-object']),
 	'ip-sla': new Set(['sla', 'schedule']),
 	'as-path': new Set(['filter-list', 'as-path']),
 	'community-list': new Set(['community', 'community-list']),
@@ -531,9 +597,13 @@ export function audit(text: string, platformChoice: PlatformChoice = 'auto'): Au
 	}
 
 	// Things that exist without a line defining them.
-	const builtin = new Set<string>([keyOf('vlan', '1')]);
+	const builtin = new Set<string>([keyOf('vlan', '1'), keyOf('interface', 'null0')]);
 	for (const kind of ['login-list', 'ikev2-proposal', 'ikev2-profile', 'transform-set', 'ipsec-profile'] as const) builtin.add(keyOf(kind, 'default'));
-	if (platform === 'nxos') for (const v of ['default', 'management']) builtin.add(keyOf('vrf', v));
+	if (platform === 'nxos') {
+		for (const v of ['default', 'management']) builtin.add(keyOf('vrf', v));
+		// "aaa authentication login console" is the console's own list there; on IOS-XE it is a name.
+		builtin.add(keyOf('login-list', 'console'));
+	}
 
 	const objects = new Map<string, ConfigObject>();
 	const vniDefs = new Map<string, Definition[]>();
@@ -568,9 +638,20 @@ export function audit(text: string, platformChoice: PlatformChoice = 'auto'): Au
 	}
 
 	const vniRefs: Reference[] = [];
+	const vniNames = new Set([...vniDefs.keys(), ...scan.refs.filter((r) => r.kinds[0] === 'vni').map((r) => r.name)]);
 	for (const r of scan.refs) {
 		if (r.kinds[0] === 'vni') {
-			vniRefs.push(r);
+			// A range or list of VNIs is a reference to each VNI in it that the configuration names.
+			const ranges = /[-,]/.test(r.name) ? vniRanges(r.name) : null;
+			if (!ranges) {
+				vniRefs.push(r);
+				continue;
+			}
+			const named = [...vniNames].filter((n) => /^\d+$/.test(n) && ranges.some(([lo, hi]) => Number(n) >= lo && Number(n) <= hi));
+			vniRefs.push(...named.map((name) => ({ ...r, name, inRange: true })));
+			const vrfs = scan.refs.filter((x) => x.noVlan && named.includes(x.name));
+			if (!named.some((n) => vniDefs.has(n)) && !vrfs.length)
+				findings.push({ level: 'warning', type: 'vxlan', kind: 'vni', name: r.name, line: r.line, text: r.text, message: `No VLAN is mapped to any of the VNIs ${r.name} with vn-segment.` });
 			continue;
 		}
 		const found = r.kinds.map((k) => objects.get(keyOf(k, r.name))).find(Boolean);
@@ -621,12 +702,14 @@ export function audit(text: string, platformChoice: PlatformChoice = 'auto'): Au
 }
 
 // VXLAN EVPN on NX-OS: a VLAN maps to a VNI with vn-segment; a VRF names its L3 VNI with vni,
-// which also needs a VLAN mapped to it; nve1 lists each VNI as a member, the L3 VNIs with
-// associate-vrf; evpn lists the L2 VNIs.
+// which also needs a VLAN mapped to it unless the line ends in l3; nve1 lists each VNI as a member,
+// the L3 VNIs with associate-vrf, one at a time or as a range; evpn lists the L2 VNIs. Of a range,
+// only the VNIs named elsewhere are checked, as a range may leave room for VNIs to come.
 function vxlan(tree: ConfigLine[], defs: Map<string, Definition[]>, refs: Reference[], objects: Map<string, ConfigObject>): AuditFinding[] {
 	const out: AuditFinding[] = [];
 	const add = (level: AuditFinding['level'], name: string, line: number, text: string, message: string) => out.push({ level, type: 'vxlan', kind: 'vni', name, line, text, message });
 	const l3 = new Set(refs.filter((r) => /^vni\s/i.test(r.text) && !/\sl2$/i.test(r.text)).map((r) => r.name));
+	const noVlan = new Set(refs.filter((r) => r.noVlan).map((r) => r.name));
 	const inNve = new Set<string>();
 	const inEvpn = new Set<string>();
 	let hasEvpnVnis = false;
@@ -640,7 +723,7 @@ function vxlan(tree: ConfigLine[], defs: Map<string, Definition[]>, refs: Refere
 		if (lower.startsWith('member vni')) {
 			inNve.add(r.name);
 			const associate = /\sassociate-vrf\b/.test(lower);
-			if (!vlan) add('bad', r.name, r.line, r.text, `No VLAN is mapped to VNI ${r.name} with vn-segment.`);
+			if (!vlan && !r.inRange && !noVlan.has(r.name)) add('bad', r.name, r.line, r.text, `No VLAN is mapped to VNI ${r.name} with vn-segment.`);
 			const owner = refs.find((x) => x.vrf && x.name === r.name)?.vrf;
 			if (associate && owner) objects.get(keyOf('vrf', owner))?.uses.push({ line: r.line, text: r.text, owner: undefined });
 			if (associate && !l3.has(r.name)) add('bad', r.name, r.line, r.text, `VNI ${r.name} is a member with associate-vrf, but no VRF uses it as its L3 VNI (vrf context … vni ${r.name}).`);
@@ -650,7 +733,7 @@ function vxlan(tree: ConfigLine[], defs: Map<string, Definition[]>, refs: Refere
 			hasEvpnVnis = true;
 			if (!vlan) add('bad', r.name, r.line, r.text, `No VLAN is mapped to VNI ${r.name} with vn-segment.`);
 			if (l3.has(r.name)) add('bad', r.name, r.line, r.text, `VNI ${r.name} is a VRF's L3 VNI, not an L2 VNI.`);
-		} else if (!vlan) {
+		} else if (!vlan && !r.noVlan) {
 			add('bad', r.name, r.line, r.text, `The VRF's L3 VNI ${r.name} needs a VLAN mapped to it with vn-segment.`);
 		}
 	}

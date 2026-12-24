@@ -40,7 +40,8 @@ import Tool from '../../layouts/Tool.astro';
 				<strong>Matches nothing</strong>: no packet can meet the class-map at all, usually a
 				<code>match-all</code> with two lines that cannot both hold, such as two DSCP values.
 				<strong>Changes nothing</strong> (counted as needless lines): a match line without which its
-				class-map matches exactly the same packets. <strong>Out of reach</strong>: a class of a child policy that no packet reaching
+				class-map matches exactly the same packets, whatever a line the tool cannot read
+				(<code>match protocol</code>, say) matches. <strong>Out of reach</strong>: a class of a child policy that no packet reaching
 				its parent class can get to.
 			</p>
 			<p>
@@ -66,7 +67,7 @@ import Tool from '../../layouts/Tool.astro';
 				<li>
 					Router (ISR, ASR): Cisco’s IOS XE 17 guides to QoS scheduling, hierarchical scheduling and
 					low latency queueing with priority percentage. Bandwidth in one unit per policy, priority
-					and bandwidth percent up to 99, bandwidth remaining percent up to 100, minimum bandwidth only
+					and bandwidth percent together up to 99, bandwidth remaining percent up to 100, minimum bandwidth only
 					in a class with no queuing child, three levels at most.
 				</li>
 				<li>

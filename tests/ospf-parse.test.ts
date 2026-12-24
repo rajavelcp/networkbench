@@ -447,7 +447,7 @@ function writeIos(db: Database, area: string): string {
 	const externals = (title: string, list: ExternalLsa[]) => {
 		out.push(`                ${title}`, '');
 		for (const x of list) {
-			out.push(`  LS age: ${x.age ?? 0}`, `  Options: (No TOS-capability${x.translate ? ', Type 7/5 translation' : ''}, DC)`, '  LS Type: AS External Link', `  Link State ID: ${idText(x.network)} (External Network Number )`, `  Advertising Router: ${idText(x.adv)}`, '  LS Seq Number: 80000001', '  Checksum: 0xC3A', '  Length: 36', `  Network Mask: ${maskText(x.length)}`);
+			out.push(`  LS age: ${x.age ?? 0}`, `  Options: (No TOS-capability${x.translate ? ', Type 7/5 translation' : x.translate === false ? ', No Type 7/5 translation' : ''}, DC)`, '  LS Type: AS External Link', `  Link State ID: ${idText(x.network)} (External Network Number )`, `  Advertising Router: ${idText(x.adv)}`, '  LS Seq Number: 80000001', '  Checksum: 0xC3A', '  Length: 36', `  Network Mask: ${maskText(x.length)}`);
 			out.push(`        Metric Type: ${x.type} (${x.type === 1 ? 'Comparable directly to link state metric' : 'Larger than any link state path'})`, '        TOS: 0', `        Metric: ${x.metric}`, `        Forward Address: ${idText(x.forward)}`, `        External Route Tag: ${x.tag}`, '');
 		}
 	};
@@ -524,4 +524,17 @@ describe('parseDatabase: round trip', () => {
 			expect(parsed.externals).toEqual(externals);
 		}
 	});
+});
+
+it('reads what Cisco’s documents print around the LSAs', () => {
+	// "Router with id(X)" is the IOS command reference's; the comments, the prompt and the translator
+	// line are from documents 47866, 25493 and 212608.
+	const text = IOS.replace('OSPF Router with ID (192.0.2.1)', 'OSPF Router with id(192.0.2.1)').replace(
+		'  LS Seq Number: 80000006',
+		'!--- This is the router ID of the router that created this LSA.\n  LS Seq Number: 80000006\n  Unconditional NSSA translator',
+	);
+	const parsed = parseDatabase(`${text}\nR1#\nSW1(5)#`);
+	expect(parsed.routerId).toBe(ip('192.0.2.1'));
+	expect(parsed.notes).toEqual(parseDatabase(IOS).notes);
+	expect(parsed.areas).toEqual(parseDatabase(IOS).areas);
 });
