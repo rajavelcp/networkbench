@@ -1,0 +1,276 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Config sanitizer"
+	tabTitle="Cisco config sanitizer"
+	description="Remove passwords and keys from a Cisco IOS-XE or NX-OS configuration, and replace its names and addresses, before you share it. Runs in your browser."
+>
+	<p class="lead">
+		Paste a Cisco IOS-XE or NX-OS configuration before you share it. Passwords and keys are removed,
+		and names, addresses and AS numbers are replaced the same way on every line, so the configuration
+		can still be followed. Read the output before you send it: no tool can promise that nothing is left.
+	</p>
+
+	<ConfigInput placeholder="Paste a running-config, or drop a file here" platform={false}>
+		<fieldset class="group">
+			<legend>Also replace or remove</legend>
+			<div class="fields">
+				<label class="check"><input type="checkbox" id="names" checked /> Names</label>
+				<label class="check"><input type="checkbox" id="addresses" checked /> Addresses and AS numbers</label>
+				<label class="check"><input type="checkbox" id="text" checked /> Descriptions and remarks</label>
+			</div>
+		</fieldset>
+		<label class="field own">
+			<span>Your own words to hide</span>
+			<input type="text" id="hide" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Company, city, project" aria-describedby="hide-hint" />
+			<small id="hide-hint">Separated by commas. Hidden wherever they appear, in capitals or not.</small>
+		</label>
+	</ConfigInput>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>What it replaces, and what can still get through</summary>
+		<div class="ref-body">
+			<h2>How it decides</h2>
+			<p>
+				It does not only search for lines known to hold a password. A word stays only when it is a
+				Cisco command word the tool knows, a number, a mask or an interface name. Every other word is
+				replaced. A word that no rule explains is listed under “Check these”, where you can keep it if
+				it is only a command the tool does not know.
+			</p>
+			<h2>What it replaces</h2>
+			<p>
+				<strong>Secrets</strong> are always removed and read <code>&lt;removed&gt;</code>: passwords of
+				every type, also encrypted ones, since type 7 can be turned back in seconds and the hashes can be
+				guessed at; SNMP communities, SNMPv3 keys and engine IDs; RADIUS, TACACS+, routing protocol, NTP and VPN
+				keys; key chains, certificates, public keys and long hexadecimal strings. The encryption type in
+				front of a secret stays. When a line has a word such as <code>password</code> and no rule knows
+				the command, everything after that word is removed.
+			</p>
+			<p>
+				<strong>Names</strong> of devices, users, ACLs, route-maps, VRFs and other objects get a plain
+				name such as <code>ACL-1</code>, the same on every line. Names that differ only in capitals still
+				differ only in capitals. Names that come with the device, such as <code>class-default</code>, stay.
+			</p>
+			<p>
+				<strong>Addresses</strong> are changed at random, and two addresses in one subnet stay in one
+				subnet. Private addresses stay in their own private block. Public IPv4 addresses move to
+				240.0.0.0/4 and public IPv6 addresses to 3fff::/20, so none points at a real network. A router does
+				not accept 240.0.0.0/4 on an interface, so the output is for reading, not for loading. The last
+				octet stays, and so does a short IPv6 interface ID. Loopback, link-local
+				<code>169.254.0.0/16</code>, multicast and documentation addresses stay. Public AS numbers get one
+				from the documentation ranges, and MAC addresses and IS-IS system IDs get a made-up one.
+			</p>
+			<p>
+				<strong>Text</strong>: banners, comments, and the SNMP contact and location are always removed.
+				Descriptions and remarks are removed unless you keep them. If you keep them, only the secrets,
+				names and addresses the tool found elsewhere are taken out of them, so read them well.
+			</p>
+			<h2>What can still get through</h2>
+			<p>
+				A secret that is only digits, or that is itself a command word, in a command the tool does not
+				know. Numbers stay in general: VLANs, VNIs, private AS numbers, route-distinguisher values, times,
+				model numbers and software versions. So does the shape of the network, which someone who knows it
+				may recognize. If a password has been in a file you already sent, change it on the device; hiding it now
+				does not help.
+			</p>
+			<p>
+				A range of addresses that crosses a /24, and a wildcard mask with gaps in it, may cover other
+				addresses afterwards. With more than 15 public /8 blocks in one paste, short public prefixes may too;
+				the tool then says so.
+			</p>
+			<h2>More than one device</h2>
+			<p>
+				Paste the configurations together, one after the other, to give them the same replacements. The
+				random choices are kept in this page’s memory only, and a reload makes new ones.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
+		on this device or put in the address bar, and neither are your own words to hide.
+	</p>
+</Tool>
+
+<script>
+	import { configBox } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, make } from '../../lib/dom';
+	import { pluralCount } from '../../lib/format';
+	import { sanitizeRunner } from '../../lib/sanitize/client';
+	import { SANITIZE_SAMPLES } from '../../lib/sanitize/examples';
+	import type { Sanitized } from '../../lib/sanitize/sanitize';
+	import { resultOf } from '../../lib/worker-client';
+	import { checksSection, outputSection, summary } from '../../ui/sanitize/result';
+
+	const results = $('#results');
+	const boxes = { names: $<HTMLInputElement>('#names'), addresses: $<HTMLInputElement>('#addresses'), text: $<HTMLInputElement>('#text') };
+	const hide = $<HTMLInputElement>('#hide');
+	// Words the visitor chose to keep, for this paste only.
+	const keep = new Set<string>();
+	const run = sanitizeRunner();
+	const { box: config, outcome, openLinked } = configBox({
+		samples: SANITIZE_SAMPLES,
+		result: '#results',
+		replaced: () => {
+			keep.clear();
+			update();
+		},
+		typed: () => updateLater(),
+		refused: (message) => fail(message),
+	});
+	const updateLater = debounce(update, 300);
+
+	function fail(message: string) {
+		results.replaceChildren(make('p', 'note bad', message));
+		outcome.say('Not sanitized.');
+	}
+
+	async function update() {
+		const text = config.value;
+		if (!text.trim()) {
+			keep.clear();
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const options = { names: boxes.names.checked, addresses: boxes.addresses.checked, text: boxes.text.checked, keep: [...keep], hide: hide.value.split(',') };
+		const result = resultOf(await run.run({ text, options }), 'sanitized', {
+			timeout: 'Sanitizing took too long and was stopped. Nothing was changed.',
+			failed: 'The configuration could not be sanitized.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') return fail(result);
+		show(result.result);
+	}
+
+	// The button for a word is drawn again after a click, so the focus goes to the new one.
+	async function choose(word: string, kept: boolean) {
+		if (kept) keep.add(word);
+		else keep.delete(word);
+		await update();
+		[...results.querySelectorAll<HTMLButtonElement>('[data-word]')].find((b) => b.dataset.word === word)?.focus({ preventScroll: true });
+	}
+
+	function show(result: Sanitized) {
+		const scrolled = results.querySelector('.sanitized')?.scrollTop ?? 0;
+		results.replaceChildren(
+			summary(result),
+			make('p', 'note warn', 'This tool cannot know that the output is safe to share. Go through the list, then read the output once yourself.'),
+			checksSection(result.checks, { keep: (word) => choose(word, true), hide: (word) => choose(word, false) }),
+			outputSection(result),
+		);
+		results.querySelector('.sanitized')!.scrollTop = scrolled;
+		const { secrets } = result.counts;
+		outcome.say(`${pluralCount(secrets, 'secret')} removed. ${result.checks.length ? `${pluralCount(result.checks.length, 'thing')} to check.` : 'Read the output before you share it.'}`);
+	}
+
+	for (const box of Object.values(boxes)) box.addEventListener('change', update);
+	hide.addEventListener('input', updateLater);
+	openLinked();
+</script>
+
+<style>
+	.group {
+		align-self: start;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.own {
+		align-self: start;
+		flex: 1 1 18rem;
+	}
+	.results :global(.stats + .note) {
+		margin-top: 1rem;
+	}
+	.results :global(.block) {
+		margin-top: 2rem;
+	}
+	.results :global(.block h2) {
+		margin: 0 0 0.8rem;
+		font-size: 1.05rem;
+	}
+	.results :global(.head-row h2) {
+		margin: 0;
+	}
+	.results :global(.buttons) {
+		display: flex;
+		gap: 0.5rem;
+	}
+	.results :global(.checks td.num) {
+		width: 7rem;
+		color: var(--muted);
+	}
+	.results :global(.checks td) {
+		overflow-wrap: anywhere;
+	}
+	.results :global(.checks td.act) {
+		width: 6rem;
+		text-align: right;
+		white-space: nowrap;
+	}
+	.results :global(.sanitized) {
+		max-height: 40rem;
+		padding-left: 0;
+	}
+	.results :global(.sanitized .line::before) {
+		content: attr(data-line);
+		display: inline-block;
+		width: 3.2rem;
+		margin-right: 0.9rem;
+		color: var(--faint);
+		text-align: right;
+		user-select: none;
+	}
+	.results :global(.sanitized mark) {
+		border-radius: 2px;
+		background: color-mix(in srgb, var(--led) 18%, transparent);
+		color: inherit;
+	}
+	.results :global(.sanitized mark.secret) {
+		background: color-mix(in srgb, var(--tint-bad) 20%, transparent);
+	}
+	.results :global(.sanitized mark.word) {
+		background: color-mix(in srgb, var(--tint-warn) 28%, transparent);
+	}
+
+	@media (max-width: 700px) {
+		.results :global(.checks thead) {
+			display: none;
+		}
+		.results :global(.checks tr) {
+			display: grid;
+			grid-template-columns: 1fr auto;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.checks td) {
+			border-bottom: none;
+		}
+		.results :global(.checks td.num) {
+			width: auto;
+			padding-bottom: 0;
+			text-align: left;
+		}
+		.results :global(.checks td.num:not(:empty)::before) {
+			content: 'Line ';
+		}
+		.results :global(.checks td.act) {
+			width: auto;
+			grid-area: 1 / 2;
+		}
+		.results :global(.checks td:nth-child(2)) {
+			grid-column: 1 / -1;
+			padding-left: 0;
+		}
+		.results :global(.sanitized .line::before) {
+			width: 2rem;
+			margin-right: 0.6rem;
+		}
+	}
+</style>

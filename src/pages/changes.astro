@@ -13,6 +13,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-25',
+				html: 'New tool: the <a href="/tools/config-sanitizer/">config sanitizer</a>. It removes passwords and keys from a Cisco IOS-XE or NX-OS configuration and replaces its names, addresses and AS numbers the same way on every line, so you can share it. Any word it does not know is replaced and listed for you to check. It cannot promise that nothing is left, so read the output before you send it. I have not checked it on a device.',
+			},
+			{
+				date: '2026-12-25',
 				corrected: true,
 				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> called match lines needless when it could not read them. In a class-map with two or more lines such as <code>match protocol</code> or <code>match qos-group</code>, it said each of them “changes nothing”. If you removed a line because of that, put it back. It now says so only when the other lines settle it whatever the unread ones match.',
 			},
