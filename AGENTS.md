@@ -1181,6 +1181,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   its other lines, also under address families, are not sent, and what the intended configuration keeps is
   set again, with a warning. A VRF's neighbors are its own. What `no neighbor G remote-as` does to a peer
   group is not in the reference, so a group goes only with its own line. Read, not checked on a device.
+- `no neighbor X activate` on IOS is marked, with a warning (2026-12-24, issue 1). The same reference says it
+  removes the neighbor's configuration inside and outside the address family. Its example shows that for a
+  neighbor of a VRF, where activating again brings back `remote-as` and `version` but not `weight` and
+  `prefix-list`; a neighbor outside a VRF stays in the same example. What is left is not known, so nothing
+  is set again. No warning for a neighbor the commands create or set again (`warnDeactivated`).
 - Order: features and definitions are added before the sections using them and removed after.
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a

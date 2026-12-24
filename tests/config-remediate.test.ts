@@ -104,6 +104,42 @@ describe('sections', () => {
 		expect(r.warnings).toEqual(['In router bgp 65000, "no neighbor 192.0.2.1 peer-group G" removes all the configuration of neighbor 192.0.2.1; the commands set it again after. Its BGP session goes down in between.']);
 	});
 
+	// Cisco's BGP command reference, "neighbor activate": the "no" form removes the neighbor's other lines too,
+	// shown for a neighbor of a VRF; the global neighbor in the same example stays.
+	it('warns that "no neighbor X activate" may remove the neighbor', () => {
+		const vrf = (state: string) => `router bgp 64496\n address-family ipv4 vrf vrf1\n  redistribute connected\n  neighbor 192.168.1.4 remote-as 100${state}\n  neighbor 192.168.1.4 weight 200`;
+		for (const off of ['', '\n  no neighbor 192.168.1.4 activate']) {
+			const r = remediate(vrf('\n  neighbor 192.168.1.4 activate'), vrf(off), 'ios');
+			expect(r.text).toBe('router bgp 64496\n address-family ipv4 vrf vrf1\n  no neighbor 192.168.1.4 activate');
+			expect(r.blocks[0].lines[0].note).toEqual({ level: 'warning', message: 'This may remove other configuration of neighbor 192.168.1.4 too.' });
+			expect(r.warnings).toHaveLength(1);
+			expect(r.warnings[0]).toContain('did not bring back its weight and prefix-list');
+		}
+
+		const global = (...states: string[]) => `router bgp 64496\n neighbor 10.0.0.1 remote-as 64497\n neighbor 10.0.0.2 remote-as 64497\n address-family vpnv4\n  bgp nexthop trigger delay 5${states.map((s) => `\n  ${s}`).join('')}`;
+		const r = remediate(global('neighbor 10.0.0.1 activate', 'neighbor 10.0.0.2 activate'), global(), 'ios');
+		expect(r.blocks[0].lines.map((l) => l.note?.level)).toEqual(['warning', 'warning']);
+		expect(r.warnings).toHaveLength(1);
+		expect(r.warnings[0]).toContain('neighbors 10.0.0.1, 10.0.0.2, also outside');
+		expect(r.warnings[0]).toContain('not clear what happens here');
+		// A neighbor active under IPv4 by default, with no line that says so.
+		expect(remediate(global(), `${global()}\n address-family ipv4\n  no neighbor 10.0.0.1 activate`, 'ios').warnings).toHaveLength(1);
+	});
+
+	it('does not warn about "no neighbor X activate" for a neighbor that is new or set again', () => {
+		const added = ' neighbor 10.0.0.1 remote-as 64497\n address-family ipv4\n  no neighbor 10.0.0.1 activate';
+		expect(remediate('router bgp 64496\n bgp log-neighbor-changes', `router bgp 64496\n bgp log-neighbor-changes\n${added}`, 'ios').warnings).toEqual([]);
+		// The same address in a VRF is another neighbor.
+		const vrf = ' address-family ipv4 vrf A\n  neighbor 10.0.0.1 remote-as 65001';
+		expect(remediate(`router bgp 64496\n${vrf}`, `router bgp 64496\n${added}\n${vrf}`, 'ios').warnings).toEqual([]);
+		const r = remediate(`router bgp 64496\n neighbor G peer-group\n neighbor 10.0.0.1 peer-group G`, `router bgp 64496\n neighbor G peer-group\n${added}`, 'ios');
+		expect(r.text).toContain('  no neighbor 10.0.0.1 activate');
+		expect(r.warnings).toHaveLength(1);
+		expect(r.warnings[0]).toContain('the commands set it again after');
+		// Activating is never marked.
+		expect(remediate(`router bgp 64496\n${added}`, `router bgp 64496\n${added.replace('no neighbor', 'neighbor')}`, 'ios').warnings).toEqual([]);
+	});
+
 	it('does not take a peer group for gone when only its remote-as goes', () => {
 		const run = 'router bgp 65000\n neighbor G peer-group\n neighbor G remote-as 65001\n neighbor G description old';
 		expect(fix(run, 'router bgp 65000\n neighbor G peer-group', 'ios')).toBe('router bgp 65000\n no neighbor G remote-as 65001\n no neighbor G description old');
