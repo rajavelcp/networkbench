@@ -145,7 +145,9 @@ export function actionWords(a: PolicyAction): string {
 		case 'set':
 			return `Sets ${SET_NAMES[action.field]} to ${action.value}`;
 		case 'queue':
-			return action.what === 'fair-queue' ? 'Fair queuing' : action.what === 'queue-limit' ? `Queue limit: ${a.text.split(/\s+/).slice(1).join(' ')}` : 'Weighted random early detection';
+			if (action.what === 'fair-queue') return 'Fair queuing';
+			if (action.what === 'random-detect') return 'Weighted random early detection';
+			return `${action.what === 'queue-limit' ? 'Queue limit' : 'Queue buffers'}: ${a.text.split(/\s+/).slice(1).join(' ')}`;
 		case 'unread':
 			return `“${a.text}”, not read`;
 	}

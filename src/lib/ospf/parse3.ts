@@ -389,7 +389,7 @@ export function parseDatabase3(text: string): ParsedDatabase3 {
 		const line = raw.trim();
 		if (!line) return;
 		let m: RegExpExecArray | null;
-		if ((m = /OSPFv3 Router with ID \((\S+)\)/i.exec(line))) {
+		if ((m = /OSPFv3 Router with ID\s*\((\S+)\)/i.exec(line))) {
 			endLsa();
 			out.router(m[1], n);
 			return;

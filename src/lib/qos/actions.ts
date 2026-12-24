@@ -6,6 +6,9 @@
 // "priority" rates in kb/s and "shape" and "police" rates in bits per second, with an optional
 // postfix ("900m"); NX-OS writes a unit after the number ("10 mbps").
 //
+// A line that is not read still says what it is: `polices` keeps the checks from calling a class with
+// a police line they could not read a class without a policer.
+//
 // NX-OS "type qos" policies mark and police only: queuing is a "type queuing" policy there, which
 // this tool does not read, so a queuing line in a type qos policy is "not read" with that reason.
 import { DSCP, PRECEDENCE } from '../acl/names';
@@ -24,8 +27,11 @@ export type Action =
 	// case not written is left out, never filled with the device's default.
 	| { kind: 'police'; cir?: Rate; pir?: Rate; conform?: string; exceed?: string; violate?: string }
 	| { kind: 'set'; field: SetField; value: string }
-	| { kind: 'queue'; what: 'fair-queue' | 'queue-limit' | 'random-detect' }
+	| { kind: 'queue'; what: QueueSetting }
 	| { kind: 'unread'; reason: string };
+
+// "queue-buffers" is the Catalyst's ("queue-buffers ratio 10"; its guide also writes "queue-buffer").
+export type QueueSetting = 'fair-queue' | 'queue-limit' | 'random-detect' | 'queue-buffers';
 
 export type SetField = 'dscp' | 'precedence' | 'cos' | 'qos-group' | 'discard-class';
 
@@ -39,6 +45,9 @@ export interface PolicyAction {
 
 // Actions that make or shape a queue.
 export const QUEUING = new Set<Action['kind']>(['priority', 'bandwidth', 'shape', 'queue']);
+
+// Whether a class has a police line, read or not.
+export const polices = (actions: PolicyAction[]) => actions.some((a) => a.action.kind === 'police' || /^police\b/i.test(a.text));
 
 const isNumber = (s: string | undefined): s is string => !!s && /^\d+$/.test(s);
 
@@ -76,7 +85,15 @@ function policeCase(word: string): PoliceCase | null {
 	return (POLICE_CASES as readonly string[]).includes(w) ? (w as PoliceCase) : null;
 }
 
-const POLICE_KEYWORDS = new Set(['cir', 'pir', 'rate', 'bc', 'be']);
+const POLICE_KEYWORDS = new Set(['cir', 'pir', 'peak-rate', 'rate', 'bc', 'be']);
+
+// The bursts written after the committed rate without a keyword, as in Cisco's examples ("police
+// cir 1m 1250", "police 8000 2000 4000"): how many words they take from words[i], at most two.
+function plainBursts(words: string[], i: number): number {
+	let at = i;
+	for (let n = 0; n < 2 && isNumber(words[at]); n++) at += BURST_UNITS.has(words[at + 1]?.toLowerCase()) ? 2 : 1;
+	return at - i;
+}
 
 function readPolice(node: ConfigLine, platform: Platform): Action {
 	const words = node.words.slice(1);
@@ -88,7 +105,7 @@ function readPolice(node: ConfigLine, platform: Platform): Action {
 		const rate = readRate(words, 0, platform);
 		if (rate) {
 			police.cir = rate[0];
-			i = rate[1];
+			i = rate[1] + plainBursts(words, rate[1]);
 		}
 	}
 	while (i < words.length) {
@@ -103,12 +120,15 @@ function readPolice(node: ConfigLine, platform: Platform): Action {
 			i = j;
 			continue;
 		}
-		if (w === 'cir' || w === 'rate' || w === 'pir') {
+		if (w === 'cir' || w === 'rate' || w === 'pir' || w === 'peak-rate') {
 			const rate = readRate(words, i + 1, platform);
 			if (!rate) return fail(`The rate after “${words[i]}” is not read.`);
-			if (w === 'pir') police.pir = rate[0];
-			else police.cir = rate[0];
 			i += 1 + rate[1];
+			if (w === 'pir' || w === 'peak-rate') police.pir = rate[0];
+			else {
+				police.cir = rate[0];
+				i += plainBursts(words, i);
+			}
 			continue;
 		}
 		if (w === 'bc' || w === 'be') {
@@ -189,10 +209,10 @@ function readQueuing(node: ConfigLine): Action {
 		if (!rate) return { kind: 'unread', reason: 'The rate after “shape average” is not read.' };
 		return { kind: 'shape', rate: rate[0] };
 	}
-	return { kind: 'queue', what: lower[0] as 'fair-queue' | 'queue-limit' | 'random-detect' };
+	return { kind: 'queue', what: lower[0] === 'queue-buffer' ? 'queue-buffers' : (lower[0] as QueueSetting) };
 }
 
-const QUEUING_WORDS = new Set(['priority', 'bandwidth', 'shape', 'fair-queue', 'queue-limit', 'random-detect']);
+const QUEUING_WORDS = new Set(['priority', 'bandwidth', 'shape', 'fair-queue', 'queue-limit', 'random-detect', 'queue-buffers', 'queue-buffer']);
 
 export function readAction(node: ConfigLine, platform: Platform): PolicyAction {
 	const out = (action: Action): PolicyAction => ({

@@ -4,10 +4,19 @@ import { type Acl, type PrefixList, parseConfig } from '../src/lib/acl/cisco';
 import { type BgpPath, decide, defaultSettings } from '../src/lib/bestpath/decide';
 import { parseBgpOutput, withArrival } from '../src/lib/bestpath/parse';
 import { explain } from '../src/lib/bestpath/view';
+import { audit } from '../src/lib/config/references';
 import { remediate } from '../src/lib/config/remediate';
 import { parseAddress } from '../src/lib/ip';
+import { parseDatabase } from '../src/lib/ospf/parse';
+import { type RouterLink, type RouterLsa, idText } from '../src/lib/ospf/spf';
+import { type Lsdb, routingTable } from '../src/lib/ospf/table';
 import { parsePolicy } from '../src/lib/policy/cisco';
 import { type RouteInput, evaluate, makeRoute } from '../src/lib/policy/evaluate';
+import { analyzeQos } from '../src/lib/qos/analyze';
+import { checkPolicies } from '../src/lib/qos/checks';
+import { parseQos } from '../src/lib/qos/cisco';
+import { type QosPacket, classify } from '../src/lib/qos/classify';
+import { p2p as p2pLink, router as ospfRouter, stub as stubLink, wire } from './fixtures/ospf-random';
 
 // Worked examples from Cisco's documents and from RFCs, with the result the document states. AS
 // numbers and public addresses are replaced by private and documentation ones; the shapes and the
@@ -300,5 +309,437 @@ describe('remediation', () => {
 		const many = Array.from({ length: 60 }, (_, i) => 2 * i + 1);
 		const lines = fix(port(), port(many.slice(0, 50).join(','), `add ${many.slice(50).join(',')}`)).split('\n').slice(1);
 		expect(lines).toEqual([` switchport trunk allowed vlan ${many.slice(0, 40).join(',')}`, ` switchport trunk allowed vlan add ${many.slice(40).join(',')}`]);
+	});
+});
+
+describe('OSPF Version 2 (RFC 2328), the sample AS of figures 2 and 6', () => {
+	// The figures' names as addresses: router RTn is 10.0.0.n and network Nn is 10.1nn.0.0/24. The
+	// host H1 and the two ends of the RT6 to RT10 link are host routes.
+	const HOSTS: Record<string, string> = { H1: '10.99.0.1/32', Ia: '10.50.0.1/32', Ib: '10.50.0.2/32', 'N9-N11,H1': '10.64.0.0/10' };
+	const address = (name: string) => HOSTS[name] ?? `10.${100 + Number(name.slice(1))}.0.0/24`;
+	const rt = (n: number) => ip(`10.0.0.${n}`);
+	const net = (name: string) => {
+		const [network, length] = address(name).split('/');
+		return { network: ip(network), length: Number(length) };
+	};
+	const drOf = (name: string) => net(name).network + 254n;
+	const to = (n: number, metric: number): RouterLink => ({ kind: 'p2p', neighbor: rt(n), address: BigInt(n), metric });
+	const lan = (name: string, metric: number): RouterLink => ({ kind: 'transit', dr: drOf(name), address: 0n, metric });
+	const only = (name: string, metric: number): RouterLink => ({ kind: 'stub', ...net(name), metric });
+	const virtual = (n: number, metric: number): RouterLink => ({ kind: 'virtual', neighbor: rt(n), address: 0n, metric });
+	const lsa = (n: number, links: RouterLink[], over: Partial<RouterLsa> = {}): RouterLsa => ({ id: rt(n), links, ...over });
+	const network = (name: string, ...routers: number[]) => ({ id: drOf(name), dr: rt(routers[0]), length: 24, attached: routers.map(rt) });
+	const summary = (name: string, by: number, metric: number) => ({ id: net(name).network, length: net(name).length, adv: rt(by), metric });
+	const external = (name: string, by: number, metric: number) => ({ ...net(name), adv: rt(by), type: 1 as const, metric, forward: 0n, tag: 0n });
+	const externals = [external('N12', 5, 8), external('N13', 5, 8), external('N14', 5, 8), external('N12', 7, 2), external('N15', 7, 9)];
+	// "N12: E1 16 RT5, from RT5,RT7", with the area for a route inside the AS.
+	const names = [...Object.keys(HOSTS), ...Array.from({ length: 15 }, (_, i) => `N${i + 1}`)];
+	const rtName = (id: bigint) => `RT${id - rt(0)}`;
+	const table = (lsdb: Lsdb, root: number) => {
+		const t = routingTable(lsdb, rt(root));
+		const lines = t.routes.map((r) => {
+			const name = names.find((x) => address(x) === `${idText(r.network)}/${r.length}`);
+			const hops = r.nextHops.map((h) => (h.router === null ? '*' : rtName(h.router))).join();
+			return `${name} ${r.type}${r.area === null ? '' : ` ${r.area}`}: ${r.cost} ${hops}${r.via.length ? ` from ${r.via.map(rtName).join()}` : ''}`;
+		});
+		return { t, lines: lines.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) };
+	};
+	const area1 = (rt3: RouterLink[], rt4: RouterLink[], abr = false) => ({
+		routers: [lsa(1, [only('N1', 3), lan('N3', 1)]), lsa(2, [only('N2', 3), lan('N3', 1)]), lsa(3, [lan('N3', 1), only('N4', 2), ...rt3], { abr }), lsa(4, [lan('N3', 1), ...rt4], { abr })],
+		networks: [network('N3', 1, 2, 3, 4)],
+	});
+	const rt5 = lsa(5, [to(4, 8), to(6, 7), to(7, 6)], { asbr: true });
+	const rt6 = lsa(6, [to(3, 6), to(5, 6), to(10, 7), only('Ib', 7)]);
+
+	it('gives RT6 the routing table of table 12, without areas', () => {
+		const one = area1([to(6, 8)], [to(5, 8)]);
+		const db = {
+			routers: [
+				...one.routers, rt5, rt6,
+				lsa(7, [to(5, 6), lan('N6', 1)], { asbr: true }),
+				lsa(8, [lan('N6', 1), only('N7', 4)]),
+				lsa(9, [lan('N9', 1), only('N11', 3)]),
+				lsa(10, [to(6, 5), only('Ia', 5), lan('N6', 1), lan('N8', 3)]),
+				lsa(11, [lan('N8', 2), lan('N9', 1)]),
+				lsa(12, [lan('N9', 1), only('N10', 2), only('H1', 10)]),
+			],
+			networks: [...one.networks, network('N6', 7, 8, 10), network('N8', 10, 11), network('N9', 9, 11, 12)],
+		};
+		const { t, lines } = table({ areas: [{ id: 0n, db }], externals }, 6);
+		expect(lines).toEqual([
+			'H1 intra 0: 21 RT10', 'Ia intra 0: 12 RT10', 'Ib intra 0: 7 *',
+			'N1 intra 0: 10 RT3', 'N2 intra 0: 10 RT3', 'N3 intra 0: 7 RT3', 'N4 intra 0: 8 RT3',
+			'N6 intra 0: 8 RT10', 'N7 intra 0: 12 RT10', 'N8 intra 0: 10 RT10', 'N9 intra 0: 11 RT10', 'N10 intra 0: 13 RT10', 'N11 intra 0: 14 RT10',
+			'N12 E1: 10 RT10 from RT7', 'N13 E1: 14 RT5 from RT5', 'N14 E1: 14 RT5 from RT5', 'N15 E1: 17 RT10 from RT7',
+		]);
+		expect(t.limits).toEqual([]);
+	});
+
+	it('gives RT4 the routing table of table 13, with areas, but for the network behind the virtual link', () => {
+		const backbone = {
+			routers: [
+				lsa(3, [to(6, 8)], { abr: true }), lsa(4, [to(5, 8)], { abr: true }), rt5, rt6,
+				lsa(7, [to(5, 6)], { abr: true, asbr: true }),
+				lsa(10, [to(6, 5), only('Ia', 5), virtual(11, 3)], { abr: true }),
+				lsa(11, [virtual(10, 2)], { abr: true }),
+			],
+			networks: [],
+			summaries: [
+				...[3, 4].flatMap((by) => [summary('N1', by, 4), summary('N2', by, 4), summary('N3', by, 1), summary('N4', by, by - 1)]),
+				summary('N6', 7, 1), summary('N7', 7, 5), summary('N8', 7, 4), summary('N6', 10, 1), summary('N7', 10, 5), summary('N8', 10, 3),
+				summary('N6', 11, 3), summary('N7', 11, 7), summary('N8', 11, 2), summary('N9-N11,H1', 11, 11),
+			],
+		};
+		const { t, lines } = table({ areas: [{ id: 0n, db: backbone }, { id: 1n, db: area1([], [], true) }], externals }, 4);
+		expect(lines).toEqual([
+			'Ia intra 0: 27 RT5', 'Ib intra 0: 22 RT5',
+			'N1 intra 1: 4 RT1', 'N2 intra 1: 4 RT2', 'N3 intra 1: 1 *', 'N4 intra 1: 3 RT3',
+			'N6 inter 0: 15 RT5 from RT7', 'N7 inter 0: 19 RT5 from RT7', 'N8 inter 0: 18 RT5 from RT7',
+			'N12 E1: 16 RT5 from RT5,RT7', 'N13 E1: 16 RT5 from RT5', 'N14 E1: 16 RT5 from RT5', 'N15 E1: 23 RT5 from RT7',
+		]);
+		// Table 13 has N9-N11,H1 at 36 through RT11. Virtual links are not modelled, and it says so.
+		expect(t.limits.join()).toContain('router 10.0.0.10 has a virtual link to 10.0.0.11');
+		expect(t.unused.find((u) => u.prefix === address('N9-N11,H1'))?.reason).toMatch(/10\.0\.0\.11 is not reached/);
+	});
+});
+
+describe('OSPF forwarding addresses (Cisco documents 25493 and 213533)', () => {
+	const link = (what: string, id: string, data: string, metric: number) =>
+		`    Link connected to: ${what}\n     (Link ID) Neighboring Router ID: ${id}\n     (Link Data) Router Interface address: ${data}\n       TOS 0 Metrics: ${metric}\n`;
+	const p2p = (id: string, data: string, metric: number) => link('another Router (point-to-point)', id, data, metric);
+	const transit = (dr: string, data: string, metric: number) => link('a Transit Network', dr, data, metric);
+	const stub = (network: string, metric: number) => link('a Stub Network', network, '255.255.255.0', metric);
+	const router = (id: string, ...links: string[]) =>
+		`  LS age: 10\n  LS Type: Router Links\n  Link State ID: ${id}\n  Advertising Router: ${id}\n  AS Boundary Router\n   Number of Links: ${links.length}\n\n${links.join('\n')}\n`;
+	const network = (dr: string, by: string, ...attached: string[]) =>
+		`  LS age: 10\n  LS Type: Network Links\n  Link State ID: ${dr} (address of Designated Router)\n  Advertising Router: ${by}\n  Network Mask: /24\n${attached.map((a) => `        Attached Router: ${a}\n`).join('')}`;
+	const external = (prefix: string, by: string, forward: string) => `  Routing Bit Set on this LSA
+  LS age: 270
+  Options: (No TOS-capability, DC)
+  LS Type: AS External Link
+  Link State ID: ${prefix.split('/')[0]} (External Network Number )
+  Advertising Router: ${by}
+  LS Seq Number: 80000033
+  Checksum: 0x5138
+  Length: 36
+  Network Mask: /${prefix.split('/')[1]}
+        Metric Type: 2 (Larger than any link state path)
+        TOS: 0
+        Metric: 20
+        Forward Address: ${forward}
+        External Route Tag: 0
+`;
+	const read = (root: string, routers: string[], networks: string[], externals: string[]) => {
+		const text = `R5# show ip ospf database\n\n            OSPF Router with ID (${root}) (Process ID 7)\n\n                Router Link States (Area 0)\n\n${routers.join('\n')}\n                Net Link States (Area 0)\n\n${networks.join('\n')}\n                Type-5 AS External Link States\n\n${externals.join('\n')}\nR5#`;
+		const parsed = parseDatabase(text);
+		expect([parsed.notes, parsed.limits, parsed.problems]).toEqual([[], [], []]);
+		return (prefix: string) => {
+			const r = routingTable({ areas: parsed.areas, externals: parsed.externals }, ip(root)).routes.find((x) => `${idText(x.network)}/${x.length}` === prefix)!;
+			return `${r.type} ${r.cost}${r.distance === null ? '' : ` forward ${r.distance}`} via ${r.nextHops.map((h) => idText(h.address!)).sort().join()}`;
+		};
+	};
+
+	it('compares the distance to a forwarding address with the distance to the other ASBR', () => {
+		// 203.0.113.0/24 stands for the document's external network.
+		const at = (inOspf: boolean) =>
+			read(
+				'172.16.6.5',
+				[
+					router('172.16.6.5', p2p('172.16.3.3', '172.16.2.5', 64), stub('172.16.2.0', 64), transit('172.16.6.6', '172.16.6.5', 10)),
+					router('172.16.7.6', transit('172.16.6.6', '172.16.6.6', 10), p2p('172.16.7.4', '172.16.7.6', 64), stub('172.16.7.0', 64)),
+					router('172.16.7.4', p2p('172.16.7.6', '172.16.7.4', 64), stub('172.16.7.0', 64)),
+					router('172.16.3.3', p2p('172.16.6.5', '172.16.2.3', 64), stub('172.16.2.0', 64), ...(inOspf ? [stub('172.16.3.0', 15)] : [])),
+				],
+				[network('172.16.6.6', '172.16.7.6', '172.16.6.5', '172.16.7.6')],
+				[external('203.0.113.0/24', '172.16.3.3', inOspf ? '172.16.3.8' : '0.0.0.0'), external('203.0.113.0/24', '172.16.7.4', '0.0.0.0')],
+			);
+		const before = at(false);
+		expect(before('172.16.7.0/24')).toBe('intra 74 via 172.16.6.6');
+		expect(before('203.0.113.0/24')).toBe('E2 20 forward 64 via 172.16.2.3');
+		const after = at(true);
+		expect(after('172.16.3.0/24')).toBe('intra 79 via 172.16.2.3');
+		expect(after('203.0.113.0/24')).toBe('E2 20 forward 74 via 172.16.6.6');
+	});
+
+	it('goes to the forwarding address itself, past the ASBR', () => {
+		// R1 on the shared segment with R2 (the ASBR) and R3 (the forwarding address, not in OSPF); the
+		// transit router behind R1; R4 between R1 and R2.
+		const at = (root: string, forward: string) =>
+			read(
+				root,
+				[
+					router('1.1.1.1', stub('192.168.1.0', 1), transit('192.168.14.4', '192.168.14.1', 1), transit('192.168.70.1', '192.168.70.1', 1)),
+					router('2.2.2.2', transit('192.168.24.2', '192.168.24.2', 1)),
+					router('4.4.4.4', transit('192.168.14.4', '192.168.14.4', 1), transit('192.168.24.2', '192.168.24.4', 1)),
+					router('6.6.6.6', transit('192.168.70.1', '192.168.70.6', 1)),
+				],
+				[network('192.168.14.4', '4.4.4.4', '1.1.1.1', '4.4.4.4'), network('192.168.24.2', '2.2.2.2', '2.2.2.2', '4.4.4.4'), network('192.168.70.1', '1.1.1.1', '1.1.1.1', '6.6.6.6')],
+				[external('172.16.3.3/32', '2.2.2.2', forward)],
+			)('172.16.3.3/32');
+		expect(at('6.6.6.6', '192.168.1.3')).toBe('E2 20 forward 2 via 192.168.70.1');
+		expect(at('1.1.1.1', '192.168.1.3')).toBe('E2 20 forward 1 via 192.168.1.3');
+		// Without it, by way of the ASBR: R1, R4, R2.
+		expect(at('6.6.6.6', '0.0.0.0')).toBe('E2 20 forward 3 via 192.168.70.1');
+		expect(at('1.1.1.1', '0.0.0.0')).toBe('E2 20 forward 2 via 192.168.14.4');
+	});
+});
+
+describe('OSPF areas (Cisco documents 47866, 212607 and 200727)', () => {
+	const hop = (t: ReturnType<typeof routingTable>, prefix: string) => {
+		const r = t.routes.find((x) => `${idText(x.network)}/${x.length}` === prefix);
+		return r && `${r.type} ${r.cost} via ${r.nextHops.map((h) => idText(h.address!)).join()}`;
+	};
+	const summary = (prefix: string, by: string, metric: number) => ({ id: ip(prefix.split('/')[0]), length: Number(prefix.split('/')[1]), adv: ip(by), metric });
+
+	it('takes the cheaper of two area border routers, one of them at the far end of a virtual link', () => {
+		const point = (b: string, address: string, metric: number) => [p2pLink(b, address, metric), stubLink(`${address.replace(/\d+\.\d+$/, '0.0')}/16`, metric)];
+		const routers = [
+			ospfRouter('10.1.1.1', point('10.2.2.2', '10.5.0.1', 64), { abr: true }),
+			ospfRouter('10.2.2.2', [...point('10.3.3.3', '10.6.0.2', 1), ...point('10.1.1.1', '10.5.0.2', 64)]),
+			ospfRouter('10.3.3.3', point('10.2.2.2', '10.6.0.3', 1), { abr: true }),
+		];
+		const summaries = [summary('10.4.0.0/16', '10.1.1.1', 10), summary('10.4.0.0/16', '10.3.3.3', 75), summary('10.12.0.0/16', '10.1.1.1', 75), summary('10.12.0.0/16', '10.3.3.3', 10)];
+		const t = routingTable({ areas: [{ id: 1n, db: { routers, networks: [], summaries } }], externals: [] }, ip('10.2.2.2'));
+		expect(hop(t, '10.12.0.0/16')).toBe('inter 11 via 10.6.0.3');
+		expect(hop(t, '10.4.0.0/16')).toBe('inter 74 via 10.5.0.1');
+		expect(t.routes.find((r) => r.network === ip('10.12.0.0'))!.offers.map((o) => o.cost)).toEqual([11, 139]);
+	});
+
+	it('keeps an intra-area route of cost 102 over an inter-area one of cost 4', () => {
+		const [r1, r4, r6] = ['1.1.1.1', '4.4.4.4', '6.6.6.6'].map((id) => ospfRouter(id, [], { abr: id !== '6.6.6.6' }));
+		wire(r1, r4, '192.168.14.0', 100);
+		wire(r4, r6, '192.168.46.0', 1);
+		r6.links.push(stubLink('192.0.2.100/32', 1));
+		const [a1, a3, a4] = ['1.1.1.1', '3.3.3.3', '4.4.4.4'].map((id) => ospfRouter(id, [], { abr: true }));
+		wire(a1, a3, '192.168.13.0', 1);
+		wire(a3, a4, '192.168.34.0', 1);
+		const area = (routers: RouterLsa[], from: string) => ({ routers, networks: [], summaries: [summary('192.0.2.100/32', from, 2)] });
+		const lsdb = { areas: [{ id: 0n, db: { routers: [r1, r4, r6], networks: [] } }, { id: 1n, db: area([a1, a3, a4], '4.4.4.4') }], externals: [] };
+		expect(hop(routingTable(lsdb, ip('1.1.1.1')), '192.0.2.100/32')).toBe('intra 102 via 192.168.14.2');
+	});
+
+	it('takes the network from the mask when the Link State ID has host bits', () => {
+		// 192.168.1.0/25 beside 192.168.1.0/24 is advertised with the ID 192.168.1.127.
+		const [a, b] = [ospfRouter('1.1.1.1', []), ospfRouter('2.2.2.2', [], { asbr: true, abr: true })];
+		wire(a, b, '10.0.0.0', 1);
+		const ext = (id: string, length: number) => ({ network: ip(id), length, adv: ip('2.2.2.2'), type: 2 as const, metric: 20, forward: 0n, tag: 0n });
+		const db = { routers: [a, b], networks: [], summaries: [summary('10.20.0.0/16', '2.2.2.2', 1), summary('10.20.127.255/17', '2.2.2.2', 1)] };
+		const t = routingTable({ areas: [{ id: 0n, db }], externals: [ext('192.168.1.0', 24), ext('192.168.1.127', 25)] }, ip('1.1.1.1'));
+		expect(t.routes.map((r) => `${idText(r.network)}/${r.length}`)).toEqual(['10.0.0.0/30', '10.20.0.0/16', '10.20.0.0/17', '192.168.1.0/24', '192.168.1.0/25']);
+	});
+});
+
+describe('QoS policies (Cisco IOS XE 17 MQC, scheduling and policing guides, Nexus 9000 guide)', () => {
+	const read = (text: string, platform: 'ios' | 'nxos' = 'ios') => {
+		const config = parseQos(text, platform);
+		return { config, analysis: analyzeQos(config), checks: checkPolicies(config, platform === 'ios' ? 'router' : null) };
+	};
+	const packet = (over: Partial<QosPacket>): QosPacket => ({ family: 4, protocol: 6, src: ip('10.1.1.1'), dst: ip('10.2.2.2'), ...over }) as QosPacket;
+	const classOf = (config: ReturnType<typeof parseQos>, policy: string, p: Partial<QosPacket>) => {
+		const r = classify(config, policy, packet(p));
+		return [r.policy.classes[r.decided].name, r.maybe.map((i) => r.policy.classes[i].name)];
+	};
+	const VIDEO = `class-map broadcast-video
+ match dscp cs5
+class-map multimedia-streaming
+ match dscp af31 af32 af33
+class-map multimedia-conferencing
+ match dscp af41 af42 af43
+class-map realtime-interactive
+ match dscp cs4
+class-map match-any all-video
+ match class broadcast-video
+ match class multimedia-streaming
+ match class multimedia-conferencing
+ match class realtime-interactive
+class-map match-any interactive-video
+ match class multimedia-conferencing
+ match class realtime-interactive
+`;
+
+	it('nests classes with “match class”, and the first class a packet matches takes it', () => {
+		const { config, analysis } = read(`${VIDEO}policy-map A\n class interactive-video\n class all-video\npolicy-map B\n class all-video\n class interactive-video`);
+		expect(classOf(config, 'A', { dscp: 34 })).toEqual(['interactive-video', []]);
+		expect(classOf(config, 'A', { dscp: 26 })).toEqual(['all-video', []]);
+		expect(classOf(config, 'A', { dscp: 46 })).toEqual(['class-default', []]);
+		expect(classOf(config, 'B', { dscp: 34 })).toEqual(['all-video', []]);
+		expect(analysis.policies.get('B')!.map((f) => f.status)).toEqual(['ok', 'covered', 'ok']);
+		expect([analysis.lines, analysis.notes, analysis.problems]).toEqual([[], [], []]);
+	});
+
+	it('calls no line needless because another one cannot be read', () => {
+		const { analysis } = read(`class-map match-any voice
+ match dscp ef
+ match protocol skype
+class-map match-any cisco2
+ match protocol ip
+ match qos-group 4
+ match access-group 101
+class-map match-all cisco1
+ match qos-group 4
+ match access-group 101
+class-map match-any class2
+ match protocol ip
+ match qos-group 3
+ match access-group 2
+class-map match-all class1
+ match class-map class2
+ match destination-address mac 00.00.00.00.00.00
+class-map match-any twice
+ match protocol skype
+ match protocol skype
+access-list 101 permit tcp any any
+access-list 2 permit any`);
+		expect(analysis.lines.map((l) => l.classMap)).toEqual(['twice', 'twice']);
+	});
+
+	it('reads a policer’s burst without a keyword, so a policed priority queue is not called unpoliced', () => {
+		const { config, checks } = read(`policy-map min-service-rate-example
+ class priority-class
+  priority
+  police cir 1m 1250
+ class video
+  bandwidth 1000
+ class mission-critical
+  bandwidth 2000
+policy-map policy1
+ class class4
+  police 8100 1500 2504 conform-action transmit exceed-action set-qos-transmit 4`);
+		expect(checks.checks).toEqual([]);
+		expect(checks.unread).toEqual([]);
+		expect(config.policyMaps.get('policy1')!.classes[0].actions[0].action).toEqual({ kind: 'police', cir: { unit: 'bps', value: 8100 }, conform: 'transmit', exceed: 'set-qos-transmit 4' });
+		// The guide's "create-error-example", which IOS rejects.
+		const error = read('policy-map create-error-example\n class unconstrained-priority\n  priority\n class bandwidth-guarantee\n  bandwidth percent 50').checks.checks;
+		expect(error.map((c) => c.message).join()).toMatch(/unconstrained priority queues/);
+		// A police line in a form that is not read is a policer all the same.
+		const accounted = read('policy-map P\n class V\n  priority\n  police cir 5000000 account user-defined 24\n class W\n  bandwidth 1000').checks;
+		expect([accounted.checks.length, accounted.unread.length]).toEqual([0, 1]);
+	});
+
+	it('takes 100 percent of bandwidth where no priority percent is given, as the Ethernet guide’s example does', () => {
+		const policy = (first: string, second: string) => read(`policy-map child-llq\n class precedence-1\n  set cos 5\n  ${first}\n class precedence-2\n  ${second}`).checks.checks.map((c) => c.message);
+		expect(policy('bandwidth percent 20', 'bandwidth percent 80')).toEqual([]);
+		expect(policy('priority percent 20', 'bandwidth percent 80')[0]).toMatch(/come to 100 percent.*“cannot exceed 99 percent”/);
+		expect(policy('bandwidth percent 30', 'bandwidth percent 80')).toEqual(['Its bandwidth percent comes to 110 percent, more than the whole link.']);
+	});
+
+	it('reads the Catalyst 9300 guide’s nested class, peak rate and queue buffers, and “out” on an interface', () => {
+		const { config, checks } = read(`class-map child
+ match ip precedence 2
+class-map parent
+ match class child
+policy-map bps-policer
+ class class-default
+  police rate 100000 peak-rate 1000000
+policy-map Q
+ class parent
+  bandwidth percent 10
+  queue-buffers ratio 20
+  exit
+interface GigabitEthernet1/0/1
+ service-policy out Q`);
+		expect(checks.unread).toEqual([]);
+		expect(config.attachments).toMatchObject([{ direction: 'output', policy: 'Q' }]);
+		expect(classOf(config, 'Q', { dscp: 16 })).toEqual(['parent', []]);
+		expect(config.policyMaps.get('bps-policer')!.classes[0].actions[0].action).toMatchObject({ cir: { value: 100000 }, pir: { value: 1000000 } });
+	});
+
+	it('reads “match access-list” as the Nexus guide writes it', () => {
+		const { config, analysis } = read('ip access-list acl-01\n 10 permit ip 10.1.1.0/24 10.2.2.0/24 dscp 33\nclass-map type qos match-any c\n match access-list acl-01\npolicy-map type qos P\n class type qos c', 'nxos');
+		expect([analysis.notes, analysis.problems]).toEqual([[], []]);
+		expect(classOf(config, 'P', { dscp: 33 })).toEqual(['c', []]);
+		expect(classOf(config, 'P', { dscp: 34 })).toEqual(['class-default', []]);
+	});
+});
+
+describe('the config reference audit on the lines Cisco’s guides show', () => {
+	// What the audit says is missing, with every definition the lines need left out or put in.
+	const missing = (text: string, platform: 'ios' | 'nxos' = 'ios') =>
+		audit(text, platform).findings.flatMap((f) => (f.type === 'missing' || f.type === 'vxlan' ? [`${f.level} ${f.kind} ${f.name}`] : []));
+
+	it('reads interface names of one word or two, with the words after them', () => {
+		expect(missing('interface Serial0/1.20 point-to-point\n ip address 10.0.0.1 255.255.255.252\ninterface Virtual-Template1 type tunnel\n ip unnumbered Serial 0/1.20\ntrack 1 interface serial 0/1.20 line-protocol\nip route 10.9.0.0 255.255.0.0 Null0\nroute-map M permit 10\n match interface serial 0/1.20\n set interface Null0')).toEqual([]);
+		expect(missing('interface Ethernet2/1\n no shutdown\nroute-map M permit 10\n match interface ethernet 2/2', 'nxos')).toEqual(['bad interface ethernet2/2']);
+	});
+
+	it('takes nothing from descriptions and remarks', () => {
+		expect(missing('interface Loopback0\n description uses route-map OLD and vrf OLD\nip access-list extended A\n remark see prefix-list OLD\nrouter bgp 65000\n neighbor 10.0.0.2 remote-as 65001\n neighbor 10.0.0.2 description from route-map OLD\nvlan 10\n name vrf OLD')).toEqual([]);
+	});
+
+	it('reads the options after a name, and the words that are no name', () => {
+		const ios = `ip community-list 2 permit 100
+route-map RM permit 10
+ match community 2 exact
+class-map match-any C
+ match any
+class-map match-any NESTED
+ match class C
+policy-map P
+ class C fragment F
+  police cir 1000000
+ip vrf RED
+ rd 1:1
+ip sla 1
+track 1 ip sla 1
+route-map PBR permit 10
+ match track 1
+ set ip vrf RED next-hop verify-availability 10.1.1.1 1 track 1
+router bgp 65000
+ bgp route-map priority
+ neighbor G peer-group
+ bgp listen range 10.0.0.0/8 peer-group G
+ template peer-session S
+  remote-as 65001
+ neighbor 10.0.0.2 inherit peer-session S
+ redistribute vrf global
+router eigrp 1
+ distribute-list prefix X gateway Y in
+ip prefix-list X permit 10.0.0.0/8
+ip prefix-list Y permit 10.0.0.0/8
+table-map TM
+ default copy
+interface Tunnel0
+ ip nhrp map group G1 service-policy output P
+ tunnel protection ipsec policy ipv4 VPN
+ip access-list extended VPN
+ permit ip any any
+aaa authentication login console local
+line con 0
+ login authentication console`;
+		expect(missing(ios)).toEqual([]);
+		// The same lines name what is missing when the definitions are gone.
+		const bare = (line: string) => missing(line);
+		expect(bare('route-map PBR permit 10\n set ip vrf RED next-hop verify-availability 10.1.1.1 1 track 1').sort()).toEqual(['bad track 1', 'bad vrf RED']);
+		expect(bare('router bgp 65000\n neighbor 10.0.0.2 inherit peer-session S')).toEqual(['bad peer-session S']);
+		expect(bare('class-map match-any NESTED\n match class C')).toEqual(['bad class-map C']);
+		expect(bare('interface Tunnel0\n tunnel protection ipsec policy ipv4 VPN')).toEqual(['bad acl4 VPN']);
+		const nx = `route-map LEAK permit 10
+vrf context RED
+ address-family ipv4 unicast
+  import vrf default map LEAK
+  export vrf default 100 map LEAK allow-vpn
+  import vrf advertise-vpn
+router ospf 1
+ area 1 filter-list route-map LEAK in
+aaa authentication login console local
+line console
+ login authentication console`;
+		expect(missing(nx, 'nxos')).toEqual([]);
+		expect(missing(nx.replace('route-map LEAK permit 10\n', ''), 'nxos')).toEqual(['bad route-map LEAK', 'bad route-map LEAK', 'bad route-map LEAK']);
+	});
+
+	it('takes a range of VNIs on nve1 as each of them', () => {
+		const fabric = (member: string, vlan = 'vlan 10\n vn-segment 2001001\nvlan 11\n vn-segment 2001002') => `feature nv overlay\n${vlan}\ninterface loopback1\n ip address 10.0.0.1/32\ninterface nve1\n source-interface loopback1\n ${member}`;
+		expect(missing(fabric('member vni 2001001-2001100'), 'nxos')).toEqual([]);
+		expect(missing(fabric('member vni 2001001,2001002'), 'nxos')).toEqual([]);
+		// VLAN 11's VNI is outside this range.
+		expect(missing(fabric('member vni 2001001,2001050-2001060'), 'nxos')).toEqual(['warning vni 2001002']);
+		expect(missing(fabric('member vni 3001-3010', ''), 'nxos')).toEqual(['warning vni 3001-3010']);
+	});
+
+	it('asks for no VLAN on an L3 VNI that ends in l3', () => {
+		const vrf = (l3: string) => `feature nv overlay\nvrf context TENANT\n vni 50001${l3}\ninterface loopback1\n ip address 10.0.0.1/32\ninterface nve1\n source-interface loopback1\n member vni 50001 associate-vrf`;
+		expect(missing(vrf(' l3'), 'nxos')).toEqual([]);
+		expect(missing(vrf(''), 'nxos')).toEqual(['bad vni 50001', 'bad vni 50001']);
 	});
 });

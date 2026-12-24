@@ -16,7 +16,8 @@
 //   - Low Latency Queueing with Priority Percentage Support, QoS: Congestion Management
 //     Configuration Guide, Cisco IOS XE 17: "The bandwidth units within the same policy map must
 //     be identical" (kb/s and percent; "priority" may differ); priority percent and bandwidth
-//     percent together "cannot exceed 99 percent" by default; bandwidth remaining percent
+//     percent together "cannot exceed 99 percent" by default (bandwidth percent alone may come to
+//     100, as in the Ethernet QoS guide's example); bandwidth remaining percent
 //     "cannot exceed 100 percent".
 //   - QoS Hierarchical Scheduling, Cisco IOS XE 17.x: three levels at most ("the maximum number of
 //     layers we support"); "The Minimum Bandwidth parameter is only supported in leaf schedules",
@@ -49,7 +50,7 @@
 // Rules about input and output run only for policies attached to an interface in the paste
 // (directly, or under a parent that is).
 import type { Platform } from '../platform';
-import { type Action, type PolicyAction, QUEUING } from './actions';
+import { type Action, type PolicyAction, QUEUING, polices } from './actions';
 import { CLASS_DEFAULT, type PolicyClass, type PolicyMap, type QosConfig } from './cisco';
 
 export type Hardware = 'router' | 'catalyst9300';
@@ -146,13 +147,21 @@ function routerChecks(config: QosConfig, policy: PolicyMap, add: (c: Omit<Check,
 	const mixed = minimum.find(({ a }) => a.action.form !== firstForm);
 	if (mixed)
 		add({ kind: 'finding', className: mixed.cls.name, line: mixed.a.line, text: mixed.a.text, source: 'llq', message: `It gives bandwidth in ${mixed.a.action.form === 'kbps' ? 'kb/s' : 'percent'} where an earlier class gives it in ${firstForm === 'kbps' ? 'kb/s' : 'percent'}: “The bandwidth units within the same policy map must be identical.”` });
-	// The 99 percent.
-	const percents = policy.classes.flatMap((cls) => [
-		...ofKind(cls, 'priority').flatMap((a) => (a.action.rate?.unit === 'percent' ? [a.action.rate.value] : [])),
-		...ofKind(cls, 'bandwidth').flatMap((a) => (a.action.form === 'percent' ? [a.action.value] : [])),
-	]);
-	if (sum(percents) > 99)
-		add({ kind: 'finding', line: policy.line, text: `policy-map ${policy.name}`, source: 'llq', message: `Its priority percent and bandwidth percent come to ${sum(percents)} percent; by default together they “cannot exceed 99 percent”, the last 1 percent being kept for unclassified and routing traffic.` });
+	// The 99 percent, which the guide gives for the two commands used together; the guide for
+	// Ethernet policies has an example whose bandwidth percent alone comes to 100.
+	const priorityPercents = policy.classes.flatMap((cls) => ofKind(cls, 'priority').flatMap((a) => (a.action.rate?.unit === 'percent' ? [a.action.rate.value] : [])));
+	const bandwidthPercents = minimum.filter(({ a }) => a.action.form === 'percent').map(({ a }) => a.action.value);
+	const total = sum([...priorityPercents, ...bandwidthPercents]);
+	if (total > (priorityPercents.length && bandwidthPercents.length ? 99 : 100))
+		add({
+			kind: 'finding',
+			line: policy.line,
+			text: `policy-map ${policy.name}`,
+			source: 'llq',
+			message: priorityPercents.length
+				? `Its priority percent and bandwidth percent come to ${total} percent; by default together they “cannot exceed 99 percent”, the last 1 percent being kept for unclassified and routing traffic.`
+				: `Its bandwidth percent comes to ${total} percent, more than the whole link.`,
+		});
 	const remaining = bw.filter(({ a }) => a.action.form === 'remaining percent');
 	const remainingSum = sum(remaining.map(({ a }) => a.action.value));
 	if (remainingSum > 100)
@@ -166,7 +175,7 @@ function routerChecks(config: QosConfig, policy: PolicyMap, add: (c: Omit<Check,
 		if (a.action.form === 'remaining ratio' && (a.action.value < 1 || a.action.value > 1000))
 			add({ kind: 'finding', className: cls.name, line: a.line, text: a.text, source: 'scheduling', message: 'A bandwidth remaining ratio takes 1 to 1000.' });
 	// Unconstrained priority with minimum bandwidth.
-	const unconstrained = policy.classes.find((cls) => ofKind(cls, 'priority').some((a) => !a.action.rate) && !ofKind(cls, 'police').length);
+	const unconstrained = policy.classes.find((cls) => ofKind(cls, 'priority').some((a) => !a.action.rate) && !polices(cls.actions));
 	if (unconstrained && minimum.length) {
 		const p = ofKind(unconstrained, 'priority')[0];
 		add({ kind: 'finding', className: unconstrained.name, line: p.line, text: p.text, source: 'scheduling', message: `This priority queue has no rate and no policer, and the policy gives minimum bandwidth (“${minimum[0].a.text}”): Cisco says “You cannot use minimum bandwidth guarantees … in conjunction with unconstrained priority queues”, and that IOS rejects it.` });
@@ -174,7 +183,7 @@ function routerChecks(config: QosConfig, policy: PolicyMap, add: (c: Omit<Check,
 	for (const cls of policy.classes) {
 		// Conditional policing.
 		for (const p of ofKind(cls, 'priority'))
-			if (p.action.rate && !ofKind(cls, 'police').length)
+			if (p.action.rate && !polices(cls.actions))
 				add({ kind: 'note', className: cls.name, line: p.line, text: p.text, source: 'scheduling', message: 'A priority queue with a rate and no police line is held to that rate only while the parent policy or the interface is congested: Cisco calls it a conditional policer.' });
 		// Minimum bandwidth in a class whose child policy queues.
 		const child = childOf(config, cls, [policy.name]);
@@ -241,7 +250,7 @@ function catalystChecks(config: QosConfig, policy: PolicyMap, dirs: Set<'input' 
 		}
 	}
 	for (const [level, classes] of levels)
-		if (classes.length > 1 && classes.some((c) => !ofKind(c, 'police').length)) {
+		if (classes.length > 1 && classes.some((c) => !polices(c.actions))) {
 			const p = ofKind(classes[1], 'priority')[0];
 			add({ kind: 'finding', className: classes[1].name, line: p.line, text: p.text, source: 'c9300', message: `More than one class has priority level ${level}, and that is allowed “only if all of them are configured with police”.` });
 		}
