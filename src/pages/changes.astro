@@ -13,6 +13,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-24',
+				html: 'The site’s <a href="https://github.com/rajavelcp/networkbench" rel="noopener">source code</a> is public on GitHub, with its tests, for anyone who wants to check how a tool works or what it does with your data.',
+			},
+			{
+				date: '2026-12-24',
 				corrected: true,
 				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> removed a BGP neighbor and then each of its other lines, which name a neighbor that has already gone. It now gives the one line that removes it. Taking a neighbor out of a peer group removes all its configuration, Cisco’s command reference says, and the tool did not set the rest again, so it could be lost. It now does, with a warning that the session goes down. I read this in the reference and have not checked it on a device.',
 			},

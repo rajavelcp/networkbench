@@ -275,7 +275,8 @@ keep that file, and strike items through with the date when done.
   so. Add an entry when a tool is added or changes in a way a visitor would notice.
   A wrong answer a tool gave is always listed, however small, with `corrected` and what it said
   before (2026-12-24).
-- The footer holds only What changed, Contact and Privacy (What changed added 2026-12-21). Profile links (rajavel.me, LinkedIn, GitHub,
+- The footer holds only What changed, Contact, Privacy and Source code (What changed added 2026-12-21,
+  Source code, the public repository, 2026-12-24, Rajavel's ask). Profile links (rajavel.me, LinkedIn, GitHub,
   Credly, Bluesky) are on the About page; the home page keeps rajavel.me, LinkedIn, GitHub and
   Bluesky with `rel="me"`, since profiles link to the home page and identity checks look there
   (decided 2026-11-15).
@@ -1714,7 +1715,10 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   pull requests are not taken. Security reports go privately through GitHub's Security tab or
   the contact form (`SECURITY.md`), never an email address in the repo. The README's
   "Checking the privacy claims" and "Checking the answers" are claims about the code: keep them
-  true, like the privacy page.
+  true, like the privacy page. The site links to the repository (`LINKS.source`) from the footer,
+  the About page and "How to check it yourself" on the privacy page, which links the README's
+  "Checking the privacy claims" by its anchor: keep that heading. Say "source code", never "open
+  source", as there is no license.
 
 ## How to work on this repo
 
