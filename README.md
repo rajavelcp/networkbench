@@ -26,81 +26,64 @@
   </a>
 </p>
 
-## About
-
-The source for [networkbench.net](https://networkbench.net), a Network Engineering Workbench: tools for
-network engineers, architects and automation engineers that run in the browser.
-
-It is a static [Astro](https://astro.build) site served by a small Cloudflare Worker. How the
-site and each tool work is in [ARCHITECTURE.md](ARCHITECTURE.md); the rules and decisions for
-changing it are in [AGENTS.md](AGENTS.md).
+This is the source of [networkbench.net](https://networkbench.net), a static [Astro](https://astro.build)
+site served by a small Cloudflare Worker. How the site and each tool work is in
+[ARCHITECTURE.md](ARCHITECTURE.md); the rules and decisions for changing it are in
+[AGENTS.md](AGENTS.md).
 
 ## The tools
 
-Those marked "queries" send your query to the services named. The rest run only in your browser.
-
-### Routing and security
+A tool that looks something up sends your query to the services named after "Queries". The rest run
+only in your browser.
 
 | Tool | What it does |
 | :--- | :--- |
+| **Routing and security** | |
 | [ACL and prefix-list analyzer](https://networkbench.net/tools/acl-analyzer/) | Lines that never match, and a packet tester |
 | [QoS policy analyzer](https://networkbench.net/tools/qos/) | Classes that never match, and a packet tester |
 | [BGP route policy simulator](https://networkbench.net/tools/route-policy/) | Run a route through a route-map |
 | [BGP best-path explainer](https://networkbench.net/tools/bgp-best-path/) | Which path wins, and why each other lost |
 | [OSPF path and failure explainer](https://networkbench.net/tools/ospf/) | Shortest paths from any router in an area |
-
-### Configuration and automation
-
-| Tool | What it does |
-| :--- | :--- |
+| **Configuration and automation** | |
 | [Config reference audit](https://networkbench.net/tools/config-references/) | Missing, misspelled and unused objects |
 | [Config remediation](https://networkbench.net/tools/config-remediation/) | Commands from running to intended config |
 | [Network automation playground](https://networkbench.net/tools/automation-playground/) | Jinja-style templates, one file per device |
 | [Config and text compare](https://networkbench.net/tools/diff/) | Two configs or texts, line by line |
-
-### Network design
-
-| Tool | What it does |
-| :--- | :--- |
+| **Network design** | |
 | [MTU and overhead calculator](https://networkbench.net/tools/mtu/) | Tunnel overhead, and the packet size that fits |
 | [Throughput calculator](https://networkbench.net/tools/throughput/) | TCP window, loss limits and transfer times |
-
-### Subnets and prefixes
-
-| Tool | What it does |
-| :--- | :--- |
+| **Subnets and prefixes** | |
 | [Subnet calculator](https://networkbench.net/tools/subnet/) | IPv4 and IPv6 details, and a visual divider |
 | [Prefix calculator](https://networkbench.net/tools/prefixes/) | Summarize, exclude and find overlaps |
 | [VLSM planner](https://networkbench.net/tools/vlsm/) | Subnets for a list of sites, with room to grow |
-
-### Addresses and ASNs
-
-| Tool | What it does |
-| :--- | :--- |
-| [What is my IP address](https://networkbench.net/tools/myip/) | Your public IPv4 and IPv6 addresses (queries ipify, icanhazip, RIPEstat and Cloudflare DNS) |
-| [IP WHOIS, ASN and prefix lookup](https://networkbench.net/tools/ip-whois/) | Who announces it, who holds it, RPKI status (queries RIPEstat and the regional internet registries) |
+| **Addresses and ASNs** | |
+| [What is my IP address](https://networkbench.net/tools/myip/) | Your public IPv4 and IPv6 addresses<br>*Queries ipify, icanhazip, RIPEstat and Cloudflare DNS* |
+| [IP WHOIS, ASN and prefix lookup](https://networkbench.net/tools/ip-whois/) | Who announces it, who holds it, RPKI status<br>*Queries RIPEstat and the regional internet registries* |
 | [MAC address lookup](https://networkbench.net/tools/mac/) | Vendor, formats and its IPv6 EUI-64 address |
-
-### Domains and email
-
-| Tool | What it does |
-| :--- | :--- |
-| [Domain health check](https://networkbench.net/tools/health/) | DNS, email and certificate checks, graded (queries Cloudflare or Google DNS, IANA, RDAP and crt.sh) |
-| [DNS lookup](https://networkbench.net/tools/dns/) | Any record type, with reverse lookups (queries Cloudflare or Google DNS) |
-| [Domain WHOIS lookup](https://networkbench.net/tools/whois/) | Registrar, dates and name servers (queries IANA, the domain registry and its registrar) |
+| **Domains and email** | |
+| [Domain health check](https://networkbench.net/tools/health/) | DNS, email and certificate checks, graded<br>*Queries Cloudflare or Google DNS, IANA, RDAP and crt.sh* |
+| [DNS lookup](https://networkbench.net/tools/dns/) | Any record type, with reverse lookups<br>*Queries Cloudflare or Google DNS* |
+| [Domain WHOIS lookup](https://networkbench.net/tools/whois/) | Registrar, dates and name servers<br>*Queries IANA, the domain registry and its registrar* |
 | [Certificate decoder](https://networkbench.net/tools/cert-decoder/) | A pasted certificate, chain or CSR, decoded |
 | [Email header analyzer](https://networkbench.net/tools/headers/) | Each hop, its delay, and the sender checks |
-
-### Operations
-
-| Tool | What it does |
-| :--- | :--- |
+| **Operations** | |
 | [Packet capture builder](https://networkbench.net/tools/capture/) | Capture commands for Cisco and tcpdump |
 | [Packet decoder](https://networkbench.net/tools/packet/) | A pcap file or hex dump, header by header |
 | [Time zone converter](https://networkbench.net/tools/time/) | Log timestamps and change windows |
 
 The config tools read Cisco IOS-XE and NX-OS. [What changed](https://networkbench.net/changes/) lists new
 tools, notable changes and the wrong answers I have corrected.
+
+<p align="center">
+  <a href="https://networkbench.net/tools/packet/?example=vxlan">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/packet-dark.png">
+      <img src="docs/packet-light.png" width="640" alt="The packet decoder on a ping inside VXLAN: a bar of the packet's bytes with a row for each header, from Ethernet to the inner ICMP data, and sentences saying what each field means">
+    </picture>
+  </a>
+  <br>
+  <em>The packet decoder, on a ping inside a VXLAN tunnel</em>
+</p>
 
 ## Why the source is public
 
@@ -158,11 +141,6 @@ clear report.
 
 For a security problem, please do not open an issue; see [SECURITY.md](SECURITY.md).
 
-## License
-
-Copyright Rajavel Pachamuthu. All rights reserved. The source is published for review: you may
-read it and run it to check the site, but not reuse or redistribute it.
-
 ## Commands
 
 Needs Node.js 22.23.4 or later.
@@ -183,3 +161,8 @@ Needs Node.js 22.23.4 or later.
 GitHub Actions type-checks, tests and builds every push. Scheduled workflows check the outside
 services every week, refresh the cloud lists every day and the MAC vendor list every month. Pushes
 to `main` are built and deployed by Cloudflare.
+
+## License
+
+Copyright Rajavel Pachamuthu. All rights reserved. The source is published for review: you may
+read it and run it to check the site, but not reuse or redistribute it.
