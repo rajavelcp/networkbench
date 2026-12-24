@@ -50,7 +50,7 @@ only in your browser.
 | [Link config checker](https://networkbench.net/tools/link-check/) | What does not match between a link’s two ends |
 | [Config sanitizer](https://networkbench.net/tools/config-sanitizer/) | Takes secrets and names out before you share |
 | [Network automation playground](https://networkbench.net/tools/automation-playground/) | Jinja-style templates, one file per device |
-| [Config and text compare](https://networkbench.net/tools/diff/) | Two configs or texts, line by line |
+| [Config and text compare](https://networkbench.net/tools/diff/) | Two configs, or show output before and after |
 | **Network design** | |
 | [MTU and overhead calculator](https://networkbench.net/tools/mtu/) | Tunnel overhead, and the packet size that fits |
 | [Throughput calculator](https://networkbench.net/tools/throughput/) | TCP window, loss limits and transfer times |

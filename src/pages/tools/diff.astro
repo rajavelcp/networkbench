@@ -5,12 +5,17 @@ import Tool from '../../layouts/Tool.astro';
 
 <Tool
 	title="Config and text compare"
-	description="Compare two device configurations or any two texts line by line, ignoring timestamps and lines that change on every save. Runs in your browser."
+	description="Compare two configurations or texts line by line, or show output before and after a change: routes, neighbors and interfaces. Runs in your browser."
 >
 	<p class="lead">
 		Paste a configuration from before and after a change, or any two texts, to see what was added
 		and what was removed. Lines that change on every save, such as timestamps and checksums, are
 		left out so only real changes show.
+	</p>
+	<p>
+		With <code>show</code> output from Cisco IOS-XE or NX-OS, it lists the routes, BGP and OSPF
+		neighbors and interfaces that were lost, added or changed. How long a route or neighbor has
+		been up does not count as a change.
 	</p>
 	<p class="hint">
 		For a Cisco IOS-XE or NX-OS configuration, <a href="/tools/config-remediation/">config remediation</a> gives the commands that turn one into the other.
@@ -19,7 +24,10 @@ import Tool from '../../layouts/Tool.astro';
 	<div class="form">
 		<div class="side-head breakout">
 			<span class="actions">
-				<button class="link-btn" type="button" id="example">Load an example</button>
+				<span>
+					<button class="link-btn" type="button" id="example">Load a config example</button>
+					<button class="link-btn" type="button" id="show-example">Load a show output example</button>
+				</span>
 				<span>
 					<button class="link-btn" type="button" id="swap">Swap sides</button>
 					<button class="link-btn" type="button" id="clear">Clear</button>
@@ -75,6 +83,38 @@ import Tool from '../../layouts/Tool.astro';
 
 	<div class="results" id="results"></div>
 
+	<details class="reference" id="show-output">
+		<summary>What it reads in show output</summary>
+		<div>
+			<h2>Commands</h2>
+			<ul>
+				<li><code>show ip route</code> and <code>show ipv6 route</code>, with or without a VRF</li>
+				<li><code>show ip bgp summary</code> and <code>show bgp … summary</code></li>
+				<li><code>show ip ospf neighbor</code>, and OSPFv3 neighbors</li>
+				<li><code>show interfaces status</code> and <code>show ip interface brief</code></li>
+				<li><code>show interfaces description</code> and <code>show ipv6 interface brief</code> on IOS-XE</li>
+				<li><code>show interface brief</code> on NX-OS</li>
+			</ul>
+			<p>
+				One paste can hold several of them. Paste the prompt and the command as well: if a
+				command prints nothing after the change, its line is what shows that the table is empty
+				and not left out.
+			</p>
+			<h2>What does not count as a change</h2>
+			<p>
+				Route ages, uptimes, dead timers, message counters, table versions, the order of the
+				lines, and how an interface got its address. When a neighbor is up on both sides but for a
+				shorter time after, a note says that it went down in between.
+			</p>
+			<h2>Everything else</h2>
+			<p>
+				A line that is not read as part of a table is compared as text, under the tables. The
+				formats come from Cisco’s documents and published templates, and were not checked on a
+				device. If something looks wrong, choose “Plain text” to compare every line.
+			</p>
+		</div>
+	</details>
+
 	<p class="source">
 		The texts are compared in your browser. They are not sent anywhere or kept in the address bar,
 		so passwords and keys in a configuration stay on your computer.
@@ -90,6 +130,10 @@ import Tool from '../../layouts/Tool.astro';
 	import { pluralCount } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { outcomeLine } from '../../lib/outcome';
+	import { compareShow, showText } from '../../lib/show/compare';
+	import { SHOW_AFTER, SHOW_BEFORE } from '../../lib/show/examples';
+	import { openLinkedReference } from '../../ui/reference';
+	import { showTables } from '../../ui/diff/show';
 
 	const before = $<HTMLTextAreaElement>('#before');
 	const after = $<HTMLTextAreaElement>('#after');
@@ -199,8 +243,76 @@ import Tool from '../../layouts/Tool.astro';
 			{ name: 'Layout' },
 		).row;
 
+	// Show output is recognized on its own; the visitor can still ask for every line as text.
+	let asText = false;
+
+	const readToggle = () =>
+		chipSwitch<'show' | 'text'>(
+			[
+				['show', 'Show output'],
+				['text', 'Plain text'],
+			],
+			asText ? 'text' : 'show',
+			(value) => {
+				asText = value === 'text';
+				update();
+			},
+			{ name: 'Read as' },
+		).row;
+
+	// The line by line comparison, of all lines or of those not in `skip`.
+	function compareLines(skipBefore?: Set<number>, skipAfter?: Set<number>) {
+		const on = (name: string) => settings.get(name) === '1';
+		const how = { noise: on('noise'), whitespace: on('space'), ignoreCase: on('case'), blank: on('blank') };
+		const a = prepare(before.value, how);
+		const b = prepare(after.value, how);
+		const rows = diffLines(skipBefore ? a.lines.filter((line) => !skipBefore.has(line.n)) : a.lines, skipAfter ? b.lines.filter((line) => !skipAfter.has(line.n)) : b.lines);
+		const count = (type: Row['type']) => rows.filter((r) => r.type === type).length;
+		const mode = settings.get('show');
+		const show = mode === 'all' ? rows.map(() => true) : visibleRows(rows, mode === 'context' ? 3 : 0, on('section'));
+		return {
+			added: count('add'),
+			removed: count('del'),
+			same: count('same'),
+			ignored: a.ignored + b.ignored,
+			all: mode === 'all',
+			draw(title: string): Node[] {
+				const visible = new Set(rows.filter((_, i) => show[i]));
+				const marks = changedSegments(rows);
+				return [
+					...(visible.size > MAX_ROWS
+						? [make('p', 'note warn', `Only the first ${MAX_ROWS.toLocaleString('en')} lines are drawn. Copy the result to get all of it, or show changes only.`)]
+						: []),
+					make(
+						'section',
+						'breakout',
+						make('div', 'head-row', make('h2', '', title), make('div', 'tools', layoutToggle(), copyButton(() => toText([...visible]), 'Copy as text'))),
+						make('div', 'scroll', view === 'split' ? split(rows, visible, marks) : unified(rows, visible, marks)),
+					),
+				];
+			},
+		};
+	}
+
+	function updateShow(result: NonNullable<ReturnType<typeof compareShow>>) {
+		const rest = compareLines(result.readBefore, result.readAfter);
+		const { lost, added, changed, same } = result;
+		const other = rest.added + rest.removed;
+		const n = (count: number) => count.toLocaleString('en');
+		const out: Node[] = [
+			make('div', 'head-row', make('span', 'muted read-as', 'Read as'), make('div', 'tools', readToggle(), copyButton(() => showText(result), 'Copy as text'))),
+			make('div', 'stats', stat('Lost', n(lost)), stat('Changed', n(changed)), stat('Added', n(added)), stat('The same', n(same))),
+			...showTables(result, MAX_ROWS),
+		];
+		if (other) out.push(...rest.draw('Other lines'));
+		else out.push(make('p', 'show-rest', 'No other line differs, apart from timers, counters and what you chose to ignore.'));
+		results.replaceChildren(...out);
+		const tables = lost || changed || added ? `${n(lost)} lost, ${n(changed)} changed, ${n(added)} added` : 'Nothing lost, changed or added';
+		outcome.say(other ? `${tables}. ${pluralCount(other, 'other line')} ${other === 1 ? 'differs' : 'differ'}.` : `${tables}.`);
+	}
+
 	function update() {
-		setParams({ ...settings.toParams(), view: view === defaultView ? '' : view });
+		setParams({ ...settings.toParams(), view: view === defaultView ? '' : view, read: asText ? 'text' : '' });
 
 		if (!before.value.trim() && !after.value.trim()) {
 			results.replaceChildren();
@@ -208,30 +320,24 @@ import Tool from '../../layouts/Tool.astro';
 			return;
 		}
 
-		const on = (name: string) => settings.get(name) === '1';
-		const how = { noise: on('noise'), whitespace: on('space'), ignoreCase: on('case'), blank: on('blank') };
-		const a = prepare(before.value, how);
-		const b = prepare(after.value, how);
-		const rows = diffLines(a.lines, b.lines);
-		const count = (type: Row['type']) => rows.filter((r) => r.type === type).length;
-		const added = count('add');
-		const removed = count('del');
-		const ignored = a.ignored + b.ignored;
+		const shown = compareShow(before.value, after.value);
+		if (shown && !asText) {
+			updateShow(shown);
+			return;
+		}
 
-		const mode = settings.get('show');
-		const show = mode === 'all' ? rows.map(() => true) : visibleRows(rows, mode === 'context' ? 3 : 0, on('section'));
-		const visible = new Set(rows.filter((_, i) => show[i]));
-		const marks = changedSegments(rows);
-
-		const out: (Node | string)[] = [
+		const lines = compareLines();
+		const { added, removed, same, ignored } = lines;
+		const out: Node[] = [
 			make(
 				'div',
 				'stats',
 				stat('Added', `+${added.toLocaleString('en')}`, added === 1 ? 'line' : 'lines', true),
 				stat('Removed', `−${removed.toLocaleString('en')}`, removed === 1 ? 'line' : 'lines'),
-				stat('Unchanged', count('same').toLocaleString('en'), ignored ? `and ${ignored.toLocaleString('en')} ignored` : undefined),
+				stat('Unchanged', same.toLocaleString('en'), ignored ? `and ${ignored.toLocaleString('en')} ignored` : undefined),
 			),
 		];
+		if (shown) out.unshift(make('div', 'head-row', make('span', 'muted read-as', 'Read as'), make('div', 'tools', readToggle())));
 
 		if (!added && !removed) {
 			out.push(
@@ -242,30 +348,22 @@ import Tool from '../../layouts/Tool.astro';
 				),
 			);
 		}
-		if (visible.size > MAX_ROWS)
-			out.push(make('p', 'note warn', `Only the first ${MAX_ROWS.toLocaleString('en')} lines are drawn. Copy the result to get all of it, or show changes only.`));
-
-		if (added || removed || mode === 'all') {
-			out.push(
-				make(
-					'section',
-					'breakout',
-					make('div', 'head-row', make('h2', '', 'Differences'), make('div', 'tools', layoutToggle(), copyButton(() => toText([...visible]), 'Copy as text'))),
-					make('div', 'scroll', view === 'split' ? split(rows, visible, marks) : unified(rows, visible, marks)),
-				),
-			);
-		}
+		if (added || removed || lines.all) out.push(...lines.draw('Differences'));
 		results.replaceChildren(...out);
 		outcome.say(added || removed ? `${pluralCount(added, 'line')} added, ${pluralCount(removed, 'line')} removed.` : 'No differences.');
 	}
 
 	const later = debounce(update, 150);
 	const outcome = outcomeLine('#results');
+	const EXAMPLES = [
+		[EXAMPLE_BEFORE, EXAMPLE_AFTER],
+		[SHOW_BEFORE, SHOW_AFTER],
+	];
 	const kept = keepText({
 		fields: [before, after],
 		clear: $<HTMLButtonElement>('#clear'),
 		undo: $<HTMLButtonElement>('#undo'),
-		own: () => !!(before.value + after.value).trim() && !(before.value === EXAMPLE_BEFORE && after.value === EXAMPLE_AFTER),
+		own: () => !!(before.value + after.value).trim() && !EXAMPLES.some(([old, now]) => before.value === old && after.value === now),
 		restored: update,
 	});
 
@@ -292,13 +390,14 @@ import Tool from '../../layouts/Tool.astro';
 
 	for (const el of options) el.addEventListener('change', update);
 
-	$('#example').addEventListener('click', () => {
-		kept.save();
-		outcome.expect();
-		before.value = EXAMPLE_BEFORE;
-		after.value = EXAMPLE_AFTER;
-		update();
-	});
+	['#example', '#show-example'].forEach((button, i) =>
+		$(button).addEventListener('click', () => {
+			kept.save();
+			outcome.expect();
+			[before.value, after.value] = EXAMPLES[i];
+			update();
+		}),
+	);
 	$('#swap').addEventListener('click', () => {
 		[before.value, after.value] = [after.value, before.value];
 		update();
@@ -313,8 +412,10 @@ import Tool from '../../layouts/Tool.astro';
 	const p = params();
 	const linkedView = p.get('view');
 	if (linkedView === 'split' || linkedView === 'unified') view = linkedView;
+	asText = p.get('read') === 'text';
 	settings.fromParams(p);
 	update();
+	openLinkedReference();
 </script>
 
 <style>
@@ -351,6 +452,55 @@ import Tool from '../../layouts/Tool.astro';
 		.pair {
 			grid-template-columns: 1fr;
 		}
+	}
+
+	/* Show output: one table of changes for each table read. The word says what happened, the
+	   colour repeats it. */
+	.results :global(.read-as) {
+		white-space: nowrap;
+	}
+	.results :global(.show-count) {
+		margin: 0.2rem 0 0.6rem;
+		color: var(--muted);
+	}
+	.results :global(.show-table + .note),
+	.results :global(.show-table .note),
+	.results :global(.show-rest) {
+		margin-top: 0.8rem;
+	}
+	.results :global(.change) {
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.results :global(.change:is(.lost, .down)) {
+		color: var(--bad);
+	}
+	.results :global(.change:is(.added, .up)) {
+		color: var(--accent);
+	}
+	.results :global(.show-table .scroll) {
+		max-height: none;
+		border: none;
+	}
+	.results :global(.show-table .data .mono) {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.show-table .data td:nth-child(2)) {
+		min-width: 9rem;
+	}
+	.results :global(.show-table .data td:nth-child(n + 3)) {
+		width: 36%;
+	}
+	.results :global(.show-fields > span) {
+		display: block;
+	}
+	.results :global(td > .faint),
+	.results :global(.show-fields .faint) {
+		font-family: var(--font-sans);
+	}
+	.results :global(.faint) {
+		color: var(--faint);
 	}
 
 	/* The comparison. Added and removed lines carry a sign as well as a colour. */

@@ -1203,6 +1203,20 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The random round trip in the tests applies the commands with a small model built from the
   same rules: it checks structure and order, not that the rules match a device.
 
+## Config and text compare: show output
+
+- Show output before and after a change (2026-12-25, Rajavel's ask) extends this tool and is not a
+  tool of its own. Configurations and other text must compare as before: `compareShow` returns null
+  for them, and a test runs every example configuration through it.
+- Ages, uptimes, timers and counters are never changes. A session up on both sides with a shorter
+  uptime after gets a note, not a count.
+- No line may vanish: what `readShow` does not put in a table stays out of `read` and is compared as
+  text. Mark a line as read only when it is in a table or says nothing on its own.
+- A table missing on one side is not "all lost": the paste may have left it out. It counts as empty
+  only when its command is there and printed nothing (an error message is not nothing).
+- The formats were read in the documents in `sources.ts`; the forms with no sample there are named
+  at the top of `src/lib/show/parse.ts`. None was checked on a device.
+
 ## Link config checker
 
 - `/tools/link-check/` ("Link config checker", 2026-12-25, Rajavel's choice from a list of ideas), in
