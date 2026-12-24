@@ -716,7 +716,8 @@ const OWN_NEIGHBORS = /^(address-family|scope)\b.* vrf \S+/;
 // itself: the comparison then removes nothing that has gone already, and sets again what the
 // intended configuration keeps. What "no neighbor G remote-as" does to a group is not in the
 // reference, so a group goes only with its own line.
-function withoutGoneNeighbors(run: Node[], want: Node[], context: string[], warnings: Set<string>): Node[] {
+// `takers` collects those lines.
+function withoutGoneNeighbors(run: Node[], want: Node[], context: string[], warnings: Set<string>, takers: Set<Node>): Node[] {
 	const wanted = new Set(want.map((n) => n.key));
 	const lines = (re: RegExp) => run.flatMap((node) => {
 		const m = re.exec(node.lower);
@@ -734,6 +735,8 @@ function withoutGoneNeighbors(run: Node[], want: Node[], context: string[], warn
 	}
 	for (const l of [...lines(/^neighbor (\S+) remote-as /), ...members]) if (l.gone && !isGroup.has(l.name) && !goneBy.has(l.name)) goneBy.set(l.name, l.node);
 
+	for (const by of goneBy.values()) takers.add(by);
+
 	const strip = (nodes: Node[]): Node[] =>
 		nodes
 			.filter((n) => {
@@ -749,17 +752,56 @@ function withoutGoneNeighbors(run: Node[], want: Node[], context: string[], warn
 	const wantByKey = new Map(want.map((n) => [n.key, n]));
 	return (goneBy.size ? strip(run) : run).map((n) => {
 		const w = OWN_NEIGHBORS.test(n.lower) && wantByKey.get(n.key);
-		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [...context, n.text], warnings) } : n;
+		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [...context, n.text], warnings, takers) } : n;
 	});
+}
+
+// "no neighbor X activate" can take more than the address family. The command reference (neighbor
+// activate) says it removes "all configurations associated with the neighbor both inside and outside
+// address family configuration mode". Its example shows that for a neighbor of a VRF, and that
+// "neighbor X activate" brings back remote-as and version but not the weight and the prefix-list. The
+// same example has a neighbor outside a VRF that stays with "no neighbor 10.0.0.1 activate" under
+// IPv4. So the line is marked and nothing is set again, as what is left is not known. A neighbor the
+// commands create, or remove and set again, has nothing to lose there and gets no warning.
+function warnDeactivated(blocks: Block[], run: Node[], takers: Set<Node>, warnings: Set<string>) {
+	for (const b of blocks) {
+		if (!/^router bgp /i.test(b.context[0] ?? '')) continue;
+		// The running lines whose neighbors this section shares: the VRF's own, or all outside VRFs.
+		let scope: Node[] = [];
+		let level = run;
+		let vrf = false;
+		b.context.forEach((text, i) => {
+			level = level.find((n) => n.key === keyOf(text))?.children ?? [];
+			const own = OWN_NEIGHBORS.test(text.toLowerCase());
+			if (i === 0 || own) scope = level;
+			vrf ||= own;
+		});
+		const flat = (nodes: Node[]): Node[] => nodes.flatMap((n) => (OWN_NEIGHBORS.test(n.lower) ? [] : [n, ...flat(n.children)]));
+		const there = new Set(flat(scope).filter((n) => !takers.has(n)).map(neighborOf));
+		const names: string[] = [];
+		for (const l of b.lines) {
+			const name = /^no neighbor (\S+) activate$/i.exec(l.text)?.[1];
+			if (!name || !there.has(name.toLowerCase())) continue;
+			names.push(name);
+			l.note = { level: 'warning', message: `This may remove other configuration of neighbor ${name} too.` };
+		}
+		if (!names.length) continue;
+		const which = `neighbor${names.length > 1 ? 's' : ''} ${names.join(', ')}`;
+		const example = vrf
+			? 'Its example shows this for a neighbor of a VRF, and activating the neighbor again, as the undo commands do, did not bring back its weight and prefix-list.'
+			: 'Its example shows this for a neighbor of a VRF, but also has one outside a VRF that stays, so it is not clear what happens here.';
+		warnings.add(`In ${b.context.join(' > ')}, "no neighbor … activate" may remove all the configuration of ${which}, also outside this address family, as Cisco’s command reference says. ${example} Save the running configuration first and check the neighbor after.`);
+	}
 }
 
 export function remediate(runningText: string, intendedText: string, platformChoice: PlatformChoice = 'auto'): Remediation {
 	const platform = platformChoice === 'auto' ? detectPlatform(`${runningText}\n${intendedText}`) : platformChoice;
 	const want = toNodes(parseTree(intendedText));
 	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set() };
+	const takers = new Set<Node>();
 	const run = toNodes(parseTree(runningText)).map((n) => {
 		const w = platform === 'ios' && n.lower.startsWith('router bgp ') && want.find((x) => x.key === n.key);
-		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [n.text], out.warnings) } : n;
+		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [n.text], out.warnings, takers) } : n;
 	});
 
 	const isList = (n: Node) => !n.children.length && !!listId(n.text);
@@ -842,6 +884,8 @@ export function remediate(runningText: string, intendedText: string, platformCho
 		if (last && last.context.join('\n') === b.context.join('\n')) last.lines.push(...b.lines);
 		else blocks.push({ context: b.context, lines: [...b.lines] });
 	}
+
+	if (platform === 'ios') warnDeactivated(blocks, run, takers, out.warnings);
 
 	const MANAGEMENT = /^(line (vty|con)|interface mgmt|aaa |username |ip ssh|ssh |tacacs|radius|vrf context management|ip http)/i;
 	if (blocks.some((b) => MANAGEMENT.test(b.context[0] ?? '') || b.lines.some((l) => MANAGEMENT.test(l.text)))) {
