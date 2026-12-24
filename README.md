@@ -125,7 +125,7 @@ what happens to what you paste, and how a tool reaches its answer.
   (the ACL and QoS analyzers, the route policy simulator, the OSPF explainer, the capture builder),
   and every sample on the site is pinned word for word.
 - Worked examples from Cisco's documents and RFCs run as tests against the results printed there,
-  for the BGP, ACL and config remediation tools
+  for the BGP, OSPF, ACL, QoS, config remediation and reference audit tools
   ([tests/published-examples.test.ts](tests/published-examples.test.ts)).
 - None of this is a test on a device. The tools are checked against documents.
 - Templates in the automation playground are untrusted input: they render in a locked-down Web

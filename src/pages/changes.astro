@@ -12,6 +12,25 @@ const months: { name: string; entries: Entry[] }[] = [
 		name: 'December 2026',
 		entries: [
 			{
+				date: '2026-12-25',
+				corrected: true,
+				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> called match lines needless when it could not read them. In a class-map with two or more lines such as <code>match protocol</code> or <code>match qos-group</code>, it said each of them “changes nothing”. If you removed a line because of that, put it back. It now says so only when the other lines settle it whatever the unread ones match.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
+				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> did not read a policer with its burst as a plain number (<code>police cir 1m 1250</code>, as Cisco’s guides write it), and then said a priority class had no policer and IOS would reject the policy. It also called 100 percent of bandwidth too much in a policy without <code>priority percent</code>. Both findings were wrong and are gone. It now reads <code>match class</code>, <code>peak-rate</code>, <code>queue-buffers</code> and <code>service-policy out</code> too.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
+				html: 'The <a href="/tools/config-references/">reference audit</a> reported missing objects that were not missing. It took words after a name, or in a description, for names of their own (<code>match community 2 exact</code>, <code>bgp route-map priority</code>, <code>redistribute vrf global</code>), and did not know <code>Null0</code> or an interface written in two words (<code>serial 0</code>). On a Nexus it said a range on <code>member vni</code> had no VLAN, and asked for a VLAN on a VRF’s <code>vni … l3</code>, which needs none.',
+			},
+			{
+				date: '2026-12-25',
+				html: 'I ran the worked examples in Cisco’s guides and in RFC 2328 through the QoS, OSPF and reference audit tools as well. The corrections above came from that. The <a href="/tools/ospf/">OSPF explainer</a> gave every route these documents state, apart from one behind a virtual link and one choice between a type 5 and a type 7 route, which it says it does not model. This checks the tools against documents, not against a router.',
+			},
+			{
 				date: '2026-12-24',
 				html: 'The site’s <a href="https://github.com/rajavelcp/networkbench" rel="noopener">source code</a> is public on GitHub, with its tests, for anyone who wants to check how a tool works or what it does with your data.',
 			},

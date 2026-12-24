@@ -556,8 +556,8 @@ assumes a packet that is not a fragment.
    which has DSCP and CoS dimensions). Each class-map becomes, per family, the packets surely in
    it and those that may be. A policy class that earlier classes surely take all of is "never
    matches"; one that no packet meets is "matches nothing", naming the lines that cannot hold
-   together; a match line without which the class surely and maybe matches the same packets
-   "changes nothing"; a child policy's class that nothing reaching its parent class reaches is
+   together; a match line without which the class matches the same packets, whatever the lines it
+   cannot read match, "changes nothing"; a child policy's class that nothing reaching its parent class reaches is
    "out of reach". Missing names, near misses in case, other types and loops are problems; past
    `MAX_BOXES` a policy is "too complex".
 5. **Checks** (`checks.ts`). Each check is a sentence quoted from a Cisco document named in the
@@ -635,7 +635,7 @@ NX-OS `system qos` are not modelled.
 
 **How it is tested.** `tests/published-examples.test.ts` runs worked examples from Cisco's
 documents and RFCs, with the results they state, through this tool, the best-path explainer, the ACL
-analyzer and config remediation. `tests/policy.test.ts` covers reading and evaluation, and pins every try of
+analyzer, config remediation, the QoS analyzer, the OSPF explainer and the reference audit. `tests/policy.test.ts` covers reading and evaluation, and pins every try of
 both samples (`?example=simple`, `?example=complex`, from `examples.ts`).
 `tests/policy-analyze.test.ts` runs random cross-checks of every finding against the evaluator.
 

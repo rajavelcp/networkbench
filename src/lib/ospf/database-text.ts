@@ -62,6 +62,10 @@ export const IGNORED = [
 	/^Do Not Age/i,
 	// A prompt and command pasted with the output ("R1#show ip ospf database network").
 	/^\S+[#>]\s*show\b/i,
+	// The prompt after the output ("R1#", "SW1(5)#"), and a comment line, as Cisco's documents have.
+	/^[\w.()-]+[#>]$/,
+	/^!/,
+	/^Unconditional NSSA translator$/i,
 ];
 
 // A result being filled as the lines are read. `emptyDatabase` makes the database of a new area.
