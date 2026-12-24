@@ -160,8 +160,8 @@ For a security problem, please do not open an issue; see [SECURITY.md](SECURITY.
 
 ## License
 
-There is no license. The source is published for review: you may read it and run it to check
-the site, but all rights are reserved.
+Copyright Rajavel Pachamuthu. All rights reserved. The source is published for review: you may
+read it and run it to check the site, but not reuse or redistribute it.
 
 ## Commands
 
