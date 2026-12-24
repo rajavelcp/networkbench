@@ -1186,6 +1186,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   neighbor of a VRF, where activating again brings back `remote-as` and `version` but not `weight` and
   `prefix-list`; a neighbor outside a VRF stays in the same example. What is left is not known, so nothing
   is set again. No warning for a neighbor the commands create or set again (`warnDeactivated`).
+- The undo commands show their notes and warnings like the commands do, and the fold's title says when there
+  are warnings (2026-12-24). Warnings are read in both directions, so word them for both.
 - Order: features and definitions are added before the sections using them and removed after.
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a
