@@ -1,0 +1,130 @@
+---
+// One line under the intro of the home page and the tools index: "Latest advisory:" and the newest
+// network vendor CVE from the public file (src/lib/cve-feed.ts), linking to its advisory, with
+// "See all" to the list page. The page needs CVE_FEED_CSP (src/lib/csp.ts).
+//
+// It is built as a plain link to the list page, and stays that without JavaScript and when the file
+// cannot be fetched, is empty or is stale. The script swaps the CVE in, after the page has loaded.
+// The line's height is kept for it from the start, so nothing below moves: one row on a wide
+// screen, two on a phone, more on the narrowest and with large text.
+---
+
+<aside class="advisory" aria-label="Network vendor advisories">
+	<p id="advisory"><a href="/advisories/">Network vendor advisories</a></p>
+</aside>
+
+<script>
+	import { affected, bannerItem, loadFeed, reason } from '../lib/cve-feed';
+	import { $, link, make, outsideLink } from '../lib/dom';
+
+	async function show() {
+		let item;
+		try {
+			item = bannerItem(await loadFeed());
+		} catch {
+			return; // The plain link stays.
+		}
+		const line = $('#advisory');
+		// Never take away a link the visitor is on.
+		if (!item || line.contains(document.activeElement)) return;
+		const why = reason(item);
+		const newest = outsideLink(make('span', 'id', item.id), item.url);
+		newest.append(make('span', 'sr-only', ' (opens in a new tab)'));
+		const all = link('See all', '/advisories/');
+		all.append(make('span', 'sr-only', ' network vendor advisories'));
+		line.replaceChildren(
+			make('span', 'first', make('span', 'label', 'Latest advisory:'), ' ', newest, ' ', why && make('span', 'why', why)),
+			' ',
+			make('span', 'what', affected(item)),
+			' ',
+			all,
+		);
+	}
+
+	if (document.readyState === 'complete') show();
+	else addEventListener('load', show, { once: true });
+</script>
+
+<style>
+	.advisory {
+		margin-top: 1.35rem;
+	}
+	p {
+		display: flex;
+		gap: 0 0.55em;
+		max-width: none;
+		min-height: 1.5rem;
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.85rem;
+		line-height: 1.5rem;
+		white-space: nowrap;
+	}
+	p :global(a) {
+		flex: none;
+		color: inherit;
+	}
+	p :global(a:hover),
+	p :global(a:hover .id) {
+		color: var(--accent);
+	}
+	p :global(.first) {
+		display: contents;
+	}
+	p :global(.id) {
+		color: var(--text);
+		font-family: var(--font-mono);
+		letter-spacing: -0.01em;
+	}
+	/* Why it is listed, in weight and not in red: the red on these pages marks a config line's
+	   finding, and here it drew the eye before the headline. */
+	p :global(.why) {
+		order: 1;
+		color: var(--text);
+		font-weight: 500;
+	}
+	p :global(.first > *) {
+		flex: none;
+	}
+	/* A long vendor and product is cut; the CVE and why it is here never are. */
+	p :global(.what) {
+		overflow: hidden;
+		min-width: 0;
+		text-overflow: ellipsis;
+	}
+	p :global(.what + a) {
+		order: 2;
+		margin-left: 0.5em;
+	}
+	/* On a phone the vendor and product take a second row, with "See all" at its end. */
+	@media (max-width: 40rem) {
+		p {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-content: start;
+			gap: 0 1em;
+			min-height: 3rem;
+		}
+		p :global(.first) {
+			display: flex;
+			flex-wrap: wrap;
+			grid-column: 1 / -1;
+			gap: 0 0.55em;
+		}
+	}
+	/* Narrower, or with large browser text, the label has a row of its own. */
+	@media (max-width: 22em) {
+		p {
+			min-height: 4.5rem;
+		}
+		p :global(.label) {
+			width: 100%;
+		}
+	}
+	/* A phone at 200% text: the reason wraps under the CVE as well. */
+	@media (max-width: 15em) {
+		p {
+			min-height: 6rem;
+		}
+	}
+</style>

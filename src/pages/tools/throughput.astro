@@ -1,0 +1,227 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Throughput calculator"
+	description="Bandwidth-delay product, the throughput a single TCP stream can reach given its window, latency and packet loss, and how long a transfer will take."
+>
+	<p class="lead">
+		Why a single transfer over a long link runs slower than the circuit: the TCP window and
+		packet loss both cap a stream, and latency makes both worse.
+	</p>
+
+	<div class="form">
+		<div class="fields">
+			<div class="field">
+				<span>Link bandwidth</span>
+				<div class="pair">
+					<input name="bw" aria-label="Link bandwidth" type="number" min="0" step="any" value="1" />
+					<select name="bwu" aria-label="Link bandwidth unit">
+						<option value="1e3">Kbps</option>
+						<option value="1e6">Mbps</option>
+						<option value="1e9" selected>Gbps</option>
+					</select>
+				</div>
+			</div>
+			<label class="field">
+				<span>Round-trip time <small>ms</small></span>
+				<input name="rtt" type="number" min="0" step="any" value="40" class="narrow" />
+			</label>
+			<div class="field">
+				<span>TCP window <small>64 KiB without window scaling</small></span>
+				<div class="pair">
+					<input name="win" aria-label="TCP window" type="number" min="0" step="any" value="64" />
+					<select name="winu" aria-label="TCP window unit">
+						<option value="1024" selected>KiB</option>
+						<option value="1048576">MiB</option>
+					</select>
+				</div>
+			</div>
+			<label class="field">
+				<span>Packet loss <small>%</small></span>
+				<input name="loss" type="number" min="0" max="99.99" step="any" value="0" class="narrow" />
+			</label>
+			<label class="field">
+				<span>MSS <small>bytes</small></span>
+				<input name="mss" type="number" min="1" max="65495" step="1" value="1460" class="narrow" />
+			</label>
+			<div class="field">
+				<span>Data to move</span>
+				<div class="pair">
+					<input name="size" aria-label="Data to move" type="number" min="0" step="any" value="10" />
+					<select name="sizeu" aria-label="Data to move unit">
+						<option value="1e6">MB</option>
+						<option value="1e9" selected>GB</option>
+						<option value="1e12">TB</option>
+					</select>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+</Tool>
+
+<script>
+	import { $, make, params, setParams, stat, table } from '../../lib/dom';
+	import { formState } from '../../lib/form-state';
+	import { checkNumbers } from '../../lib/number-field';
+	import { statusLine } from '../../lib/outcome';
+	import { duration } from '../../lib/format';
+	import { formatBytes, formatRate, throughput } from '../../lib/throughput';
+
+	const form = $('.form');
+	const results = $('#results');
+	const say = statusLine();
+	const settings = formState(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]'));
+	const num = (name: string) => Number(settings.get(name));
+	// A number and the size of the unit chosen beside it.
+	const sized = (name: string) => num(name) * Number(settings.get(`${name}u`));
+
+	function update() {
+		setParams(settings.toParams());
+
+		const faults = checkNumbers(
+			{
+				bw: { what: 'a bandwidth', above: true },
+				rtt: { what: 'a round-trip time', above: true, unit: ' ms' },
+				win: { what: 'a TCP window', above: true },
+				loss: { what: 'a packet loss', max: 100, below: true, unit: '%' },
+				mss: { what: 'an MSS', min: 1, max: 65495, whole: true, unit: ' bytes' },
+				size: { what: 'the data to move', optional: true },
+			},
+			(name) => form.querySelector(`[name="${name}"]`)!,
+		);
+		if (faults.length) {
+			results.replaceChildren(...faults.map((text) => make('p', 'note bad', text)));
+			say(faults.join(' '));
+			return;
+		}
+
+		const link = sized('bw');
+		const window = sized('win');
+		const data = sized('size');
+		const loss = num('loss') / 100;
+		const result = throughput({ link, rtt: num('rtt') / 1000, window, mss: num('mss'), loss })!;
+		say(`One TCP stream: ${formatRate(result.single)}, limited by ${result.limiter}.`);
+		const { bdp, windowLimit, lossLimit, single, limiter, streams } = result;
+
+		const bar = (label: string, value: number, note: string) => {
+			const fill = make('span', value < link ? 'fill' : 'fill full');
+			fill.style.width = `${Math.max(0.5, Math.min(100, (value / link) * 100))}%`;
+			return make(
+				'div',
+				'meter',
+				make('div', 'meter-label', make('span', '', label), make('b', '', isFinite(value) ? formatRate(value) : 'No limit')),
+				make('div', 'track', fill),
+				make('small', '', note),
+			);
+		};
+
+		results.replaceChildren(
+			make(
+				'div',
+				'stats',
+				stat('One TCP stream', formatRate(single), `limited by ${limiter}`, true),
+				stat('Bandwidth-delay product', formatBytes(bdp), 'window needed to fill the link'),
+				stat('Streams to fill the link', String(streams), single < link ? 'in parallel, same conditions' : 'one stream is enough'),
+			),
+			make(
+				'section',
+				'',
+				make('h2', '', 'What limits a single stream'),
+				bar('Link', link, 'The circuit itself.'),
+				bar(
+					'TCP window',
+					windowLimit,
+					windowLimit < link
+						? `A ${formatBytes(window)} window allows ${formatRate(windowLimit)} at ${num('rtt')} ms. To fill the link it needs ${formatBytes(bdp)}.`
+						: 'The window is large enough to fill the link.',
+				),
+				bar(
+					'Packet loss',
+					lossLimit,
+					loss > 0
+						? `At ${num('loss')}% loss, the Mathis formula puts a stream at about ${formatRate(lossLimit)}.`
+						: 'No loss entered. Even 0.01% loss can cap a long-distance stream well below the link rate.',
+				),
+			),
+			data
+				? make(
+						'section',
+						'',
+						make('h2', '', 'Transfer time'),
+						table(
+							['', 'Rate', 'Time'],
+							[
+								['One TCP stream', [formatRate(single), 'num'], [duration((data * 8) / single), 'num']],
+								['Whole link', [formatRate(link), 'num'], [duration((data * 8) / link), 'num']],
+							],
+							['', 'num', 'num'],
+						),
+						make('p', 'legend', 'Before protocol overhead, which takes a few percent more.'),
+					)
+				: '',
+		);
+	}
+
+	form.addEventListener('input', update);
+	settings.fromParams(params());
+	update();
+</script>
+
+<style>
+	.pair {
+		display: flex;
+	}
+	.pair input {
+		width: 6.5rem !important;
+		border-radius: 4px 0 0 4px !important;
+	}
+	.pair select {
+		width: auto !important;
+		margin-left: -1px;
+		border-radius: 0 4px 4px 0 !important;
+	}
+	.results :global(.meter) {
+		display: grid;
+		gap: 0.3rem;
+		padding: 0.8rem 0;
+		border-bottom: 1px solid var(--rule);
+	}
+	.results :global(.meter-label) {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		font-size: 0.92rem;
+	}
+	.results :global(.meter-label b) {
+		font-family: var(--font-mono);
+		font-weight: 500;
+	}
+	.results :global(.track) {
+		height: 0.6rem;
+		overflow: hidden;
+		border-radius: 3px;
+		background: var(--code-bg);
+	}
+	.results :global(.fill) {
+		display: block;
+		height: 100%;
+		background: var(--mark-warn);
+	}
+	.results :global(.fill.full) {
+		background: var(--accent);
+	}
+	.results :global(.meter small) {
+		color: var(--muted);
+		font-size: 0.84rem;
+	}
+	.results :global(.legend) {
+		margin: 0.6rem 0 0;
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+</style>

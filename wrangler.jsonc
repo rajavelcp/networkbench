@@ -1,0 +1,21 @@
+// Cloudflare Worker that serves networkbench.net: the static Astro build, plus the /api/dns relay
+// the DNS tools fall back to when a network blocks DNS-over-HTTPS (worker/dns.ts).
+{
+	"name": "networkbench",
+	"main": "worker/index.ts",
+	"compatibility_date": "2025-09-01",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		// Files that exist are served without the Worker. A request for anything else, such as
+		// /api/dns or a missing script, goes to it; only opening a missing page gets 404.html directly.
+		// Do not add run_worker_first: with any pattern there, a missing script skips the Worker,
+		// and the browser keeps the 404 for a year (worker/index.ts).
+		"not_found_handling": "404-page"
+	},
+	// No stored logs: the privacy page promises the DNS relay keeps no record of queries.
+	// To debug, `npx wrangler tail` shows requests live without storing them.
+	"observability": { "logs": { "enabled": false } },
+	// Branch builds other than main run `npx wrangler preview`, which needs this block.
+	"previews": {}
+}

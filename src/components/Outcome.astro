@@ -1,0 +1,28 @@
+---
+// The outcome beside a tool's input, wired by outcomeLine() in src/lib/outcome.ts.
+---
+
+<p class="outcome">
+	<span id="outcome-words" role="status"></span>
+	<button class="link-btn" type="button" id="outcome-go" hidden>See the result</button>
+</p>
+
+<style>
+	.outcome {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 0.8rem;
+		min-height: 1.6rem;
+		margin: 0;
+		font-size: 0.92rem;
+	}
+	#outcome-words {
+		font-weight: 500;
+	}
+	#outcome-go {
+		color: var(--accent);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+</style>

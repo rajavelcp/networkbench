@@ -1,0 +1,374 @@
+---
+import Outcome from '../../components/Outcome.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Certificate decoder"
+	description="Decode a PEM certificate, chain or CSR: names, validity, key, usage and fingerprints, and whether a chain is in the right order. Runs in your browser."
+>
+	<p class="lead">
+		Paste a certificate, a chain of certificates or a signing request (CSR) in PEM form to see the
+		names it covers, when it expires, its key and what it may be used for. For a chain, you also
+		see whether the certificates are in the order a server should send them.
+	</p>
+
+	<div class="form">
+		<div class="field">
+			<span class="side-head">
+				<label for="input">Certificates or CSR <small>the text that starts with -----BEGIN CERTIFICATE-----</small></label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="example">Load an example</button>
+					<span>
+						<button class="link-btn" type="button" id="open">Open a file</button>
+						<button class="link-btn" type="button" id="clear">Clear</button>
+						<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+					</span>
+				</span>
+			</span>
+			<textarea id="input" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----&#10;MIID…&#10;-----END CERTIFICATE-----"></textarea>
+			<input type="file" id="file" accept=".pem,.crt,.cer,.csr,.req,.txt,.ca-bundle" hidden />
+		</div>
+		<div class="fields">
+			<label class="field">
+				<span>Check a hostname <small>optional</small></span>
+				<input id="host" class="mono-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="www.example.com" />
+			</label>
+			<div class="read"><Outcome /></div>
+		</div>
+	</div>
+
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		Everything is decoded in your browser. Nothing you paste is sent anywhere or kept in the
+		address bar. Certificates and CSRs are public, but a private key is not: leave it out.
+	</p>
+</Tool>
+
+<script>
+	import chainExample from '../../data/example-chain.pem?raw';
+	import { $, copyButton, facts, link, make, onPick, table, toolHref } from '../../lib/dom';
+	import { listed as andList, plural } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { outcomeLine } from '../../lib/outcome';
+	import { relative } from '../../lib/rdap';
+	import {
+		type Decoded,
+		type Verdict,
+		commonName,
+		decode,
+		fingerprint,
+		formatName,
+		isSelfIssued,
+		matchesHost,
+		orderChain,
+		parsePem,
+		toPem,
+		verifySignature,
+	} from '../../lib/x509';
+
+	const input = $<HTMLTextAreaElement>('#input');
+	const host = $<HTMLInputElement>('#host');
+	const picker = $<HTMLInputElement>('#file');
+	const results = $('#results');
+
+	const DAY = 86400000;
+	const when = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+	const colons = (value: string) => (value.match(/.{1,2}/g) ?? []).join(':').toUpperCase();
+	const badge = (text: string, kind = '') => make('span', kind ? `badge ${kind}` : 'badge', text);
+
+	// A value that arrives later, such as a fingerprint: a placeholder that fills itself in.
+	function pending(promise: Promise<string | Node>): Node {
+		const span = make('span', '', '…');
+		promise.then(
+			(value) => span.replaceChildren(value),
+			() => span.replaceChildren('could not be worked out'),
+		);
+		return span;
+	}
+
+	const VERDICT: Record<Verdict, [string, string]> = {
+		valid: ['Verified', 'ok'],
+		invalid: ['Does not verify', 'bad'],
+		unchecked: ['Not checked', ''],
+	};
+	const verdictBadge = (promise: Promise<Verdict>) => pending(promise.then((v) => badge(VERDICT[v][0], VERDICT[v][1])));
+
+	function role(cert: Decoded) {
+		if (isSelfIssued(cert)) return cert.ca === false ? 'Self-signed' : 'Root';
+		return cert.ca ? 'Intermediate' : 'Leaf';
+	}
+
+	function expiry(cert: Decoded): [string, string] {
+		const now = Date.now();
+		if (now > cert.notAfter!.getTime()) return ['Expired', 'bad'];
+		if (now < cert.notBefore!.getTime()) return ['Not valid yet', 'warn'];
+		if (cert.notAfter!.getTime() - now < 30 * DAY) return ['Expires soon', 'warn'];
+		return ['Valid', 'ok'];
+	}
+
+	// The names as a list, one per line, with a label for anything that is not a DNS name.
+	function nameList(item: Decoded): Node {
+		if (!item.names.length) return make('span', 'muted', 'None');
+		return make('span', '', ...item.names.flatMap((name, i) => [i ? '\n' : '', name.kind === 'DNS' ? name.value : `${name.value}  (${name.kind})`]));
+	}
+
+	// Things worth pointing out about one certificate or CSR.
+	function warnings(item: Decoded): HTMLElement[] {
+		const out: [string, string][] = [];
+		const endEntity = item.ca !== true;
+		if (item.kind === 'certificate') {
+			const now = Date.now();
+			const left = Math.ceil((item.notAfter!.getTime() - now) / DAY);
+			if (left < 0) out.push(['bad', `This certificate expired ${relative(item.notAfter!.toISOString())}.`]);
+			else if (now < item.notBefore!.getTime()) out.push(['warn', `This certificate is not valid until ${when(item.notBefore!)}.`]);
+			else if (left < 30) out.push(['warn', `This certificate expires in ${plural(left, 'day')}.`]);
+			if (item.precertificate) out.push(['warn', 'This is a precertificate, made for Certificate Transparency logs. Servers cannot use it.']);
+		}
+		if (endEntity && !item.names.length) {
+			out.push([
+				'warn',
+				item.kind === 'csr'
+					? 'No subject alternative names are requested. Browsers ignore the common name, so ask for the hostnames as alternative names.'
+					: 'There are no subject alternative names. Browsers ignore the common name, so they will not accept this certificate for any hostname.',
+			]);
+		}
+		if (item.weakSignature) out.push(['bad', `${item.signatureName} is no longer trusted. Use SHA-256 or better.`]);
+		if (item.key.algorithm === 'RSA' && item.key.bits < 2048) out.push(['bad', `A ${item.key.bits}-bit RSA key is too short. Use at least 2048 bits.`]);
+		return out.map(([kind, text]) => make('p', `note ${kind}`, text));
+	}
+
+	function hostNote(item: Decoded): HTMLElement | null {
+		const wanted = host.value.trim().toLowerCase();
+		if (!wanted || item.ca === true) return null;
+		return matchesHost(wanted, item.names)
+			? make('p', 'note ok', make('code', '', wanted), item.kind === 'csr' ? ' is among the names requested.' : ' is covered by this certificate.')
+			: make('p', 'note bad', make('code', '', wanted), item.kind === 'csr' ? ' is not among the names requested.' : ' is not covered by this certificate.');
+	}
+
+	function describe(item: Decoded, title: string, badges: Node[]): HTMLElement {
+		const rows: [string, string | Node, string?][] = [['Subject', formatName(item.subject) || '(empty)']];
+		const firstDns = item.names.find((n) => n.kind === 'DNS')?.value.replace(/^\*\./, '');
+
+		rows.push([item.kind === 'csr' ? 'Names requested' : 'Names', nameList(item)]);
+		if (item.kind === 'certificate') {
+			const total = Math.round((item.notAfter!.getTime() - item.notBefore!.getTime()) / DAY);
+			rows.push(
+				['Issuer', formatName(item.issuer!)],
+				['Valid from', when(item.notBefore!)],
+				['Valid until', `${when(item.notAfter!)}  (${relative(item.notAfter!.toISOString())})`],
+				['Lifetime', plural(total, 'day'), 'plain'],
+			);
+		}
+		rows.push(['Key', item.key.label, 'plain'], ['Signature', item.signatureName, 'plain']);
+		if (item.kind === 'csr') {
+			rows.push(['Signed by its key', verdictBadge(verifySignature(item, item.spki, item.key)), 'plain']);
+		}
+		if (item.keyUsage.length) rows.push(['Key usage', item.keyUsage.join(', '), 'plain']);
+		if (item.extendedUsage.length) rows.push(['Extended usage', item.extendedUsage.join(', '), 'plain']);
+		if (item.ca !== null) {
+			rows.push(['Certificate authority', item.ca ? `Yes${item.pathLength !== null ? `, with at most ${plural(item.pathLength, 'CA')} below it` : ''}` : 'No', 'plain']);
+		}
+		if (item.kind === 'certificate') {
+			rows.push(
+				['Serial number', colons(item.serial!)],
+				['SHA-256 fingerprint', pending(fingerprint(item.der, 'SHA-256'))],
+				['SHA-1 fingerprint', pending(fingerprint(item.der, 'SHA-1'))],
+			);
+			if (item.subjectKeyId) rows.push(['Subject key ID', colons(item.subjectKeyId)]);
+			if (item.authorityKeyId) rows.push(['Authority key ID', colons(item.authorityKeyId)]);
+			if (item.policies?.length) rows.push(['Policy', item.policies.join(', '), 'plain']);
+			if (item.ocsp?.length) rows.push(['OCSP', item.ocsp.join('\n')]);
+			if (item.caIssuers?.length) rows.push(['Issuer certificate', item.caIssuers.join('\n')]);
+			if (item.crl?.length) rows.push(['Revocation list', item.crl.join('\n')]);
+			if (item.scts) rows.push(['Transparency', `${plural(item.scts, 'log timestamp')} (SCT) included`, 'plain']);
+			if (item.mustStaple) rows.push(['OCSP stapling', 'Required (must-staple)', 'plain']);
+		}
+		if (item.other.length) rows.push(['Other extensions', item.other.map((e) => `${e.name}${e.critical ? ' (critical)' : ''}`).join(', '), 'plain']);
+		if (firstDns && item.kind === 'certificate' && item.ca !== true) {
+			rows.push(['Look up', make('span', 'lookups', link('Health check →', toolHref('health', firstDns.replace(/^\*\./, ''))), link('DNS →', toolHref('dns', firstDns))), 'plain']);
+		}
+
+		return make('section', '', make('h2', 'title', title, ...badges.flatMap((b) => [' ', b])), ...warnings(item), hostNote(item), facts(rows));
+	}
+
+	// The order the certificates should be sent in, and whether each one is signed by the next.
+	function chainSection(certs: Decoded[]): HTMLElement {
+		const chain = orderChain(certs);
+		if (!chain) {
+			return make(
+				'section',
+				'',
+				make('h2', '', 'Chain'),
+				make('p', 'note warn', 'These certificates do not form one chain: more than one of them could be the starting point. Each is decoded below.'),
+			);
+		}
+		const ordered = chain.order.map((i) => certs[i]);
+		const last = ordered.at(-1)!;
+		const notes: HTMLElement[] = [];
+		if (chain.inOrder) {
+			notes.push(make('p', 'note ok', 'The chain is in the right order: each certificate is followed by the one that issued it.'));
+		} else if (chain.order.some((index, position) => position > 0 && index < chain.order[position - 1])) {
+			notes.push(make('p', 'note warn', 'The certificates are out of order. A server should send its own certificate first, then each issuer in turn. The right order is shown here.'));
+		}
+		if (chain.extra.length) {
+			notes.push(
+				make('p', 'note warn', `${plural(chain.extra.length, 'certificate is', 'certificates are')} not part of the chain: ${chain.extra.map((i) => `number ${i + 1} (${commonName(certs[i].subject)})`).join(', ')}. Duplicates and unrelated certificates should be left out.`),
+			);
+		}
+		notes.push(
+			chain.complete
+				? make('p', 'note', ordered.length > 1 ? `The chain ends at the root, ${commonName(last.subject)}. Servers do not need to send the root, because clients already hold it.` : 'This certificate is signed by its own key.')
+				: make('p', 'note', `The chain ends at ${commonName(last.subject)}, issued by ${commonName(last.issuer!)}, which is not included. That is normal when the issuer is a root certificate, which clients already hold.`),
+		);
+
+		const rows = ordered.map((cert, position) => {
+			const issuer = isSelfIssued(cert) ? cert : ordered[position + 1];
+			const [state, kind] = expiry(cert);
+			return [
+				[String(position + 1), 'num'] as [string, string],
+				commonName(cert.subject),
+				role(cert),
+				commonName(cert.issuer!),
+				[make('span', '', cert.notAfter!.toISOString().slice(0, 10), ' ', state === 'Valid' ? '' : badge(state, kind)), 'mono'] as [Node, string],
+				issuer ? verdictBadge(verifySignature(cert, issuer.spki, issuer.key)) : badge('Issuer not included'),
+			];
+		});
+		const pem = () => ordered.map((cert) => toPem(cert.der, 'CERTIFICATE')).join('\n');
+
+		return make(
+			'section',
+			'',
+			make('div', 'head-row', make('h2', '', 'Chain'), chain.inOrder ? null : copyButton(pem, 'Copy in the right order')),
+			...notes,
+			table(['', 'Certificate', 'Role', 'Issued by', 'Expires', 'Signature'], rows, ['num']),
+		);
+	}
+
+	function update() {
+		const text = input.value;
+		if (!text.trim()) {
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const out: (Node | null)[] = [];
+		const items: Decoded[] = [];
+		let unread = 0;
+		let skipped = 0;
+		let privateKey = false;
+
+		for (const block of parsePem(text)) {
+			if (/PRIVATE KEY/.test(block.label)) {
+				privateKey = true;
+				continue;
+			}
+			if (block.label && !/CERTIFICATE/.test(block.label)) {
+				skipped++;
+				continue;
+			}
+			try {
+				items.push(decode(block.der));
+			} catch {
+				unread++;
+			}
+		}
+
+		if (privateKey) {
+			out.push(
+				make('p', 'note bad', 'This includes a private key. It has been ignored and has not left your browser, but a private key should never be pasted into a website. If it was pasted anywhere else, replace the key and its certificate.'),
+			);
+		}
+		if (unread) out.push(make('p', 'note warn', `${plural(unread, 'block')} could not be read. Check that the text was copied whole, from the BEGIN line to the END line.`));
+		if (skipped) out.push(make('p', 'note', `${plural(skipped, 'block was', 'blocks were')} skipped: only certificates and signing requests are decoded.`));
+		if (!items.length && !privateKey && !unread && !skipped) {
+			out.push(make('p', 'note warn', 'No certificate or CSR found. Paste the PEM text, including the -----BEGIN and -----END lines.'));
+		}
+
+		const certs = items.filter((item) => item.kind === 'certificate');
+		const requests = items.filter((item) => item.kind === 'csr');
+		if (certs.length > 1) out.push(chainSection(certs));
+		// A chain is listed in the order it should be sent, with anything left over after it.
+		const chain = certs.length > 1 ? orderChain(certs) : null;
+		const listed = chain ? [...chain.order, ...chain.extra].map((i) => certs[i]) : certs;
+		listed.forEach((cert, i) => {
+			const [state, kind] = expiry(cert);
+			out.push(describe(cert, `${certs.length > 1 ? `${i + 1}. ` : ''}${commonName(cert.subject)}`, [badge(role(cert)), badge(state, kind)]));
+		});
+		requests.forEach((request) => out.push(describe(request, commonName(request.subject), [badge('Signing request')])));
+
+		results.replaceChildren(...out.filter((node): node is Node => !!node));
+		const found = [...(certs.length ? [plural(certs.length, 'certificate')] : []), ...(requests.length ? [plural(requests.length, 'signing request')] : [])];
+		const expired = certs.filter((cert) => expiry(cert)[0] === 'Expired').length;
+		outcome.say(`${privateKey ? 'Private key ignored. ' : ''}${found.length ? `${andList(found)} decoded${expired ? `, ${expired} expired` : ''}.` : 'Nothing to decode.'}`);
+	}
+
+	const outcome = outcomeLine('#results');
+	const EXAMPLE = chainExample.trim();
+	const kept = keepText({
+		fields: [input, host],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!input.value.trim() && input.value !== EXAMPLE,
+		restored: update,
+	});
+	input.addEventListener('input', () => {
+		kept.edited();
+		update();
+	});
+	host.addEventListener('input', update);
+	$('#open').addEventListener('click', () => picker.click());
+	onPick(picker, async (file) => {
+		// A PEM file is text. A binary (DER) file is turned into PEM so it can be shown and read.
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		const asText = new TextDecoder().decode(bytes);
+		kept.save();
+		outcome.expect();
+		input.value = asText.includes('-----BEGIN') || bytes[0] !== 0x30 ? asText : toPem(bytes, /\.(csr|req)$/i.test(file.name) ? 'CERTIFICATE REQUEST' : 'CERTIFICATE');
+		update();
+	});
+	$('#example').addEventListener('click', () => {
+		kept.save();
+		outcome.expect();
+		input.value = EXAMPLE;
+		host.value = 'shop.apps.example.com';
+		update();
+	});
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		input.value = host.value = '';
+		update();
+		input.focus();
+	});
+	update();
+</script>
+
+<style>
+	.read {
+		flex: 1 1 14rem;
+		padding-bottom: 0.45rem;
+	}
+	#input {
+		min-height: 12rem;
+		font-size: 0.82rem;
+	}
+	#host {
+		width: 18rem;
+		max-width: 100%;
+	}
+	.results :global(.title) {
+		font-size: 1.1rem;
+	}
+	.results :global(section > .note) {
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.muted) {
+		color: var(--faint);
+	}
+	.results :global(.lookups) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+	}
+</style>

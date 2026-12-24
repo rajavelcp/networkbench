@@ -1,0 +1,80 @@
+---
+// Line icons for the tools, drawn on a 24px grid in the current text colour.
+
+interface Props {
+	name: string;
+}
+
+const ICONS: Record<string, string> = {
+	// A block divided into smaller ones.
+	subnet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h9M12 7.5h9M12 16.5h9"/>',
+	// A funnel: many prefixes in, a summary out.
+	prefixes: '<path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/>',
+	// A block shared out into segments.
+	vlsm: '<rect x="3" y="4" width="18" height="6" rx="1"/><path d="M11 4v6M16 4v6M3 15h11M3 20h7"/>',
+	// A packet wrapped in headers.
+	mtu: '<rect x="2.5" y="7" width="19" height="10" rx="1.5"/><path d="M6.5 7v10M10 7v10"/>',
+	// A speed gauge.
+	throughput: '<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4.5-5.5"/><circle cx="12" cy="17" r="1"/>',
+	// A heartbeat line.
+	// A map pin: where you are on the internet.
+	myip: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+	// A shield with a tick.
+	health: '<path d="M12 3l7 3v5.5c0 4.3-3 7.9-7 9.5-4-1.6-7-5.2-7-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
+	// A globe.
+	dns: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"/>',
+	// An envelope.
+	headers: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
+	// An ID card: who holds a domain.
+	whois: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M5.8 16c.6-1.3 1.8-2 3.2-2s2.6.7 3.2 2M14.5 10h4M14.5 13.5h4"/>',
+	// A padlock.
+	// Networks joined by routes.
+	asn: '<circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="12" cy="18.5" r="2.2"/><path d="M7.2 6h9.6M6.2 8l4.6 8.6M17.8 8l-4.6 8.6"/>',
+	// A radar sweep.
+	// A network chip.
+	mac: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9.5 2.5V6M14.5 2.5V6M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+	// A certificate with a seal.
+	certdecoder: '<path d="M14 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5"/><path d="M7 8.5h8M7 12h4"/><circle cx="17.5" cy="15" r="2.5"/><path d="M16 17.2V21l1.5-1 1.5 1v-3.8"/>',
+	// Two columns of lines, one removed and one added.
+	diff: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M5.5 9.5h4M14.5 9.5h4M16.5 7.5v4M5.5 14.5h4"/>',
+	// Template braces around lines of config.
+	automation:
+		'<path d="M8 4c-1.5 0-2.5.7-2.5 2.2v3.3c0 1.1-.7 2-2 2.5 1.3.5 2 1.4 2 2.5v3.3C5.5 19.3 6.5 20 8 20M16 4c1.5 0 2.5.7 2.5 2.2v3.3c0 1.1.7 2 2 2.5-1.3.5-2 1.4-2 2.5v3.3c0 1.5-1 2.2-2.5 2.2M10 9.5h4M10 14.5h4"/>',
+	// One page becoming another, with an arrow between.
+	remediation: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><path d="M5.5 8h2M5.5 12h2M16.5 8h2M16.5 12h2M16.5 16h2M10 12h4M12.5 10.5 14 12l-1.5 1.5"/>',
+	// Two boxes joined by a link, one link broken.
+	references: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><path d="M10 7h3.5a1.5 1.5 0 0 1 1.5 1.5V11M17.5 14v-1"/><path d="M3 17h4M5 15v4"/>',
+	// A list of rules: one passes, one is struck out.
+	acl: '<path d="M3.5 6h10M3.5 12h10M3.5 18h10M16.5 5.5l1.5 1.5 3-3M17 16.5l3.5 3M20.5 16.5l-3.5 3"/>',
+	// Packets sorted into lanes of different widths.
+	qos: '<path d="M3 12h4M7 12l4-6.5h10M7 12h14M7 12l4 6.5h10"/><circle cx="15" cy="5.5" r="1"/><circle cx="17" cy="12" r="1"/><circle cx="14" cy="18.5" r="1"/>',
+	// A route meeting a fork: one way on, one way stopped.
+	policy: '<path d="M3 12h7l4-6h6M14 18h2M10 12l4 6"/><path d="M18 3.5 20.5 6 18 8.5"/><path d="M18 15.5l3 3M21 15.5l-3 3"/>',
+	// Three routes meeting, one going on.
+	bestpath: '<path d="M3 5.5h4l5 6.5M3 12h9M3 18.5h4l5-6.5M12 12h8.5"/><path d="M18 9.5 20.5 12 18 14.5"/>',
+	// A shortest-path tree: a root and the routers it reaches.
+	ospf: '<rect x="2.5" y="9.5" width="5" height="5" rx="1"/><rect x="16.5" y="3.5" width="5" height="5" rx="1"/><rect x="16.5" y="15.5" width="5" height="5" rx="1"/><path d="M7.5 12h3.5l5.5-6M11 12l5.5 6"/>',
+	// A clock.
+	time: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+	// A lens on a line of packets: the ones picked out.
+	capture: '<path d="M2.5 12h4M17.5 12h4"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.5"/>',
+	// A packet as layers, one inside the next.
+	packet: '<path d="M12 3.5l9 4.5-9 4.5L3 8z"/><path d="M3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/>',
+	// A plug.
+};
+
+const { name } = Astro.props;
+---
+
+<svg
+	viewBox="0 0 24 24"
+	width="22"
+	height="22"
+	fill="none"
+	stroke="currentColor"
+	stroke-width="1.6"
+	stroke-linecap="round"
+	stroke-linejoin="round"
+	aria-hidden="true"
+	set:html={ICONS[name] ?? ''}
+/>

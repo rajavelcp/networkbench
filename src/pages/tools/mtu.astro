@@ -1,0 +1,368 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="MTU and overhead calculator"
+	description="Work out GRE, VXLAN, WireGuard, IPsec, cloud VPN, MPLS and PPPoE overhead, and the inner MTU and TCP MSS to set or the underlay MTU you need."
+>
+	<p class="lead">
+		Stack up the encapsulation on a path to see what each layer costs, the MTU and TCP MSS to set
+		inside the tunnel, or how big the underlay MTU needs to be, with the config to paste for Cisco
+		IOS-XE, NX-OS or WireGuard on Linux.
+	</p>
+
+	<div class="form">
+		<div class="field">
+			<span>Common setups</span>
+			<div class="chips" id="presets">
+				<button type="button" class="chip" data-preset="vxlan">VXLAN</button>
+				<button type="button" class="chip" data-preset="geneve">GENEVE</button>
+				<button type="button" class="chip" data-preset="gre">GRE</button>
+				<button type="button" class="chip" data-preset="greipsec">GRE over IPsec</button>
+				<button type="button" class="chip" data-preset="ipsec">IPsec tunnel, NAT-T</button>
+				<button type="button" class="chip" data-preset="aws">AWS VPN</button>
+				<button type="button" class="chip" data-preset="azure">Azure VPN</button>
+				<button type="button" class="chip" data-preset="wireguard">WireGuard</button>
+				<button type="button" class="chip" data-preset="mpls">MPLS L3VPN</button>
+				<button type="button" class="chip" data-preset="ipsecpppoe">IPsec on PPPoE</button>
+				<button type="button" class="chip" data-preset="greipsecpppoe">GRE over IPsec on PPPoE</button>
+			</div>
+		</div>
+
+		<fieldset class="group">
+			<legend>Path</legend>
+			<div class="fields">
+				<label class="field">
+					<span>Solve for</span>
+					<select name="mode">
+						<option value="inner">Inner MTU, from the underlay MTU</option>
+						<option value="outer">Underlay MTU, from the inner MTU</option>
+					</select>
+				</label>
+				<label class="field" data-show="mode=inner">
+					<!-- One line: Astro drops the space at a line break before an element. -->
+					<span>Underlay MTU <small data-show="pppoe=">IP MTU, or interface MTU with MPLS</small><small data-show="pppoe=1">Ethernet MTU of the PPPoE link</small></span>
+					<input name="mtu" type="number" min="68" max="65535" value="1500" class="narrow" />
+				</label>
+				<label class="field" data-show="mode=outer">
+					<span>Inner MTU wanted</span>
+					<input name="want" type="number" min="68" max="65535" value="1500" class="narrow" />
+				</label>
+				<label class="field">
+					<span>Outer IP</span>
+					<select name="outer">
+						<option value="4">IPv4</option>
+						<option value="6">IPv6</option>
+					</select>
+				</label>
+				<label class="field">
+					<span>Inner IP</span>
+					<select name="inner">
+						<option value="4">IPv4</option>
+						<option value="6">IPv6</option>
+					</select>
+				</label>
+				<label class="field">
+					<span>MPLS labels</span>
+					<input name="mpls" type="number" min="0" max="8" value="0" class="narrow" />
+				</label>
+				<label class="field">
+					<span>Underlay 802.1Q tags</span>
+					<select name="tags">
+						<option value="0">None</option>
+						<option value="1">One</option>
+						<option value="2">Two (QinQ)</option>
+					</select>
+				</label>
+				<label class="check"><input type="checkbox" name="pppoe" /> PPPoE</label>
+			</div>
+		</fieldset>
+
+		<fieldset class="group">
+			<legend>Tunnel</legend>
+			<div class="fields">
+				<label class="field">
+					<span>Overlay</span>
+					<select name="tunnel">
+						<option value="none">None</option>
+						<option value="gre">GRE</option>
+						<option value="ipip">IP-in-IP</option>
+						<option value="vxlan">VXLAN</option>
+						<option value="geneve">GENEVE</option>
+						<option value="wireguard">WireGuard</option>
+					</select>
+				</label>
+				<label class="check" data-show="tunnel=gre"><input type="checkbox" name="grekey" /> GRE key</label>
+				<label class="check" data-show="tunnel=gre"><input type="checkbox" name="greseq" /> GRE sequence number</label>
+				<label class="field" data-show="tunnel=geneve">
+					<span>GENEVE options <small>bytes</small></span>
+					<input name="geneveopts" type="number" min="0" max="252" step="4" value="0" class="narrow" />
+				</label>
+				<label class="check" data-show="tunnel=vxlan,geneve"><input type="checkbox" name="innertag" /> 802.1Q tag on inner frames</label>
+			</div>
+		</fieldset>
+
+		<fieldset class="group">
+			<legend>Encryption</legend>
+			<div class="fields">
+				<label class="field">
+					<span>IPsec ESP</span>
+					<select name="ipsec">
+						<option value="none">None</option>
+						<option value="tunnel">Tunnel mode</option>
+						<option value="transport">Transport mode</option>
+					</select>
+				</label>
+				<label class="field" data-show="ipsec=tunnel,transport">
+					<span>Cipher</span>
+					<select name="cipher">
+						<option value="gcm">AES-GCM (128 or 256)</option>
+						<option value="chacha">ChaCha20-Poly1305</option>
+						<option value="cbc-sha256">AES-CBC + HMAC-SHA-256</option>
+						<option value="cbc-sha384">AES-CBC + HMAC-SHA-384</option>
+						<option value="cbc-sha512">AES-CBC + HMAC-SHA-512</option>
+						<option value="cbc-sha1">AES-CBC + HMAC-SHA1-96</option>
+					</select>
+				</label>
+				<label class="field" data-show="ipsec=tunnel">
+					<span>VPN gateway at the far end</span>
+					<select name="gateway">
+						<option value="any">Any device</option>
+						<option value="aws">AWS Site-to-Site VPN</option>
+						<option value="azure">Azure VPN Gateway</option>
+					</select>
+				</label>
+				<label class="check" data-show="ipsec=tunnel,transport"><input type="checkbox" name="natt" /> NAT traversal (UDP 4500)</label>
+			</div>
+		</fieldset>
+	</div>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+</Tool>
+
+<script>
+	import { $, chipSwitch, make, makeButton, outputBlock, params, setParams, stat } from '../../lib/dom';
+	import { formState } from '../../lib/form-state';
+	import { type NumberRange, checkNumbers } from '../../lib/number-field';
+	import { statusLine } from '../../lib/outcome';
+	import { calculate, settingsFrom } from '../../lib/mtu';
+	import { type PlatformConfig, configFor } from '../../lib/mtu-config';
+
+	const form = $('.form');
+	const results = $('#results');
+	const say = statusLine();
+	const settings = formState(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]'));
+
+	const PRESETS: Record<string, Record<string, string>> = {
+		vxlan: { tunnel: 'vxlan' },
+		geneve: { tunnel: 'geneve' },
+		gre: { tunnel: 'gre' },
+		greipsec: { tunnel: 'gre', ipsec: 'transport', cipher: 'cbc-sha256' },
+		ipsec: { ipsec: 'tunnel', cipher: 'gcm', natt: '1' },
+		aws: { ipsec: 'tunnel', cipher: 'gcm', gateway: 'aws' },
+		azure: { ipsec: 'tunnel', cipher: 'gcm', gateway: 'azure' },
+		wireguard: { tunnel: 'wireguard' },
+		mpls: { mpls: '2' },
+		ipsecpppoe: { pppoe: '1', ipsec: 'tunnel', cipher: 'gcm' },
+		greipsecpppoe: { pppoe: '1', tunnel: 'gre', ipsec: 'transport', cipher: 'cbc-sha256' },
+	};
+	// Settings a preset leaves alone unless it names them: they describe the path, not the encapsulation.
+	const KEEP = ['mode', 'mtu', 'want', 'outer', 'inner', 'tags', 'pppoe'];
+
+	function update() {
+		// Show only the options that apply.
+		for (const el of form.querySelectorAll<HTMLElement>('[data-show]')) {
+			const [name, values] = el.dataset.show!.split('=');
+			el.hidden = !values.split(',').includes(settings.get(name));
+		}
+
+		setParams(settings.toParams());
+
+		const mtu = (what: string): NumberRange => ({ what, min: 68, max: 65535, whole: true });
+		const faults = checkNumbers(
+			{
+				mtu: settings.get('mode') === 'inner' ? mtu('an underlay MTU') : undefined,
+				want: settings.get('mode') === 'outer' ? mtu('an inner MTU') : undefined,
+				mpls: { what: 'a number of MPLS labels', max: 8, whole: true },
+				geneveopts: settings.get('tunnel') === 'geneve' ? { what: 'the bytes of GENEVE options', max: 252, whole: true } : undefined,
+			},
+			(name) => form.querySelector(`[name="${name}"]`)!,
+		);
+		if (faults.length) {
+			results.replaceChildren(...faults.map((text) => make('p', 'note bad', text)));
+			say(faults.join(' '));
+			return;
+		}
+
+		const path = settingsFrom(settings.values());
+		const result = calculate(path);
+		const { error, parts, inner, outer, ppp, overhead, mss, recommended, frame, notes } = result;
+		const solveInner = path.mode === 'inner';
+		if (error) {
+			results.replaceChildren(make('p', 'note bad', error));
+			say(error);
+			return;
+		}
+
+		results.replaceChildren(
+			make(
+				'div',
+				'stats',
+				solveInner
+					? stat('Inner MTU', String(inner), recommended ? 'what Microsoft recommends for an Azure VPN' : 'largest packet the tunnel carries unfragmented', true)
+					: ppp !== undefined
+						? stat('Ethernet MTU needed', String(outer), `on the PPPoE link: a PPP MTU of ${ppp}, to carry a ${inner}-byte inner packet`, true)
+						: stat('Underlay MTU needed', String(outer), `to carry a ${inner}-byte inner packet`, true),
+				stat('TCP MSS', mss > 0 ? String(mss) : '–', `for ${settings.get('inner') === '6' ? 'IPv6' : 'IPv4'} inside the tunnel`),
+				stat('Overhead', `${overhead} bytes`, `${((overhead / outer) * 100).toFixed(1)}% of each full-size packet`),
+				stat('Ethernet frame', `${frame} bytes`, `${frame + 4} with FCS, on the underlay`),
+			),
+			make(
+				'section',
+				'',
+				make('h2', '', 'Packet'),
+				make(
+					'div',
+					'packet',
+					...parts.map((p) => make('div', `part ${p.kind}`, make('span', '', p.name), make('b', '', String(p.bytes)))),
+				),
+				make('p', 'legend', 'Outer layers on the left. Sizes in bytes; Ethernet headers on the wire are not included.'),
+			),
+			...notes.map(([kind, text]) => make('p', `note ${kind}`, text)),
+			configSection(configFor(path, result)),
+		);
+		say(`${solveInner ? `Inner MTU ${inner}` : `Underlay MTU needed ${outer}`}, TCP MSS ${mss > 0 ? mss : 'none'}, overhead ${overhead} bytes.`);
+	}
+
+	// The platform chosen in the config section, kept while the form changes. Until one is chosen,
+	// the first that has something to paste is shown.
+	let platform = '';
+
+	// "solve for the underlay MTU" in a note is a button that does it.
+	const SOLVE = 'solve for the underlay MTU';
+	function configNote(text: string) {
+		const [before, after] = text.split(SOLVE);
+		if (after === undefined) return make('p', 'note', text);
+		return make(
+			'p',
+			'note',
+			before,
+			makeButton('link-btn', SOLVE, () => {
+				settings.set('mode', 'outer');
+				update();
+				form.querySelector<HTMLElement>('[name="want"]')!.focus();
+			}),
+			after,
+		);
+	}
+
+	function configSection(platforms: PlatformConfig[]) {
+		const open = platforms.find((p) => p.platform === platform) ?? platforms.find((p) => p.blocks.length) ?? platforms[0];
+		const body = make('div', 'config-body');
+		const show = (name: PlatformConfig['platform']) => {
+			const shown = platforms.find((p) => p.platform === name)!;
+			chips.press(name);
+			body.replaceChildren(...shown.blocks.flatMap((b) => outputBlock(b.title, b.text)), ...shown.notes.map(configNote));
+		};
+		const chips = chipSwitch(platforms.map((p) => [p.platform, p.platform]), open.platform, (name) => show((platform = name)));
+		show(open.platform);
+		return make(
+			'section',
+			'config',
+			make('h2', '', 'Config'),
+			make('p', 'legend', 'Interface names are examples: rename them to match the device.'),
+			chips.row,
+			body,
+		);
+	}
+
+	$('#presets').addEventListener('click', (event) => {
+		const chip = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-preset]');
+		if (!chip) return;
+		const preset = PRESETS[chip.dataset.preset!];
+		for (const name of settings.names) {
+			if (name in preset) settings.set(name, preset[name]);
+			else if (!KEEP.includes(name)) settings.reset(name);
+		}
+		for (const other of $('#presets').querySelectorAll('.chip')) other.setAttribute('aria-pressed', String(other === chip));
+		update();
+	});
+
+	form.addEventListener('input', (event) => {
+		if ((event.target as HTMLElement).closest('#presets')) return;
+		for (const chip of $('#presets').querySelectorAll('.chip')) chip.setAttribute('aria-pressed', 'false');
+		update();
+	});
+
+	settings.fromParams(params());
+	update();
+</script>
+
+<style>
+	.group {
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+	.fields .check {
+		padding-bottom: 0.55rem;
+	}
+
+	/* The packet, outermost header first. */
+	.results :global(.packet) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 3px;
+	}
+	.results :global(.part) {
+		display: grid;
+		gap: 0.1rem;
+		padding: 0.45rem 0.6rem;
+		border-radius: 3px;
+		font-size: 0.78rem;
+	}
+	.results :global(.part b) {
+		font-family: var(--font-mono);
+		font-size: 0.95rem;
+		font-weight: 500;
+	}
+	.results :global(.part.outer) {
+		background: var(--code-bg);
+		color: var(--muted);
+	}
+	.results :global(.part.tunnel) {
+		background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+	}
+	.results :global(.part.esp) {
+		background: color-mix(in srgb, var(--tint-warn) 18%, var(--bg));
+	}
+	.results :global(.part.payload) {
+		flex: 1;
+		min-width: 7rem;
+		border: 1px solid var(--accent);
+		color: var(--accent);
+	}
+	.results :global(.config) {
+		display: grid;
+		gap: 0.6rem;
+		margin-top: 1.5rem;
+	}
+	.results :global(.config h2),
+	.results :global(.config .legend) {
+		margin: 0;
+	}
+	.results :global(.config-body) {
+		display: grid;
+		gap: 0.4rem;
+	}
+	.results :global(.config-body pre) {
+		margin: 0 0 0.6rem;
+	}
+	.results :global(.legend) {
+		margin: 0.6rem 0 0;
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+</style>

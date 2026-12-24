@@ -1,0 +1,716 @@
+/* Shared pieces for the pages under /tools. These are global because most results are built
+   by scripts, which scoped styles don't reach. Everything is prefixed with .tool. */
+
+/* Tools are working pages, so they start closer to the header than the reading pages do. */
+main:has(> .tool) {
+	padding-top: 2rem;
+}
+
+.tool .crumb {
+	margin-bottom: 0.3rem;
+	font-size: 0.9rem;
+}
+/* Targets are at least 24px tall (WCAG 2.5.8), from padding where the text is smaller. */
+.tool .crumb a {
+	display: inline-block;
+	padding: 0.2rem 0;
+	color: var(--muted);
+	text-decoration: none;
+}
+.tool .crumb a:hover {
+	color: var(--accent);
+}
+/* A tool's intro is an instruction, not the opening of an article: body size, so the input
+   it leads to comes sooner. The reading pages keep the larger .lead. */
+.tool .lead {
+	font-size: inherit;
+	line-height: 1.6;
+}
+
+/* Forms */
+.tool .form {
+	display: grid;
+	gap: 1.1rem;
+	margin-top: 2.5rem;
+}
+.tool .fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 1rem 1.25rem;
+}
+.tool .field {
+	display: grid;
+	gap: 0.35rem;
+}
+/* :where so a page's own min-width (e.g. a wide name field) wins over this default. */
+.tool :where(.field) {
+	min-width: 0;
+}
+.tool .field > span {
+	font-size: 0.88rem;
+	font-weight: 500;
+}
+/* A group of fields (Path, Tunnel, Options): one step above a field's own label. */
+.tool legend {
+	margin-bottom: 0.6rem;
+	padding: 0;
+	font-size: 0.95rem;
+	font-weight: 600;
+}
+.tool .field small {
+	color: var(--faint);
+	font-size: 0.8rem;
+	font-weight: 400;
+}
+/* :where keeps these easy to override, e.g. with .narrow or a page's own rules. */
+.tool :where(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+	width: 100%;
+	padding: 0.5rem 0.7rem;
+	border: 1px solid var(--field-edge);
+	border-radius: 4px;
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+	font-size: 0.98rem;
+}
+.tool .mono-input,
+.tool textarea {
+	font-family: var(--font-mono);
+	font-size: 0.92rem;
+}
+.tool textarea {
+	min-height: 9rem;
+	resize: vertical;
+	line-height: 1.5;
+}
+.tool input:hover,
+.tool select:hover,
+.tool textarea:hover {
+	border-color: var(--muted);
+}
+.tool input:focus,
+.tool select:focus,
+.tool textarea:focus {
+	border-color: var(--accent);
+	outline: 1px solid var(--accent);
+	outline-offset: 0;
+}
+/* A field the page could not read keeps a red edge, focused or not, beside its message. */
+.tool input[aria-invalid='true'],
+.tool textarea[aria-invalid='true'] {
+	border-color: var(--bad);
+}
+.tool input[aria-invalid='true']:focus,
+.tool textarea[aria-invalid='true']:focus {
+	outline-color: var(--bad);
+}
+.tool input[type='checkbox'],
+.tool input[type='radio'] {
+	width: 1rem;
+	height: 1rem;
+	margin: 0;
+	accent-color: var(--accent);
+}
+.tool .check {
+	display: inline-flex;
+	align-items: center;
+	min-height: 1.6rem;
+	gap: 0.45rem;
+	font-size: 0.92rem;
+}
+.tool .narrow {
+	width: 7rem;
+}
+.tool .hint {
+	min-height: 1.4rem;
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+.tool .error {
+	color: var(--bad);
+}
+
+/* The row over a tool's box: its label, then the examples, file and clear actions in groups, so
+   a narrow screen wraps between the groups. */
+.tool .side-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.25rem 1rem;
+}
+.tool .side-head label {
+	font-size: 0.88rem;
+	font-weight: 500;
+}
+.tool .side-head .actions,
+.tool .side-head .actions > span {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 1rem;
+}
+.tool .side-head .actions:only-child {
+	margin-left: auto;
+}
+.tool .side-head .link-btn {
+	font-size: 0.85rem;
+}
+
+/* Buttons */
+.tool .btn {
+	padding: 0.45rem 0.95rem;
+	border: 1px solid var(--text);
+	border-radius: 4px;
+	background: var(--text);
+	color: var(--bg);
+	font: inherit;
+	font-size: 0.92rem;
+	font-weight: 500;
+	cursor: pointer;
+}
+.tool .btn:hover:not(:disabled) {
+	border-color: var(--accent);
+	background: var(--accent);
+}
+.tool .btn:disabled {
+	opacity: 0.6;
+	cursor: progress;
+}
+.tool .btn-quiet {
+	padding: 0.25rem 0.7rem;
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+	font-size: 0.82rem;
+	cursor: pointer;
+}
+.tool .btn-quiet:hover:not(:disabled) {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.tool .btn-quiet:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.tool .link-btn {
+	padding: 0.2rem 0;
+	border: none;
+	background: none;
+	color: var(--muted);
+	font: inherit;
+	font-size: 0.9rem;
+	cursor: pointer;
+}
+/* A link in a table cell: inline padding makes it 24px to tap without changing the row. */
+.tool td a {
+	padding: 0.25rem 0;
+}
+.tool .link-btn:hover {
+	color: var(--accent);
+}
+/* A button inside a sentence, or standing for a link: underlined as the site's links are. */
+.tool .note .link-btn,
+.tool .link-btn.as-link {
+	padding-block: 0.25rem;
+	color: inherit;
+	font-size: inherit;
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+	text-underline-offset: 0.2em;
+}
+.tool .note .link-btn:hover,
+.tool .link-btn.as-link:hover {
+	color: var(--accent);
+}
+/* "Open this configuration in" and the other config tools (src/lib/config-share.ts). */
+.tool .others:not([hidden]) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 1rem;
+	max-width: none;
+	margin: 0.75rem 0 0;
+}
+.tool .others .link-btn {
+	text-align: left;
+	text-decoration: underline;
+	text-underline-offset: 0.2em;
+}
+/* Try again, on its own line under the note or hint that explains the failure. */
+.tool .btn-quiet.retry {
+	display: block;
+	margin-top: 0.6rem;
+}
+.tool .btn-quiet.retry:disabled {
+	color: var(--muted);
+	cursor: default;
+}
+/* A button is an inline block, whose baseline is its last line, so a list bullet would sit on
+   the last line of a button that wraps. Aligned to the top, the bullet stays on the first. */
+.tool li > .link-btn {
+	vertical-align: top;
+}
+
+/* Results */
+.tool .results {
+	margin-top: 2.5rem;
+}
+.tool .results > * + * {
+	margin-top: 2.5rem;
+}
+.tool .results h2,
+.tool .block-title {
+	margin: 0 0 0.6rem;
+	font-size: 1rem;
+	font-weight: 500;
+}
+.tool .head-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+/* Numbers in a row of tiles, kept compact: they sum up what follows. */
+.tool .stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+	/* Tiles draw their own borders and overlap by 1px, so a part-filled last row leaves no gap. */
+	padding: 0 1px 1px 0;
+}
+.tool .stat {
+	display: grid;
+	align-content: start;
+	gap: 0.05rem;
+	margin: 0 -1px -1px 0;
+	padding: 0.45rem 0.75rem;
+	border: 1px solid var(--rule);
+}
+.tool .stat > span {
+	color: var(--muted);
+	font-size: 0.8rem;
+}
+.tool .stat > b {
+	font-family: var(--font-mono);
+	font-size: 1.1rem;
+	line-height: 1.35;
+	font-weight: 500;
+	letter-spacing: -0.02em;
+	overflow-wrap: anywhere;
+}
+.tool .stat > small {
+	color: var(--faint);
+	font-size: 0.78rem;
+}
+.tool .stat.key > b {
+	color: var(--accent);
+}
+
+/* Label / value list. */
+.tool .facts {
+	display: grid;
+	grid-template-columns: 9rem 1fr;
+	margin: 0;
+	border-top: 1px solid var(--rule);
+}
+.tool .facts > dt,
+.tool .facts > dd {
+	margin: 0;
+	padding: 0.55rem 0;
+	border-bottom: 1px solid var(--rule);
+}
+.tool .facts > dt {
+	color: var(--muted);
+	font-size: 0.92rem;
+}
+.tool .facts > dd {
+	font-family: var(--font-mono);
+	font-size: 0.95rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.tool .facts > dd.plain {
+	font-family: var(--font-sans);
+	font-size: 1rem;
+}
+.tool sup {
+	font-size: 0.7em;
+	line-height: 0;
+}
+
+/* Data tables. */
+.tool .scroll {
+	overflow-x: auto;
+}
+.tool .data {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.9rem;
+}
+.tool .data th {
+	padding: 0 1rem 0.4rem 0;
+	border-bottom: 1px solid var(--rule);
+	color: var(--faint);
+	font-size: 0.8rem;
+	font-weight: 400;
+	text-align: left;
+	white-space: nowrap;
+}
+.tool .data td {
+	padding: 0.5rem 1rem 0.5rem 0;
+	border-bottom: 1px solid var(--rule);
+	vertical-align: top;
+}
+.tool .data th:last-child,
+.tool .data td:last-child {
+	padding-right: 0;
+}
+.tool .data .mono {
+	font-size: 0.85rem;
+	white-space: nowrap;
+}
+.tool .data .wrap-any {
+	overflow-wrap: anywhere;
+}
+.tool .data th.num {
+	text-align: right;
+}
+/* Stacked tables (table() with `stack`): on a phone, each row is a card with the column
+   headings as labels, so no column is pushed off the screen. The headings stay in the page
+   for screen readers. */
+@media (max-width: 560px) {
+	.tool .data.stack thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.tool .data.stack,
+	.tool .data.stack tbody,
+	.tool .data.stack tr {
+		display: block;
+	}
+	.tool .data.stack tr {
+		padding: 0.55rem 0;
+		border-bottom: 1px solid var(--rule);
+	}
+	.tool .data.stack tr[hidden] {
+		display: none;
+	}
+	/* Widths pages give their columns (td.check 40%, td.num 5rem and so on) would squeeze a
+	   card's value into a sliver, so a card cell always takes the card's full width. */
+	.tool .data.stack td {
+		display: grid;
+		grid-template-columns: 6.5rem minmax(0, 1fr);
+		gap: 0.75rem;
+		width: auto !important;
+		min-width: 0 !important;
+		max-width: none !important;
+		padding: 0.15rem 0;
+		border: none;
+		text-align: left;
+	}
+	.tool .data.stack td:not([data-label]),
+	.tool .data.stack td[data-label=''] {
+		display: block;
+	}
+	.tool .data.stack td::before {
+		content: attr(data-label);
+		color: var(--faint);
+		font-family: var(--font-sans);
+		font-size: 0.8rem;
+		line-height: 1.9;
+	}
+	.tool .data.stack td:not([data-label])::before {
+		content: none;
+	}
+	/* pre-line: wraps, but keeps the line breaks a cell has between its items. */
+	.tool .data.stack .mono,
+	.tool .data.stack td.num {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+		text-align: left;
+	}
+	.tool .data.stack td.same-name {
+		display: none;
+	}
+}
+.tool .data td.num {
+	font-family: var(--font-mono);
+	font-size: 0.85rem;
+	text-align: right;
+	white-space: nowrap;
+}
+.tool .data tr.current td {
+	background: var(--code-bg);
+}
+
+/* Output that people copy into configs. */
+.tool .output {
+	margin: 0;
+	max-height: 26rem;
+	overflow: auto;
+	font-size: 0.88rem;
+}
+
+/* Short status notes. */
+/* A note is a box with a hairline all round (never a stripe down one side), so it keeps the
+   full width like the tables around it. */
+.tool .note {
+	max-width: none;
+	margin: 0;
+	padding: 0.6rem 0.9rem;
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+.tool .note.ok {
+	border-color: var(--led);
+}
+.tool .note.warn {
+	border-color: var(--mark-warn);
+	background: color-mix(in srgb, var(--tint-warn) 7%, transparent);
+	color: var(--text);
+}
+.tool .note.bad {
+	border-color: var(--mark-bad);
+	background: color-mix(in srgb, var(--tint-bad) 7%, transparent);
+	color: var(--text);
+}
+.tool .note + .note {
+	margin-top: 0.5rem;
+}
+.tool .badge {
+	display: inline-block;
+	padding: 0.05rem 0.45rem;
+	border-radius: 3px;
+	background: var(--code-bg);
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 0.78rem;
+	white-space: nowrap;
+}
+.tool .badge.ok {
+	background: color-mix(in srgb, var(--led) 16%, var(--bg));
+	color: var(--accent);
+}
+.tool .badge.warn {
+	background: color-mix(in srgb, var(--tint-warn) 16%, var(--bg));
+	color: var(--warn);
+}
+.tool .badge.bad {
+	background: color-mix(in srgb, var(--tint-bad) 14%, var(--bg));
+	color: var(--bad);
+}
+
+/* A horizontal bar split into proportional segments. */
+.tool .bar {
+	display: flex;
+	gap: 2px;
+	height: 1.75rem;
+	overflow: hidden;
+	border-radius: 4px;
+}
+.tool .bar > span {
+	flex-basis: 0;
+	min-width: 3px;
+	background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+}
+.tool .bar > span.alt {
+	background: color-mix(in srgb, var(--accent) 40%, var(--bg));
+}
+.tool .bar > span.free {
+	background: var(--code-bg);
+}
+.tool .bar-ends {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-top: 0.35rem;
+	color: var(--faint);
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+}
+
+/* Counts inside filter chips. */
+.tool .chip .count {
+	color: var(--faint);
+	font-family: var(--font-mono);
+	font-size: 0.78rem;
+}
+.tool .chip[aria-pressed='true'] .count {
+	color: inherit;
+}
+
+.tool .source {
+	margin-top: 3rem;
+	color: var(--faint);
+	font-size: 0.85rem;
+}
+
+@media (max-width: 560px) {
+	.tool .facts {
+		grid-template-columns: 1fr;
+	}
+	.tool .facts > dt {
+		padding-bottom: 0;
+		border-bottom: none;
+	}
+	.tool .facts > dd {
+		padding-top: 0.1rem;
+	}
+	.tool .stat > b {
+		font-size: 1rem;
+	}
+}
+
+/* A record as a service sent it, behind a Show and Hide button (rawResponse in dom.ts). */
+.tool .raw {
+	margin-top: 1.5rem;
+	font-size: 0.92rem;
+}
+/* A quiet button, like Copy, so it reads as something to press. */
+.tool .raw summary {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.55rem;
+	padding: 0.4rem 0.85rem;
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	background: var(--bg);
+	font-weight: 500;
+	cursor: pointer;
+	list-style: none;
+	user-select: none;
+}
+.tool .raw summary::-webkit-details-marker {
+	display: none;
+}
+.tool .raw summary::before {
+	content: '';
+	width: 0.4rem;
+	height: 0.4rem;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: rotate(-45deg);
+	transition: transform 0.15s;
+}
+.tool .raw[open] summary::before {
+	transform: rotate(45deg);
+}
+.tool .raw summary:hover {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.tool .raw .count {
+	color: var(--faint);
+	font-family: var(--font-mono);
+	font-size: 0.8rem;
+	font-weight: 400;
+}
+.tool .raw .hide,
+.tool .raw[open] .show {
+	display: none;
+}
+.tool .raw[open] .hide {
+	display: inline;
+}
+.tool .raw[open] summary {
+	margin-bottom: 0.75rem;
+}
+.tool .raw .head-row {
+	align-items: center;
+	margin-bottom: 0.5rem;
+}
+.tool .raw + .raw {
+	margin-top: 0.6rem;
+}
+
+/* A part of a tool wider than the text column on a large screen, centered on the page: the
+   inputs and results of the config tools, the playground and the compare tool. It keeps a 4rem
+   margin to the window where there is room for one (it ran to 1.25rem at a laptop's 1280px,
+   which made the step out from the text column abrupt), is never narrower than the text
+   column, and stops at 72rem. */
+.tool .breakout {
+	--wide: min(100vw - 2.5rem, max(var(--measure) - 2.5rem, 100vw - 8rem), 72rem);
+	width: var(--wide);
+	max-width: none;
+	margin-left: calc(50% - var(--wide) / 2);
+}
+
+/* A short closed list of how to get what the tool takes, by its intro or its box. */
+.tool .how {
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+.tool .how summary {
+	padding: 0.15rem 0;
+	cursor: pointer;
+}
+.tool .how ul {
+	margin: 0.5rem 0 0;
+	padding-left: 1.2rem;
+}
+
+/* "What it reads": a closed reference section under a tool. */
+.tool .reference {
+	margin-top: 3rem;
+	border-top: 1px solid var(--rule);
+	padding-top: 1rem;
+}
+.tool .reference summary {
+	font-weight: 500;
+	cursor: pointer;
+}
+.tool .ref-body {
+	margin-top: 1rem;
+	font-size: 0.92rem;
+}
+.tool .ref-body h2,
+.tool .ref-body h3 {
+	margin: 1.25rem 0 0.35rem;
+	font-size: 0.92rem;
+	font-weight: 600;
+}
+.tool .ref-body p {
+	margin-bottom: 0.6rem;
+	color: var(--muted);
+}
+.tool .ref-body code {
+	font-size: 0.82rem;
+}
+
+/* "Copy findings", under the counts or the verdict of a result. */
+.tool .copy-findings {
+	margin: 0.75rem 0 0;
+}
+/* "From the example, try:" and its buttons (tryList in src/lib/config-box.ts). */
+.tool .tries {
+	font-size: 0.88rem;
+}
+.tool .tries p {
+	margin: 0 0 0.3rem;
+}
+.tool .tries ul {
+	margin: 0;
+	padding-left: 1.1rem;
+}
+/* The padding brings each stacked button to the 24px touch target minimum. */
+.tool .tries .link-btn {
+	padding-block: 0.1rem;
+	color: var(--text);
+	text-align: left;
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+	text-underline-offset: 0.2em;
+}
+.tool .tries .link-btn:hover {
+	color: var(--accent);
+}

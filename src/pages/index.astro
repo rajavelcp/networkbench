@@ -1,0 +1,1315 @@
+---
+import { LINKS, SITE_DESCRIPTION, SITE_NAME } from '../consts';
+import { FEATURED } from '../data/featured';
+import { findTool, toolGroups } from '../data/tools';
+import { analyzeAcl } from '../lib/acl/analyze';
+import { type Acl, parseConfig } from '../lib/acl/cisco';
+import { HOME_ACL } from '../lib/acl/examples';
+import { FINDING_WORD, ONE_AT_A_TIME, SOURCE_REMARK, TRY, explain, findingStatus } from '../lib/acl/words';
+import { CVE_FEED_CSP } from '../lib/csp';
+import Base from '../layouts/Base.astro';
+import AdvisoryLine from '../components/AdvisoryLine.astro';
+import ToolWhere from '../components/ToolWhere.astro';
+
+// The colour of each kind of finding, the same as the script's TONE below.
+const TONE: Record<string, string> = { shadowed: 'bad', rejected: 'bad', redundant: 'warn', unneeded: 'warn', unknown: 'none' };
+
+// One tool runs live on the page: the ACL analyzer, on HOME_ACL (tests/home.test.ts). Its
+// sentences are also written at build time, so they are there before the script and without it.
+const homeAcl = parseConfig(HOME_ACL).lists[0] as Acl;
+const said = analyzeAcl(homeAcl)
+	.map((finding, i) => ({ finding, entry: homeAcl.entries[i] }))
+	.filter(({ finding, entry }) => !entry.implicit && finding.status !== 'ok')
+	.map(({ finding, entry }) => ({
+		seq: entry.seq,
+		line: entry.line,
+		status: finding.status,
+		tone: TONE[finding.status] ?? 'none',
+		word: FINDING_WORD[finding.status],
+		text: explain(homeAcl, entry, finding),
+	}));
+const status = findingStatus(said, true);
+// The kinds of finding the analyzer's reference explains, under its "Findings" heading.
+const EXPLAINED = new Set(['shadowed', 'redundant', 'unneeded', 'rejected', 'unknown']);
+const REFERENCE = '/tools/acl-analyzer/#findings';
+
+// The tools that do what a generic tools site cannot, from src/data/featured.ts: the tools index
+// links each one's example from its row. Every other tool is on the tools page; the line under the
+// list names them, so keep it true when a tool is added.
+// Each shows a few rows of its sample (`home` in featured.ts), what the tool prints for the
+// example its name opens, so the list shows output and not only claims.
+const deep = FEATURED.map(({ href, does, follows, example, rows, home }) => {
+	const tool = findTool(href);
+	if (!tool) throw new Error(`Home page: no tool at ${href}`);
+	return { tool, does, follows, example, rows: home.map((at) => rows[at]) };
+});
+const total = toolGroups.flatMap((g) => g.tools).length;
+const more = total - deep.length;
+// A command longer than this wraps in a phone's column at 0.8rem, so there it scrolls instead.
+const PHONE_CODE = 45;
+// Under the name of each tool's group, in featured.ts's order (its tools of one group are together).
+const groupOf = (href: string) => toolGroups.find((g) => g.tools.some((t) => t.href === href))!.title;
+const byGroup: { title: string; tools: typeof deep }[] = [];
+for (const item of deep) {
+	const title = groupOf(item.tool.href);
+	if (byGroup.at(-1)?.title === title) byGroup.at(-1)!.tools.push(item);
+	else if (byGroup.some((g) => g.title === title)) throw new Error(`Home page: ${title} tools are not together in featured.ts`);
+	else byGroup.push({ title, tools: [item] });
+}
+---
+
+<Base title={`A workbench for network engineers | ${SITE_NAME}`} description={SITE_DESCRIPTION} csp={CVE_FEED_CSP}>
+	<div class="wrap">
+		<section class="intro">
+			<h1>A workbench for network engineers</h1>
+			<!-- Each tool page names its sources under its title (`source` in tools.ts), so the lead
+			     says what they are, not again that they are named. -->
+			<p class="lead">
+				The config tools follow Cisco’s <span class="nobr">IOS-XE</span> and
+				<span class="nobr">NX-OS</span> documents, the lookups answer from the registries and
+				resolvers they ask, and the calculators work from the arithmetic. When an answer
+				<span class="nobr">cannot be proven</span>, the tool says&nbsp;so.
+			</p>
+			<AdvisoryLine />
+		</section>
+	</div>
+
+	<section class="bench" aria-label="The ACL analyzer, running on this page">
+		<div class="pane">
+			<p class="sr-only" id="status" role="status">{status}</p>
+			<svg class="leaders" id="leaders" aria-hidden="true"></svg>
+			<div class="editor" id="editor">
+				<!-- What the box takes, and where what is put in it goes, side by side above it. -->
+				<div class="top">
+					<p class="hint" id="hint" hidden>Editable: change a line<span class="pointer">, paste a list or drop a file</span><span class="touch"> or paste a list</span></p>
+					<ToolWhere />
+				</div>
+				<!-- What runs here and a first edit to try, as comments in the config's own words:
+				     "!" starts a comment on IOS-XE and NX-OS. Outside the box, so they are never analyzed.
+				     The second line says what state the box is in once it is edited (`remarkFor`). -->
+				<p class="remark">
+					<span>{SOURCE_REMARK}</span>
+					<span id="try" hidden>{TRY}</span>
+				</p>
+				<svg class="arcs" id="arcs" aria-hidden="true"></svg>
+				<!-- The box, its edge, and the sequence numbers the router gives lines written without one,
+				     drawn after each line as a comment (never part of the text). -->
+				<div class="code" id="code">
+				<textarea
+					id="acl"
+					rows={HOME_ACL.split('\n').length}
+					spellcheck="false"
+					wrap="off"
+					autocomplete="off"
+					placeholder="Paste an access list or prefix-list"
+					aria-label="Access list to analyze"
+					aria-describedby="status">{HOME_ACL}</textarea>
+				<div class="given-seq" id="given-seq" aria-hidden="true"></div>
+				</div>
+			</div>
+			<ol class="said" id="said" aria-label="What the analyzer found">
+				{
+					said.map((item) => (
+						<li data-line={item.line}>
+							<span class="at">seq {item.seq}</span>
+							<span class="text">
+								{EXPLAINED.has(item.status) ? (
+									<a class={`word ${item.tone}`} href={REFERENCE} aria-label={`${item.word}: what it means`}>{item.word}.</a>
+								) : (
+									<b class={`word ${item.tone}`}>{item.word}.</b>
+								)}{' '}
+								{item.text}
+							</span>
+						</li>
+					))
+				}
+			</ol>
+			<div class="foot">
+				<div class="bar">
+					<p class="go"><a id="open" href="/tools/acl-analyzer/?example=simple">Open the full analyzer</a><span class="detail">, with a longer sample and packets to test</span></p>
+					<span class="actions">
+						<button type="button" class="text-btn" id="clear" hidden>Clear</button>
+						<button type="button" class="text-btn" id="undo" hidden>Undo clear</button>
+						<button type="button" class="text-btn" id="restore" hidden>Restore the sample</button>
+					</span>
+				</div>
+				<!-- A result with no line to sit beside (nothing found, no list, an error) takes the key's place. -->
+				<div class="slot">
+					<p class="result" id="result" hidden></p>
+					<div class="key" id="key" hidden>
+						<p>Each arc runs from a line that never matches to the dot on a line that takes its traffic first.</p>
+						<ul>
+							<li>
+								<svg class="swatch" viewBox="0 0 28 10" aria-hidden="true"><path class="bad" d="M1 5H23" /><circle class="bad" cx="25" cy="5" r="2.5" /></svg>
+								<span><b>Shadowed</b>: some of that traffic gets the opposite action.</span>
+							</li>
+							<li>
+								<svg class="swatch" viewBox="0 0 28 10" aria-hidden="true"><path class="warn" d="M1 5H23" /><circle class="warn" cx="25" cy="5" r="2.5" /></svg>
+								<span><b>Redundant</b>: all of it gets the same action.</span>
+							</li>
+						</ul>
+						<!-- The refusal, which has no arc: the lead's promise, said in the key. -->
+						<p class="unsure"><b>Not analyzed</b>: a line the analyzer does not fully understand. It says why, and makes no claim about the line.</p>
+					</div>
+				</div>
+				<p class="key" id="given" hidden>
+					A line written without a sequence number gets one from the router: it is drawn after the line,
+					as a comment, and the sentences use it.
+				</p>
+				<p class="key" id="order" hidden>{ONE_AT_A_TIME}</p>
+			</div>
+		</div>
+	</section>
+
+	<div class="wrap">
+		<!-- Said early, for the visitor who came for an everyday tool: the list below is the deep ones. -->
+		<p class="everyday">
+			For everyday work there are also the <a href="/tools/subnet/">subnet</a>,
+			<a href="/tools/vlsm/">VLSM</a> and <a href="/tools/mtu/">MTU</a> calculators,
+			<a class="nobr" href="/tools/ip-whois/">IP WHOIS</a>, <a href="/tools/dns/">DNS</a> and
+			<a href="/tools/mac/">MAC</a> lookups, and the <a href="/tools/cert-decoder/">certificate decoder</a>.
+		</p>
+		<section class="deep" aria-labelledby="deep-title">
+			<h2 id="deep-title">What the tools print, and what they follow</h2>
+			<p class="legend">The fainter lines are what you give a tool; the rest is what it prints.</p>
+			{
+				byGroup.map((group) => (
+					<>
+						<h3>{group.title}</h3>
+						<dl>
+							{group.tools.map(({ tool, does, follows, example, rows }) => (
+								<div>
+									<dt>
+										<a href={tool.href}>{tool.title}</a>
+										<span class="does">{does}</span>
+									</dt>
+									<dd>
+										<a class="prints" href={tool.href + example} title={`Open this example in the ${tool.title}`}>
+											{rows.map((row) => (
+												<span class:list={['row', row.tone, { input: row.input, verdict: !row.code, long: (row.code?.length ?? 0) > PHONE_CODE }]}>
+													{row.code && <code>{/^ +/.test(row.code) && <span class="indent">{row.code.match(/^ +/)![0]}</span>}{row.code.trimStart()}</code>}
+													{row.note}
+												</span>
+											))}
+											<span class="sr-only"> (open this example in the {tool.title})</span>
+										</a>
+										<span class="follows">Follows {follows}</span>
+									</dd>
+								</div>
+							))}
+						</dl>
+					</>
+				))
+			}
+			<p class="others">
+				There are <a href="/tools/#all">{more} more tools</a>, among them the prefix calculator,
+				domain WHOIS, the domain health check and a time zone converter.
+			</p>
+		</section>
+
+		<!-- The page ends on what the lead promises, in practice; keep each sentence true. -->
+		<section class="proof" aria-labelledby="proof-title">
+			<h2 id="proof-title">Where the answers come from</h2>
+			<p>
+				Each tool names its sources under its title. The tools that read Cisco configurations follow
+				Cisco’s own documents, and config remediation also follows Ansible’s modules and hier_config,
+				both open source. Where the sources are silent, the tool says it cannot prove an answer
+				rather than fill the gap. The lookups show what the registry or resolver returned, and name
+				it; they do not fill in what it left out.
+			</p>
+			<p>
+				The tests write hundreds of random access lists, prefix-lists and route-maps and check each
+				finding against the list itself, run packet by packet and route by route. They also check
+				every sample on this site against what its tool prints.
+			</p>
+			<p class="go next"><a href="/tools/">Open the tools</a><span class="detail">, all {total} of them, with what each takes and prints</span></p>
+		</section>
+
+		<section class="author">
+			<p>
+				I am Rajavel Pachamuthu, a network architect. I develop these tools as my own project, for
+				problems I have encountered on data center, WAN and cloud networks. There is more on the <a href="/about/">About</a> page.
+			</p>
+			<p class="contact">
+				<a href={LINKS.personal} rel="me noopener" target="_blank">rajavel.me<span class="sr-only"> (opens in a new tab)</span></a>
+				<a href={LINKS.linkedin} rel="me noopener" target="_blank">LinkedIn<span class="sr-only"> (opens in a new tab)</span></a>
+				<a href={LINKS.github} rel="me noopener" target="_blank">GitHub<span class="sr-only"> (opens in a new tab)</span></a>
+				<a href={LINKS.bluesky} rel="me noopener" target="_blank">Bluesky<span class="sr-only"> (opens in a new tab)</span></a>
+			</p>
+		</section>
+	</div>
+</Base>
+
+<style>
+	h1 {
+		max-width: 22ch;
+		margin-bottom: 1.25rem;
+		text-wrap: balance;
+	}
+	/* A platform name never breaks at its hyphen ("NX-" / "OS"). */
+	.nobr {
+		white-space: nowrap;
+	}
+	/* Only with large browser text on a narrow screen (an em here is the browser's text size, so
+	   a 320px phone at 200% is 10em wide) may these break, as unbroken they ran past the edge. */
+	@media (max-width: 19em) {
+		.nobr {
+			white-space: normal;
+		}
+	}
+	.lead {
+		max-width: 38em;
+		margin: 0;
+		color: var(--text);
+		font-size: 1.15rem;
+		line-height: 1.55;
+		text-wrap: pretty;
+	}
+
+	/* Inline padding makes each link 24px tall to tap (WCAG 2.5.8) without moving the text. */
+	.author a {
+		padding: 0.15rem 0;
+	}
+
+	/* The bench: wider than the text column, so a config line and the analyzer's sentence about
+	   it sit side by side. */
+	.bench {
+		width: min(70rem, 100% - 2.5rem);
+		margin: 2.75rem auto 0;
+	}
+	.pane {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		/* The editable box's edge: at least 3:1 on the code background, in both themes. */
+		--edge: color-mix(in srgb, var(--muted) 85%, var(--code-bg));
+		padding: 1.5rem 1.5rem 1.25rem 0.75rem;
+		border-block: 1px solid var(--rule);
+	}
+	.editor {
+		--row: 1.75rem;
+		/* The arcs' gutter, and the room between the box's edge and what it holds. */
+		--gutter: 4.5rem;
+		--gap: 0.5rem;
+		--gap-left: 0.5rem;
+		position: relative;
+		display: grid;
+		grid-template-columns: var(--gutter) minmax(0, 1fr);
+		align-self: start;
+		border-radius: 2px;
+	}
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 0.25rem 1.5rem;
+		grid-column: 2;
+		margin: 0 0 0.5rem;
+	}
+	/* Says the code can be edited; the script shows it, as without JavaScript editing does nothing. */
+	.hint {
+		margin: 0;
+		color: var(--accent);
+		font-size: 0.875rem;
+		line-height: 1.4;
+	}
+	/* Comment lines in the code's type, a step fainter than the code, as an editor shows them. */
+	/* Room under them for the box's edge, which is drawn round the code alone. */
+	.remark {
+		grid-column: 2;
+		margin: 0 0 0.65rem;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.9rem;
+		line-height: var(--row);
+	}
+	.remark span {
+		display: block;
+	}
+	/* A phone cannot drop a file, so its hint leaves that out. */
+	.hint .touch {
+		display: none;
+	}
+	@media (pointer: coarse) {
+		.hint .pointer {
+			display: none;
+		}
+		.hint .touch {
+			display: inline;
+		}
+	}
+	/* Sized by the code's row alone: an SVG's own default height (150px) would hold a short list's
+	   box open. */
+	.arcs {
+		grid-row: 3;
+		grid-column: 1;
+		align-self: stretch;
+		width: 100%;
+		height: auto;
+		overflow: visible;
+		contain: size;
+	}
+	.arcs :global(path) {
+		fill: none;
+		stroke-width: 2;
+	}
+	.arcs :global(circle) {
+		stroke: none;
+	}
+	.arcs :global(.bad) {
+		stroke: var(--mark-bad);
+		fill: var(--mark-bad);
+	}
+	.arcs :global(.warn) {
+		stroke: var(--mark-warn);
+		fill: var(--mark-warn);
+	}
+	.arcs :global(path.bad),
+	.arcs :global(path.warn) {
+		fill: none;
+	}
+	/* Dashed as well as amber, so the two kinds differ without color. */
+	.arcs :global(path.warn) {
+		stroke-dasharray: 5 3;
+	}
+	/* Many findings: thinner arcs, so they do not crowd the gutter. */
+	.arcs.many :global(path) {
+		stroke-width: 1.25;
+	}
+	/* The box and its edge. The edge is drawn here, not on the textarea, whose fade mask would clip
+	   it, and not round the comment lines above, which cannot be edited. */
+	.code {
+		position: relative;
+		grid-row: 3;
+		grid-column: 2;
+		min-width: 0;
+		border-radius: 2px;
+	}
+	/* The sequence numbers the router gives lines written without one, as comments after the line. */
+	.given-seq {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		pointer-events: none;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: inherit;
+		line-height: var(--row);
+		white-space: pre;
+	}
+	.given-seq :global(span) {
+		position: absolute;
+	}
+	textarea {
+		display: block;
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		overflow-x: auto;
+		overflow-y: hidden;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 0.9rem;
+		line-height: var(--row);
+		white-space: pre;
+		resize: none;
+		caret-color: var(--accent);
+	}
+	/* Lines running past the right edge fade there, so the box reads as scrolling; the script sets
+	   --fits to keep the lines that fit untouched. */
+	textarea.more {
+		mask-image: var(--fits, linear-gradient(transparent, transparent)), linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
+	textarea:focus-visible {
+		outline: none;
+	}
+	/* The box's edge takes in the code and the arcs beside it, not the comment lines above. The
+	   hairline is always there, so the code reads as a field to edit, not a picture of one; hover
+	   darkens it, as on every field, and the ring shows where the caret is. */
+	.code::before {
+		content: '';
+		position: absolute;
+		inset: calc(-1 * var(--gap)) calc(-1 * var(--gap)) calc(-1 * var(--gap)) calc(-1 * var(--gutter) - var(--gap-left));
+		border: 1px solid var(--edge);
+		border-radius: 2px;
+		pointer-events: none;
+	}
+	.editor:hover .code::before {
+		border-color: var(--muted);
+	}
+	/* A file held over the box. */
+	.editor.drop .code::before {
+		border: 2px dashed var(--accent);
+	}
+	.code:focus-within::before {
+		border: 2px solid var(--accent);
+	}
+
+	/* A hairline from each line to its sentence, for when the one before pushes a sentence down. */
+	.leaders {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+		pointer-events: none;
+	}
+	.leaders :global(path) {
+		fill: none;
+		stroke: color-mix(in srgb, var(--muted) 80%, var(--code-bg));
+		stroke-width: 1;
+	}
+
+	/* The analyzer's sentences, below the code; on a wide screen the script moves each one level
+	   with its line. */
+	.said {
+		position: relative;
+		display: grid;
+		gap: 0.5rem;
+		margin: 1rem 0 0 4.5rem;
+		padding: 0.9rem 0 0;
+		border-top: 1px solid var(--rule);
+		list-style: none;
+		font-size: 0.9rem;
+		line-height: 1.55;
+	}
+	.said :global(li) {
+		display: grid;
+		grid-template-columns: 3.75rem 1fr;
+		column-gap: 0.6rem;
+	}
+	.said :global(.in) {
+		grid-column: 1 / -1;
+		overflow: hidden;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.said :global(.at) {
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		white-space: nowrap;
+	}
+	.said :global(.text) {
+		grid-column: 2;
+		text-wrap: pretty;
+	}
+	/* Several lines sharing one sentence: their numbers get a row of their own. */
+	.said :global(li.shared) {
+		grid-template-columns: 1fr;
+	}
+	.said :global(li.shared .at) {
+		white-space: normal;
+	}
+	.said :global(li.shared .text) {
+		grid-column: 1;
+	}
+	.said :global(.word) {
+		font-weight: 600;
+	}
+	/* The finding word links to the analyzer's explanation of it. */
+	.said :global(a.word) {
+		padding: 0.25rem 0;
+		text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+	}
+	.said :global(a.word:hover) {
+		text-decoration-color: currentColor;
+	}
+	/* Nothing to say yet (an empty box, or a result with no line, which goes under the code). */
+	.said:empty {
+		display: none;
+	}
+	.said :global(.bad),
+	.result :global(.bad) {
+		color: var(--bad);
+	}
+	.said :global(.warn) {
+		color: var(--warn);
+	}
+	.said :global(.none) {
+		color: var(--muted);
+	}
+	/* Nothing found: the one result in the site's green, with the dot of "Runs in your browser". */
+	.result :global(.ok) {
+		color: var(--accent);
+	}
+	.result :global(.ok)::before {
+		content: '';
+		display: inline-block;
+		width: 0.5rem;
+		height: 0.5rem;
+		margin-right: 0.5rem;
+		border-radius: 50%;
+		background: var(--led);
+		vertical-align: 0.05em;
+	}
+	.result :global(.retry),
+	.text-btn {
+		padding: 0.2rem 0;
+		border: 0;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.2em;
+		cursor: pointer;
+	}
+	.result :global(.retry) {
+		margin-left: 0.5rem;
+	}
+	.result :global(.retry:hover),
+	.text-btn:hover {
+		color: var(--accent);
+	}
+
+	.foot {
+		display: grid;
+		gap: 0.6rem;
+		margin: 1.25rem 0 0 4.5rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+	}
+	/* The key and a result with no line share one place: with no arcs to explain the key is hidden
+	   but keeps it, so the page below does not jump, and a result such as "no line is shadowed" fills it. */
+	.slot {
+		display: grid;
+	}
+	.slot > * {
+		grid-area: 1 / 1;
+	}
+	.result {
+		align-self: start;
+		max-width: 32rem;
+		margin: 0;
+		font-size: 0.9rem;
+		line-height: 1.55;
+		text-wrap: pretty;
+	}
+	.key.off {
+		visibility: hidden;
+	}
+	.key {
+		max-width: 32rem;
+		margin: 0;
+		text-wrap: pretty;
+	}
+	.key p {
+		margin: 0;
+	}
+	.key ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1.5rem;
+		margin: 0.35rem 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	/* The swatch stays level with the first line when the text wraps. */
+	.key li {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+	}
+	.key b {
+		color: var(--text);
+		font-weight: 600;
+	}
+	/* Under the arcs' samples, its text level with theirs. */
+	.key .unsure {
+		margin-top: 0.2rem;
+		padding-left: calc(28px + 0.5rem);
+	}
+	.swatch {
+		flex: none;
+		align-self: flex-start;
+		width: 28px;
+		height: 10px;
+		margin-top: 0.45em;
+	}
+	.swatch path {
+		fill: none;
+		stroke-width: 2;
+	}
+	.swatch .bad {
+		stroke: var(--mark-bad);
+		fill: var(--mark-bad);
+	}
+	.swatch .warn {
+		stroke: var(--mark-warn);
+		fill: var(--mark-warn);
+	}
+	.swatch path.bad,
+	.swatch path.warn {
+		fill: none;
+	}
+	.swatch path.warn {
+		stroke-dasharray: 5 3;
+	}
+	/* The actions come first, right under the code, so they stay on the first screen: the link to
+	   the analyzer, which never changes, then Clear and Undo clear sharing one place and Restore
+	   after them, so nothing moves when one appears. */
+	.bar {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.5rem;
+	}
+	.go {
+		margin: 0;
+		text-wrap: pretty;
+	}
+	.go a {
+		color: var(--text);
+		font-weight: 500;
+	}
+	.actions:not(:has(:not([hidden]))) {
+		display: none;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.5rem;
+	}
+	.foot a {
+		padding: 0.2rem 0;
+	}
+
+	/* Below the wide layout the sentences come right under the code, as they are what the visitor
+	   came for; then the key (or a result with no line, which then sits right under the code), then
+	   the actions and the other notes. The key has nothing to focus, so the order of the links and
+	   buttons is the page's. */
+	@media (max-width: 71.99rem) {
+		.foot {
+			display: contents;
+		}
+		.said {
+			order: 1;
+		}
+		.slot {
+			order: 2;
+			margin: 1.25rem 0 0 4.5rem;
+		}
+		.bar,
+		.foot > .key {
+			order: 3;
+			margin: 1.25rem 0 0 4.5rem;
+			color: var(--muted);
+			font-size: 0.88rem;
+		}
+		.foot > .key {
+			margin-top: 0.6rem;
+		}
+		.slot {
+			color: var(--muted);
+			font-size: 0.88rem;
+		}
+		/* Here the key is under the sentences, not beside the code, so a hidden key keeps no room:
+		   kept, it left a blank screen's worth between the code and the actions on a phone. */
+		.key.off {
+			display: none;
+		}
+		.slot:not(:has(> :not([hidden]):not(.off))) {
+			display: none;
+		}
+	}
+
+	/* On a laptop's short screen, less room above the bench, so the key under the code and the
+	   link beside it still reach the first screen. */
+	@media (min-width: 72rem) and (max-height: 56rem) {
+		:global(main) {
+			padding-top: 1.75rem;
+		}
+		h1 {
+			margin-bottom: 0.85rem;
+			font-size: 2.5rem;
+		}
+		.lead {
+			max-width: none;
+			font-size: 1.05rem;
+			line-height: 1.5;
+		}
+		.bench {
+			margin-top: 1.5rem;
+		}
+		.pane {
+			padding-top: 1rem;
+		}
+	}
+
+	/* Wide enough for the code and a two-line sentence side by side. */
+	@media (min-width: 72rem) {
+		/* The code starts at the text column's left edge; only the arc gutter hangs to its left. */
+		/* The pane starts a little left of the arcs, so its edges hold the code and the sentences
+		   evenly. */
+		.pane {
+			grid-template-columns: minmax(0, 34rem) minmax(15rem, 1fr);
+			column-gap: 2rem;
+			margin-left: max(0rem, (100% - var(--measure)) / 2 + 1.25rem - 6rem);
+			padding-left: 1.5rem;
+		}
+		.said {
+			align-self: start;
+			margin: 0;
+			padding: 0;
+			border-top: 0;
+		}
+		.said.placed {
+			display: block;
+		}
+		.said.placed :global(li) {
+			position: absolute;
+			inset-inline: 0;
+			grid-template-columns: 1fr;
+		}
+		/* Beside the code the leader shows which line a sentence is about, so its number is left
+		   to screen readers. */
+		.said.placed :global(.at) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.said.placed :global(.text) {
+			grid-column: 1;
+		}
+		/* The key sits right under the code, by the arcs it explains; the actions under the
+		   sentences, both on the first screen. */
+		.foot {
+			grid-column: 1 / -1;
+			grid-template-columns: subgrid;
+			align-items: start;
+			margin-left: 0;
+		}
+		.foot > * {
+			grid-column: 1;
+			margin-left: 4.5rem;
+		}
+		.foot > .bar {
+			grid-row: 1 / span 3;
+			grid-column: 2;
+			margin-left: 0;
+		}
+	}
+
+	/* The everyday tools, named right after the bench for the visitor who came for one. */
+	.everyday {
+		max-width: 38rem;
+		margin: 2.5rem 0 0;
+		color: var(--muted);
+		text-wrap: pretty;
+	}
+	.everyday a {
+		padding: 0.15rem 0;
+	}
+	.deep {
+		margin-top: 4rem;
+	}
+	.deep h2 {
+		margin: 0 0 0.5rem;
+		font-size: 1.4rem;
+	}
+	/* Says once what the two shades of code mean. */
+	.legend {
+		max-width: 38rem;
+		margin: 0 0 1.75rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+	/* Group names as config comments, like the "!" lines above the code and the tools index's
+	   groups: they sort the list without competing with it. The "!" is drawn, not read. */
+	.deep h3 {
+		margin: 2.75rem 0 0.75rem;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+		font-weight: 400;
+	}
+	.deep h3::before {
+		content: '! ';
+		content: '! ' / '';
+	}
+	.legend + h3 {
+		margin-top: 0;
+	}
+	.deep dl {
+		display: grid;
+		gap: 1.75rem;
+		margin: 0;
+	}
+	.deep dl > div {
+		display: grid;
+		grid-template-columns: 16rem 1fr;
+		gap: 1.5rem;
+	}
+	/* The name opens the tool, as on the tools index; the output lines open it on the example they
+	   come from. */
+	.deep dt a {
+		padding: 0.15rem 0;
+		color: var(--text);
+		font-weight: 600;
+	}
+	.deep .does {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+		line-height: 1.5;
+		text-wrap: pretty;
+	}
+	.deep dd {
+		margin: 0;
+		padding-top: 0.2rem;
+		color: var(--muted);
+		text-wrap: pretty;
+	}
+	/* What the tool prints, as it prints it: commands in mono, its sentences in the page's type,
+	   what the visitor gives it fainter. No box: the lines stand on the page. */
+	/* The lines are the link to the example they come from. At rest they read as output, with no
+	   underline (one under every row read as a page of links); the tool's name is the link people
+	   see, and the underline comes on hover and focus. */
+	.prints {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.25em;
+	}
+	.prints:hover,
+	.prints:focus-visible {
+		text-decoration: underline;
+		text-decoration-color: var(--accent);
+		text-decoration-thickness: 1px;
+	}
+	/* A command's indent is drawn without the underline: an inline block does not take its link's. */
+	.prints .indent {
+		display: inline-block;
+		text-indent: 0;
+		white-space: pre;
+	}
+	.prints:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 0.35rem;
+	}
+	/* At the bench's size, in the text colour: the output is what the list is for. */
+	.prints .row {
+		display: block;
+		padding-left: 2ch;
+		text-indent: -2ch;
+		font-size: 0.9rem;
+		line-height: 1.55;
+	}
+	.prints code {
+		padding: 0;
+		background: none;
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 0.9rem;
+		letter-spacing: -0.01em;
+		white-space: pre-wrap;
+	}
+	.prints .input code {
+		color: var(--muted);
+	}
+	/* A verdict in the tool's own color; green stays for the bench's "no finding". */
+	.prints .verdict {
+		color: var(--text);
+	}
+	.prints .verdict.warn {
+		color: var(--warn);
+	}
+	.prints .verdict.bad {
+		color: var(--bad);
+	}
+	/* What the tool follows is the section's other half, so it is at the description's size. */
+	.deep .follows {
+		display: block;
+		margin-top: 0.5rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+		line-height: 1.5;
+	}
+	/* On a wide screen the list reaches right as far as the bench's text, so a tool's commands
+	   keep to one line each (MAX_HOME_CODE in tests/featured.test.ts); its left edge stays the
+	   text column's. */
+	@media (min-width: 72rem) {
+		.deep dl {
+			width: calc(100% + 12rem);
+		}
+		.deep .follows {
+			max-width: 38em;
+		}
+	}
+	.others {
+		max-width: 38rem;
+		margin: 2.25rem 0 0;
+		color: var(--muted);
+		text-wrap: pretty;
+	}
+	/* Padding brings the inline link to 24px to tap without moving the line. */
+	.others a {
+		padding: 0.15rem 0;
+	}
+
+	/* The end of the page: the lead's promise, in practice, then who wrote the tools. */
+	/* Set apart by space, not a rule: the only full-width hairlines are the bench's, which frame
+	   a breakout, and the footer's. */
+	.proof {
+		margin-top: 5rem;
+	}
+	.proof h2 {
+		margin: 0 0 0.9rem;
+		font-size: 1.4rem;
+	}
+	.proof p {
+		max-width: 38rem;
+		margin: 0 0 0.9rem;
+		text-wrap: pretty;
+	}
+	/* The way on from the page's argument, in the bench link's form. */
+	.next {
+		margin-top: 1.5rem;
+		color: var(--muted);
+	}
+	.next a {
+		padding: 0.2rem 0;
+	}
+	.author {
+		margin-top: 2.25rem;
+		color: var(--muted);
+		font-size: 0.92rem;
+	}
+	.author p {
+		max-width: 38em;
+		margin: 0;
+		text-wrap: pretty;
+	}
+	.author .contact {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 1.5rem;
+		margin-top: 0.75rem;
+		font-weight: 500;
+	}
+	.contact a {
+		color: var(--text);
+	}
+
+	@media (max-width: 46rem) {
+		/* Edge to edge on a phone, so more of each line shows. */
+		.bench {
+			width: 100%;
+		}
+		.pane {
+			padding: 1rem 0.75rem 1rem 0.5rem;
+			border-radius: 0;
+		}
+		/* No room on the left keeps the edge clear of the screen's edge; a little on the right
+		   keeps it clear of the longest line. */
+		.editor {
+			--row: 1.6rem;
+			--gutter: 2.25rem;
+			--gap: 4px;
+			--gap-left: 0px;
+		}
+		textarea,
+		.remark {
+			font-size: 0.8rem;
+		}
+		/* The tools' output at the bench's phone size too, so fewer commands wrap. */
+		.prints code {
+			font-size: 0.8rem;
+		}
+		/* A command never wraps, as its second half would read as another config line: a long one
+		   scrolls on its own, fading at the edge. */
+		.prints .row:has(code) {
+			padding-left: 0;
+			text-indent: 0;
+		}
+		.prints .row code {
+			display: block;
+			overflow-x: auto;
+			white-space: pre;
+			scrollbar-width: none;
+		}
+		.said,
+		.slot,
+		.bar,
+		.foot > .key {
+			margin-left: 2.25rem;
+		}
+		.said :global(li) {
+			grid-template-columns: 1fr;
+		}
+		.said :global(.text) {
+			grid-column: 1;
+		}
+		/* minmax keeps a long command from widening the column: it scrolls instead. */
+		.deep dl > div {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.15rem;
+		}
+	}
+	@media (max-width: 34rem) {
+		/* A shorter opening on a phone, so the code and its first finding come sooner. */
+		h1 {
+			margin-bottom: 0.9rem;
+		}
+		.lead {
+			font-size: 1.08rem;
+			line-height: 1.5;
+		}
+		.bench {
+			margin-top: 1.75rem;
+		}
+	}
+	/* On a narrow phone the code shrinks so the sample's longest line fits from 390px across, but
+	   never below 11px: past that it scrolls. The text keeps 12px from the screen's right edge; the
+   left side, where only the arcs are, gives up the room for it. */
+	@media (max-width: 26rem) {
+		.pane {
+			padding-right: 0.75rem;
+			padding-left: 0.25rem;
+		}
+		.editor {
+			--gutter: 1.375rem;
+		}
+		textarea,
+		.remark {
+			font-size: max(0.6875rem, min(0.8rem, (100vw - 2.375rem) / 32.2));
+		}
+		.said,
+		.slot,
+		.bar,
+		.foot > .key {
+			margin-left: 1.375rem;
+		}
+	}
+	@media (max-width: 28rem) {
+		.prints .long code {
+			mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+		}
+	}
+</style>
+
+<script>
+	import { analyzer } from '../lib/acl/client';
+	import { HOME_ACL } from '../lib/acl/examples';
+	import { NO_FINDINGS, NO_LIST, REMARK, boxState, findingStatus, nowMatch, nowMatching, oneAtATime, startsList } from '../lib/acl/words';
+	import { debounce } from '../lib/debounce';
+	import { $, make, onDrop, replaceText, retryButton } from '../lib/dom';
+	import { resultOf } from '../lib/worker-client';
+	import { drawArcs } from '../ui/home/arcs';
+	import { drawGivenNumbers, fadeLongLines, rowHeight } from '../ui/home/code';
+	import { type Analyzed, type GivenNumber, type Shown, givenNumbers, shownFindings } from '../ui/home/findings';
+	import { placeSentences, sentenceItems, sentencesFor } from '../ui/home/sentences';
+
+	const box = $<HTMLTextAreaElement>('#acl');
+	const arcs = document.querySelector<SVGSVGElement>('#arcs')!;
+	const said = $('#said');
+	const status = $('#status');
+	const key = $('#key');
+	const given = $('#given');
+	const order = $('#order');
+	const lone = $('#result');
+	const restore = $<HTMLButtonElement>('#restore');
+	const clear = $<HTMLButtonElement>('#clear');
+	const undo = $<HTMLButtonElement>('#undo');
+	const column = { box, said, leaders: document.querySelector('#leaders')!, pane: box.closest('.pane')! };
+	const worker = analyzer();
+	const wide = matchMedia('(min-width: 72rem)');
+	const phone = matchMedia('(max-width: 34rem)');
+	// Past this many findings the sentences stay in a list: placed beside their lines they would
+	// drift far from them.
+	const MAX_PLACED = 10;
+	// On a phone the sentences are always in a list under the code, and past this many arcs (not
+	// findings: one line can be taken by four) they become brackets: a phone's narrow gutter has
+	// no room for more side by side.
+	const MAX_ARCS_PHONE = 3;
+	let last: Analyzed | null = null;
+	let numbers: GivenNumber[] = [];
+	// The visitor's own text that Clear removed, kept in this page's memory until the next edit,
+	// for "Undo clear". Clearing the sample needs none: "Restore the sample" brings it back.
+	let cleared: string | null = null;
+	// Without JavaScript the box changes nothing, so the suggested edit and the hint show only with it.
+	// Once the box is edited the line says what state it is in instead, so it never goes blank.
+	const suggestion = $('#try');
+	suggestion.hidden = false;
+	$('#hint').hidden = false;
+
+	const fit = () => {
+		box.rows = Math.max(box.value.split('\n').length, 3);
+	};
+	const fade = () => fadeLongLines(box);
+	const drawGiven = () => drawGivenNumbers(box, $('#given-seq'), numbers);
+	const place = () => placeSentences(column, numbers, wide.matches && !arcs.classList.contains('many'));
+
+	// The sample again, or the visitor's own text, which "Restore the sample" can replace. The
+	// link always says it opens a longer sample, so it need not change.
+	const edited = () => {
+		const changed = box.value !== HOME_ACL;
+		restore.hidden = !changed;
+		if (box.value !== '') cleared = null;
+		suggestion.textContent = REMARK[boxState(box.value, HOME_ACL, cleared !== null)];
+		undo.hidden = cleared === null;
+		clear.hidden = box.value === '' || !undo.hidden;
+	};
+
+	const replace = (text: string) => {
+		if (!replaceText(box, text)) box.dispatchEvent(new Event('input'));
+	};
+
+	// A result about no line in particular, said under the code in the key's place; none clears it.
+	const report = (text = '', tone = 'none') => {
+		const span = make('span', tone, text);
+		lone.replaceChildren(...(text ? [span] : []));
+		lone.hidden = !text;
+		return span;
+	};
+
+	// Said once the typing settles, so a screen reader is not read every pause.
+	const say = (text: string) => {
+		if (status.textContent !== text) status.textContent = text;
+	};
+	const saySoon = debounce(say, 1000);
+	const sayNow = (text: string) => {
+		saySoon.cancel();
+		say(text);
+	};
+
+	// The sentences under the code, or beside it. `madeMatch`: the lines the last edit made match,
+	// said after the findings, so they do not just disappear.
+	function drawSentences(shown: Shown[], lists: number, many: boolean, madeMatch: number[]) {
+		const sentences = sentencesFor(shown, lists > 1);
+		const empty = box.value.trim() === '';
+		if (sentences.length || empty) report();
+		else if (lists) report(NO_FINDINGS, 'ok');
+		else report(NO_LIST);
+		// With brackets in place of arcs, lines with the same sentence share one item.
+		said.replaceChildren(...sentenceItems(sentences, many));
+		given.hidden = !sentences.some((s) => s.unwritten);
+		// Per list: removing a line from one list never changes another.
+		const byList = new Map<string | undefined, string[]>();
+		for (const { list, status } of sentences) byList.set(list, [...(byList.get(list) ?? []), status]);
+		order.hidden = ![...byList.values()].some(oneAtATime);
+		// An empty box is said when it is cleared; a later "no list found" would only override that.
+		if (empty) return;
+		const nowMatches = madeMatch.length ? ` ${nowMatch(madeMatch).replace(/^! Edited: (.)/, (_, c: string) => c.toUpperCase())}.` : '';
+		saySoon(findingStatus(sentences, lists > 0) + nowMatches);
+	}
+
+	// Draws the last result: the arcs and, unless only the layout changed, the sentences.
+	function draw({ sentences = true, madeMatch = [] as number[] } = {}) {
+		arcs.replaceChildren();
+		numbers = last ? givenNumbers(last) : [];
+		drawGiven();
+		if (!last) return place();
+		const shown = shownFindings(last);
+		// More findings than fit beside their lines: thinner arcs, and the sentences in a list.
+		const many = phone.matches ? shown.reduce((n, { finding }) => n + finding.by.length, 0) > MAX_ARCS_PHONE : shown.length > MAX_PLACED;
+		drawArcs(arcs, shown, rowHeight(box), many);
+		if (sentences) drawSentences(shown, last.parsed.lists.length, many, madeMatch);
+		// The key explains the arcs, so it shows only when there are some.
+		key.hidden = false;
+		key.classList.toggle('off', !arcs.childElementCount || !lone.hidden);
+		place();
+	}
+
+	// No result to draw: clear the arcs rather than leave them on lines that have changed.
+	function drawFailure(message: string, retry: boolean) {
+		last = null;
+		numbers = [];
+		drawGiven();
+		arcs.replaceChildren();
+		arcs.classList.remove('many');
+		key.classList.add('off');
+		order.hidden = true;
+		const line = report(message, 'bad');
+		if (retry) line.append(retryButton(run));
+		said.replaceChildren();
+		sayNow(message);
+		place();
+	}
+
+	async function run() {
+		fit();
+		edited();
+		const outcome = await worker.run({ kind: 'analyze', text: box.value, platform: 'auto' });
+		// There is no Platform field here, so the refusal leaves out the words about it.
+		const refused = outcome.status === 'done' && outcome.result.kind === 'refused' ? outcome.result.message : '';
+		const result = refused || resultOf(outcome, 'analyzed', {
+			timeout: 'The analysis took too long and was stopped.',
+			failed: 'The analysis did not finish.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') {
+			// Another platform's paste stays unread however often it is tried.
+			drawFailure(result, !refused);
+		} else {
+			const madeMatch = last ? nowMatching(last, result) : [];
+			last = result;
+			if (madeMatch.length) suggestion.textContent = nowMatch(madeMatch);
+			draw({ madeMatch });
+		}
+		fade();
+	}
+
+	const runSoon = debounce(run, 150);
+	box.addEventListener('input', () => {
+		fit();
+		edited();
+		fade();
+		drawGiven();
+		runSoon();
+	});
+	// A pasted list replaces the sample rather than landing inside it: while the box holds the
+	// sample (edited or not), a paste that starts a list of its own takes the whole box, through
+	// replaceText so the browser's undo brings the sample back. Pasting a line into the visitor's
+	// own text, or into the sample, works as usual.
+	const SAMPLE_HEAD = HOME_ACL.split('\n')[0];
+	box.addEventListener('paste', (event) => {
+		const text = event.clipboardData?.getData('text/plain');
+		if (!text) return;
+		const sample = box.value === HOME_ACL || (box.value.startsWith(SAMPLE_HEAD) && startsList(text));
+		if (!sample || box.value === '') return;
+		event.preventDefault();
+		replace(text);
+	});
+	box.addEventListener('scroll', () => {
+		fade();
+		drawGiven();
+		place();
+	});
+	restore.addEventListener('click', () => replace(HOME_ACL));
+	// The caret stays in the empty box, ready for a paste.
+	clear.addEventListener('click', () => {
+		const text = box.value;
+		replace('');
+		cleared = text === HOME_ACL ? null : text;
+		edited();
+		sayNow(cleared === null ? 'Cleared. Restore the sample brings it back.' : 'Cleared. Undo clear brings it back.');
+	});
+	undo.addEventListener('click', () => {
+		const text = cleared;
+		cleared = null;
+		if (text !== null) replace(text);
+		edited();
+	});
+	// A dropped text file replaces the list, as a paste would; it is read here and goes nowhere.
+	onDrop($('#editor'), async (file) => replace(await file.text()));
+	// Crossing the phone width can change whether lines with the same sentence share one item.
+	phone.addEventListener('change', () => draw());
+	addEventListener('resize', () => {
+		draw({ sentences: false });
+		fade();
+	});
+	run();
+</script>

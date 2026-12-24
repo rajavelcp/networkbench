@@ -1,0 +1,36 @@
+# Refreshes the AWS and Azure address lists behind the cloud row of /tools/ip-whois once a day. It
+# commits only when a list changed, and that commit deploys the site as usual. If one provider
+# fails, the other's list is still committed and the run fails, which GitHub emails. Run it by hand
+# from the Actions tab too.
+name: Update cloud ranges
+
+on:
+  schedule:
+    - cron: '41 3 * * *' # 03:41 UTC every day
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/update-cloud-ranges.mjs
+      - name: Commit if changed
+        if: ${{ !cancelled() }}
+        run: |
+          git add public/data/aws-ranges.txt public/data/azure-ranges.txt
+          if git diff --cached --quiet; then
+            echo "Cloud ranges unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update cloud ranges"
+          git pull --rebase
+          git push

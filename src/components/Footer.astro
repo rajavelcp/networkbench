@@ -1,0 +1,54 @@
+---
+import { AUTHOR, LINKS } from '../consts';
+
+const year = new Date().getFullYear();
+---
+
+<footer class="wrap">
+	<div class="inner">
+		<p>&copy; {year} {AUTHOR}</p>
+		<ul>
+			<li><a href="/changes/">What changed</a></li>
+			<li><a href={LINKS.contact}>Contact</a></li>
+			<li><a href={LINKS.privacy}>Privacy</a></li>
+		</ul>
+	</div>
+</footer>
+
+<style>
+	footer {
+		padding-bottom: 3rem;
+		color: var(--faint);
+		font-size: 0.875rem;
+	}
+	.inner {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+		padding-top: 1.5rem;
+		border-top: 1px solid var(--rule);
+	}
+	p {
+		margin: 0;
+	}
+	ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	/* Padding brings the links to a 24px touch target on a phone. */
+	a {
+		display: inline-block;
+		padding-block: 0.25rem;
+		color: var(--faint);
+		text-decoration: none;
+	}
+	a:hover {
+		color: var(--accent);
+	}
+</style>

@@ -1,0 +1,317 @@
+---
+import { LINKS, WEB3FORMS_KEY } from '../../consts';
+import Base from '../../layouts/Base.astro';
+import { CONTACT_CSP } from '../../lib/csp';
+---
+
+<Base title="Contact | Network Bench" description="Send Rajavel Pachamuthu a message." csp={CONTACT_CSP}>
+	<div class="wrap">
+		<h1>Contact</h1>
+		<p class="lead">
+			Questions about a tool, an idea for one, a problem you found, or anything else. I read
+			everything and reply when I can. You can also find me on <a
+				href={LINKS.linkedin}
+				rel="me noopener"
+				target="_blank">LinkedIn</a
+			>.
+		</p>
+
+		<!-- Submitted by the script below; without JavaScript it posts straight to Web3Forms. -->
+		<form method="post" action="https://api.web3forms.com/submit">
+			<input type="hidden" name="access_key" value={WEB3FORMS_KEY} />
+			<input type="hidden" name="subject" value="New message from networkbench.net" />
+			<input type="hidden" name="from_name" value="networkbench.net contact form" />
+			<input type="hidden" name="redirect" value={new URL('/contact/sent/', Astro.site).href} />
+			<div class="field">
+				<label for="name">Name</label>
+				<input id="name" name="name" autocomplete="name" maxlength="100" required />
+				<p class="error" id="name-error" hidden></p>
+			</div>
+			<!-- The hint is outside the label, so it describes the field rather than joining its name. -->
+			<div class="field">
+				<label for="email">Email</label>
+				<input
+					id="email"
+					name="email"
+					type="email"
+					autocomplete="email"
+					maxlength="254"
+					aria-describedby="email-hint"
+					required
+				/>
+				<small id="email-hint">Only used to reply to you.</small>
+				<p class="error" id="email-error" hidden></p>
+			</div>
+			<!-- The hint is read before the box and is not part of its name, so it sits outside the label. -->
+			<div class="field">
+				<label for="message">Message</label>
+				<p class="hint" id="message-hint">
+					If a tool got something wrong, tell me which one, what you gave it and what you expected.
+					Remove passwords, keys and real addresses first: unlike the tools, this form sends what you
+					type.
+				</p>
+				<textarea
+					id="message"
+					name="message"
+					rows="7"
+					minlength="10"
+					maxlength="5000"
+					aria-describedby="message-hint"
+					required></textarea>
+				<small id="message-count" aria-live="polite" hidden></small>
+				<p class="error" id="message-error" hidden></p>
+			</div>
+			<!-- Spam trap: hidden from people, tempting to bots. Web3Forms drops anything with it ticked. -->
+			<input type="checkbox" name="botcheck" class="trap" tabindex="-1" autocomplete="off" aria-hidden="true" />
+			<button type="submit">Send message</button>
+			<!-- Right under the button, so a failed send shows where the visitor is looking. -->
+			<div class="notice" role="alert" tabindex="-1" hidden></div>
+			<!-- Where the message goes, as every tool page says where its data goes; /privacy/ has the rest. -->
+			<p class="where">
+				Web3Forms delivers your message to my mailbox. I use your details only to reply (<a
+					href="/privacy/#contact-form">how the site handles data</a>).
+			</p>
+			<noscript>
+				<p class="where">
+					Without JavaScript, sending opens a Web3Forms page. If it shows an error there, come back
+					and try again.
+				</p>
+			</noscript>
+		</form>
+	</div>
+</Base>
+
+<script>
+	import { LINKS } from '../../consts';
+	import { findTool } from '../../data/tools';
+	import {
+		blockedMessage,
+		checkFields,
+		type ContactFields,
+		emailHint,
+		MAX_MESSAGE,
+		messageCount,
+		sendFailure,
+		Web3FormsRefusal,
+		wrongAnswerMessage,
+	} from '../../lib/contact';
+	import { outsideLink } from '../../lib/dom';
+	import { fetchJson } from '../../lib/service';
+
+	const form = document.querySelector<HTMLFormElement>('form')!;
+	const button = form.querySelector<HTMLButtonElement>('button')!;
+	const notice = document.querySelector<HTMLElement>('.notice')!;
+	const field = (name: keyof ContactFields) => document.getElementById(name) as HTMLInputElement | HTMLTextAreaElement;
+	const message = field('message') as HTMLTextAreaElement;
+	const emailHintText = document.getElementById('email-hint')!;
+	const counter = document.getElementById('message-count')!;
+	const SEND = button.textContent!;
+	// With JavaScript the page says what a field is missing in its own words; without it, the
+	// browser's own checks stay.
+	form.noValidate = true;
+
+	// A tool's blocked-request notice links here with the page and the hosts; the message starts
+	// with them, and the address bar is cleared so a reload does not add them twice.
+	const query = new URLSearchParams(location.search);
+	const toolTitle = (path: string) => findTool(path)?.title;
+	const prefill = blockedMessage(query, toolTitle);
+	if (prefill && !message.value) message.value = `${prefill}\n\n`;
+	// "Report a wrong answer" on a tool page: the questions a report has to answer, to fill in.
+	const report = wrongAnswerMessage(query, toolTitle);
+	if (report && !message.value) {
+		message.value = report;
+		message.rows = 12;
+	}
+	if (location.search) history.replaceState(null, '', location.pathname);
+
+	const describedBy = (input: HTMLElement, error: boolean) => {
+		const own = input.dataset.hint ?? (input.dataset.hint = input.getAttribute('aria-describedby') ?? '');
+		const ids = [own, error ? `${input.id}-error` : ''].filter(Boolean).join(' ');
+		if (ids) input.setAttribute('aria-describedby', ids);
+		else input.removeAttribute('aria-describedby');
+	};
+	const setError = (name: keyof ContactFields, text = '') => {
+		const input = field(name);
+		const error = document.getElementById(`${name}-error`)!;
+		error.textContent = text;
+		error.hidden = !text;
+		if (text) input.setAttribute('aria-invalid', 'true');
+		else input.removeAttribute('aria-invalid');
+		describedBy(input, Boolean(text));
+	};
+	for (const name of ['name', 'email', 'message'] as const) field(name).addEventListener('input', () => setError(name));
+
+	field('email').addEventListener('input', () => {
+		emailHintText.textContent = emailHint(field('email').value);
+	});
+
+	// A paste longer than the room left is cut by the browser at maxlength; the counter says so.
+	let cut = false;
+	message.addEventListener('paste', (event) => {
+		const text = event.clipboardData?.getData('text/plain') ?? '';
+		const room = MAX_MESSAGE - (message.value.length - (message.selectionEnd - message.selectionStart));
+		cut = text.length > room;
+	});
+	message.addEventListener('input', () => {
+		counter.textContent = messageCount(message.value.length, cut);
+		counter.hidden = !counter.textContent;
+		cut = false;
+	});
+
+	// The failure, Web3Forms' own reason or what the browser saw, and that nothing is lost.
+	const showError = (text: string) => {
+		notice.replaceChildren(`${text} Your message is still in the form: try again, or reach me on `, outsideLink('LinkedIn', LINKS.linkedin), '.');
+		notice.hidden = false;
+		notice.focus();
+	};
+
+	let sending = false;
+	form.addEventListener('submit', async (event) => {
+		event.preventDefault();
+		if (sending) return;
+		const problems = checkFields({ name: field('name').value, email: field('email').value, message: message.value }, report);
+		for (const name of ['name', 'email', 'message'] as const) setError(name, problems[name]);
+		const first = (['name', 'email', 'message'] as const).find((name) => problems[name]);
+		if (first) {
+			field(first).focus();
+			return;
+		}
+
+		notice.hidden = true;
+		// aria-disabled rather than disabled, so the button keeps the keyboard focus while it sends.
+		sending = true;
+		button.setAttribute('aria-disabled', 'true');
+		button.textContent = 'Sending…';
+		form.setAttribute('aria-busy', 'true');
+		try {
+			const result = await fetchJson<{ success: boolean; message?: string }>('Web3Forms', form.action, 20000, {
+				method: 'POST',
+				headers: { Accept: 'application/json' },
+				body: new FormData(form),
+			});
+			if (!result.success) throw new Web3FormsRefusal(result.message);
+			// Emptied first, so going Back from the sent page does not offer the same message again.
+			form.reset();
+			location.href = '/contact/sent/';
+		} catch (error) {
+			console.error('Contact form failed', error);
+			showError(sendFailure(error));
+		} finally {
+			sending = false;
+			button.removeAttribute('aria-disabled');
+			button.textContent = SEND;
+			form.removeAttribute('aria-busy');
+		}
+	});
+</script>
+
+<style>
+	form {
+		display: grid;
+		gap: 1.25rem;
+		max-width: 34rem;
+		margin-top: 2.5rem;
+	}
+	.field label {
+		font-size: 0.92rem;
+		font-weight: 500;
+	}
+	.field {
+		display: grid;
+		gap: 0.35rem;
+	}
+	.hint {
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.85rem;
+		line-height: 1.5;
+		text-wrap: pretty;
+	}
+	.where {
+		margin: 0;
+		color: var(--faint);
+		font-size: 0.85rem;
+		line-height: 1.5;
+	}
+	/* Padding brings the inline link to 24px to tap without moving the line. */
+	.where a {
+		padding: 0.3rem 0;
+	}
+	/* The same for the link in the lead. */
+	.lead a {
+		padding: 0.2rem 0;
+	}
+	small {
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+	input,
+	textarea {
+		width: 100%;
+		padding: 0.6rem 0.75rem;
+		border: 1px solid var(--field-edge);
+		border-radius: 4px;
+		background: var(--bg);
+		color: var(--text);
+		font: inherit;
+		font-size: 1rem;
+	}
+	input:hover,
+	textarea:hover {
+		border-color: var(--muted);
+	}
+	input:focus,
+	textarea:focus {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+		outline-offset: 0;
+	}
+	textarea {
+		min-height: 9rem;
+		resize: vertical;
+	}
+	.trap {
+		position: absolute;
+		left: -10000px;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+	}
+	button {
+		justify-self: start;
+		padding: 0.6rem 1.2rem;
+		border: 1px solid var(--text);
+		border-radius: 4px;
+		background: var(--text);
+		color: var(--bg);
+		font: inherit;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	button[aria-disabled='true'] {
+		opacity: 0.6;
+		cursor: progress;
+	}
+	button:not([aria-disabled='true']):hover {
+		border-color: var(--accent);
+		background: var(--accent);
+	}
+	.error {
+		margin: 0;
+		color: var(--bad);
+		font-size: 0.85rem;
+	}
+	[aria-invalid='true'] {
+		border-color: var(--mark-bad);
+	}
+	#message-count {
+		color: var(--muted);
+	}
+	.notice {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--mark-bad);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--tint-bad) 8%, transparent);
+	}
+</style>

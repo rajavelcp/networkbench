@@ -1,0 +1,288 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="What is my IP address"
+	description="See your public IPv4 and IPv6 addresses, with reverse DNS, the network that announces them and an approximate location. Look up any other public address too."
+>
+	<p class="lead">
+		Your public IPv4 and IPv6 addresses, as the internet sees them, with reverse DNS, the network
+		that announces each one and roughly where it is. Enter any other public address to look it up
+		the same way.
+	</p>
+
+	<p class="sr-only" id="mine-status" role="status"></p>
+	<div class="results mine" id="mine"></div>
+
+	<form class="form" id="form">
+		<div class="fields">
+			<label class="field query">
+				<span>Look up another address</span>
+				<input id="query" class="mono-input" placeholder="8.8.8.8 or 2606:4700:4700::1111" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+			</label>
+			<button class="btn" type="submit">Look up</button>
+		</div>
+	</form>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		Your addresses come from <a href="https://www.ipify.org/">ipify</a>, or from
+		<a href="https://icanhazip.com/">icanhazip</a> if something blocks ipify, asked once over IPv4 only and
+		once over IPv6 only. Reverse DNS goes to Cloudflare over DNS-over-HTTPS. The network and location
+		come from <a href="https://stat.ripe.net/">RIPEstat</a>, whose location data is MaxMind GeoLite, so
+		treat it as approximate. All of it is queried straight from your browser.
+	</p>
+</Tool>
+
+<script>
+	import { isPublic, parseAddress, reverseName, subnetOf } from '../../lib/ip';
+	import { $, busyButton, copyButton, facts, link, make, onSubmit, params, rawResponse, retryButton, setParams, toolHref } from '../../lib/dom';
+	import { lookupStatus, statusLine } from '../../lib/outcome';
+	import { describeFailure, fetchJson, fetchText } from '../../lib/service';
+
+	const mine = $('#mine');
+	const form = $<HTMLFormElement>('#form');
+	const input = $<HTMLInputElement>('#query');
+	const busy = busyButton(form.querySelector('button')!, 'Looking up…');
+	const results = $('#results');
+	const said = lookupStatus(results);
+
+	// A broken IPv6 path can hang rather than fail, so every request gives up after a while.
+	const TIMEOUT = 8000;
+
+	// What each service sent, by the address it was asked at, for the raw toggle under each address.
+	type Seen = Record<string, unknown>;
+
+	const ripe = async (call: string, resource: string, seen: Seen) => {
+		const url = `https://stat.ripe.net/data/${call}/data.json?resource=${encodeURIComponent(resource)}&sourceapp=networkbench`;
+		const reply = await fetchJson('RIPEstat', url, TIMEOUT);
+		seen[url] = reply;
+		return reply.data;
+	};
+
+	// These hosts only have an A or only an AAAA record, so each answer comes over that family.
+	// icanhazip is the fallback, in case a blocker stops ipify.
+	const ECHO = {
+		4: ['https://api.ipify.org', 'https://ipv4.icanhazip.com'],
+		6: ['https://api6.ipify.org', 'https://ipv6.icanhazip.com'],
+	};
+
+	async function echo(family: 4 | 6): Promise<{ address: string; url: string; text: string }> {
+		let failure: unknown;
+		for (const url of ECHO[family]) {
+			try {
+				const text = await fetchText(new URL(url).hostname, url, TIMEOUT);
+				const address = text.trim();
+				if (parseAddress(address)?.family === family) return { address, url, text };
+				failure = new Error(`${url} answered ${address}`);
+			} catch (error) {
+				failure = error;
+			}
+		}
+		throw failure;
+	}
+
+	async function reverseDns(address: string, seen: Seen): Promise<string> {
+		const url = `https://cloudflare-dns.com/dns-query?name=${reverseName(address)}&type=PTR`;
+		const reply = await fetchJson('Cloudflare DNS', url, TIMEOUT, { headers: { accept: 'application/dns-json' } });
+		seen[url] = reply;
+		const names: string[] = (reply.Answer ?? []).filter((a: { type: number }) => a.type === 12).map((a: { data: string }) => a.data.replace(/\.$/, ''));
+		return names.join('\n');
+	}
+
+	async function network(address: string, seen: Seen) {
+		const info: { asns: string[]; prefix: string } = await ripe('network-info', address, seen);
+		const holders = await Promise.all(info.asns.map((asn) => ripe('as-overview', `AS${asn}`, seen).then((o) => o.holder as string).catch(() => '')));
+		return { prefix: info.prefix, origins: info.asns.map((asn, i) => ({ asn, holder: holders[i] })) };
+	}
+
+	const countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
+
+	async function location(address: string, seen: Seen): Promise<string> {
+		const geo = await ripe('maxmind-geo-lite', address, seen);
+		const place = geo.located_resources?.[0]?.locations?.[0];
+		if (!place || !/^[A-Z]{2}$/.test(place.country)) return '';
+		const country = countryNames.of(place.country) ?? place.country;
+		return place.city ? `${place.city}, ${country}` : country;
+	}
+
+	// Each part is looked up on its own, so one slow or failing service does not hide the rest. A
+	// failure names the service that did not answer, with a note on why and a way to try again.
+	// `found` holds what was sent before the details, such as the echo service's answer.
+	async function details(address: string, found: Seen = {}): Promise<HTMLElement> {
+		const box = make('div', 'details');
+		await fill(box, address, found);
+		return box;
+	}
+
+	async function fill(box: HTMLElement, address: string, found: Seen) {
+		const seen: Seen = { ...found };
+		const [ptr, net, place] = await Promise.allSettled([reverseDns(address, seen), network(address, seen), location(address, seen)]);
+		const faint = (text: string) => make('span', 'faint', text);
+		const noAnswer = (service: string) => faint(`No answer from ${service}`);
+		const rows: [string, string | Node, string?][] = [];
+		const notes: string[] = [];
+
+		if (ptr.status === 'rejected') {
+			rows.push(['Reverse DNS', noAnswer('Cloudflare DNS'), 'plain']);
+			notes.push(`Reverse DNS is missing. ${describeFailure(ptr.reason)}`);
+		} else {
+			rows.push(['Reverse DNS', ptr.value ? link(ptr.value, toolHref('dns', ptr.value.split('\n')[0])) : faint('No PTR record')]);
+		}
+
+		// Network and location both come from RIPEstat, so they share one note.
+		const missing = [net.status === 'rejected' && 'network', place.status === 'rejected' && 'location'].filter(Boolean);
+		if (missing.length) {
+			const reason = net.status === 'rejected' ? net.reason : (place as PromiseRejectedResult).reason;
+			notes.push(`The ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} missing. ${describeFailure(reason)}`);
+		}
+
+		if (net.status === 'rejected') {
+			rows.push(['Network', noAnswer('RIPEstat'), 'plain']);
+		} else if (!net.value.prefix) {
+			rows.push(['Network', 'Not seen in the global routing table', 'plain']);
+		} else {
+			rows.push(['Prefix', link(net.value.prefix, toolHref('ip-whois', net.value.prefix))]);
+			rows.push([
+				net.value.origins.length > 1 ? 'Origin ASes' : 'Origin AS',
+				make('span', '', ...net.value.origins.flatMap((o, i) => [i ? make('br') : '', link(`AS${o.asn}`, toolHref('ip-whois', `AS${o.asn}`)), o.holder ? ` ${o.holder}` : ''])),
+				'plain',
+			]);
+		}
+
+		rows.push(['Location', place.status === 'rejected' ? noAnswer('RIPEstat') : place.value || faint('Not known'), 'plain']);
+
+		box.replaceChildren(facts(rows));
+		if (notes.length) box.append(make('p', 'note warn', notes.join(' '), ' ', retryButton(() => fill(box, address, found))));
+		const count = Object.keys(seen).length;
+		if (count) box.append(rawResponse(seen, `raw responses (${count})`));
+	}
+
+	// Says whether an address was found, as soon as that is known; the details fill in after it.
+	async function showMine(family: 4 | 6, box: HTMLElement): Promise<string> {
+		const title = family === 4 ? 'IPv4' : 'IPv6';
+		box.replaceChildren(make('h2', '', title), make('p', 'note', 'Checking…'));
+		let address: string;
+		let found: Seen;
+		try {
+			const answer = await echo(family);
+			address = answer.address;
+			found = { [answer.url]: answer.text };
+		} catch (error) {
+			console.info(`No ${title} address found`, error);
+			box.replaceChildren(
+				make('h2', '', title),
+				make('p', 'note warn', family === 4 ? 'No IPv4 address found. Your connection may be IPv6 only, or a blocker stopped the check.' : 'No IPv6 address found. Your network or provider does not seem to offer IPv6 yet, or a blocker stopped the check.'),
+			);
+			return '';
+		}
+
+		const note =
+			family === 6
+				? 'IPv6 has no NAT in most networks, so this is usually your device’s own address. Many devices change it every day or so for privacy.'
+				: 'Usually your router’s address, shared by every device behind it. Some providers share one address between many customers (CGNAT).';
+		box.replaceChildren(
+			make('div', 'head-row', make('h2', '', title), copyButton(() => address)),
+			make('p', 'address', address),
+			make('p', 'legend', note),
+			make('p', 'note', 'Looking up details…'),
+		);
+		const waiting = box.lastElementChild!;
+		details(address, found).then((el) => waiting.replaceWith(el));
+		return address;
+	}
+
+	async function lookup() {
+		const text = input.value.trim();
+		if (!text) return;
+		await show(text);
+		said(`The details of ${text} are below.`);
+	}
+
+	async function show(text: string) {
+		setParams({ q: text });
+		const address = parseAddress(text);
+		if (!address) {
+			results.replaceChildren(make('p', 'note bad', 'That is not an IPv4 or IPv6 address.'));
+			return;
+		}
+		const kind = subnetOf(address.value, address.family === 4 ? 32 : 128, address.family).kind;
+		if (!isPublic(kind)) {
+			results.replaceChildren(make('p', 'note warn', make('code', '', text), ` is ${kind.replace(/^[A-Z]/, (c) => c.toLowerCase())} address space, not a public address, so there is nothing to look up on the internet.`));
+			return;
+		}
+
+		busy(true);
+		results.replaceChildren(make('p', 'note', 'Looking up…'));
+		try {
+			results.replaceChildren(make('section', '', make('div', 'head-row', make('h2', '', text), copyButton(() => text)), await details(text)));
+		} finally {
+			busy(false);
+		}
+	}
+
+	const v4 = make('section', 'family');
+	const v6 = make('section', 'family');
+	const sayMine = statusLine('#mine-status', 100);
+
+	// With no answer over either family the cause is the same one, so it is told once.
+	async function checkMine() {
+		mine.replaceChildren(v4, v6);
+		const [four, six] = await Promise.all([showMine(4, v4), showMine(6, v6)]);
+		sayMine(four || six ? [four && `Your IPv4 address is ${four}.`, six && `Your IPv6 address is ${six}.`].filter(Boolean).join(' ') : 'Your addresses could not be checked.');
+		if (four || six) return;
+		mine.replaceChildren(
+			make(
+				'p',
+				'note bad',
+				'Your addresses could not be checked: neither ipify nor icanhazip answered, over IPv4 or IPv6. You may be offline, or a browser extension or your network may be blocking them. ',
+				retryButton(checkMine),
+			),
+		);
+	}
+	checkMine();
+
+	onSubmit(form, lookup);
+
+	const q = params().get('q');
+	if (q) {
+		input.value = q;
+		lookup();
+	}
+</script>
+
+<style>
+	.query {
+		flex: 1;
+		min-width: 14rem;
+	}
+	.mine {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+		gap: 2.5rem 2rem;
+	}
+	.mine.results > :global(*) {
+		margin-top: 0;
+	}
+	.mine :global(.address) {
+		margin: 0.2rem 0 0.4rem;
+		color: var(--accent);
+		font-family: var(--font-mono);
+		font-size: 1.5rem;
+		font-weight: 500;
+		letter-spacing: -0.02em;
+		line-height: 1.3;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.legend) {
+		margin: 0 0 1rem;
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+	.results :global(.faint) {
+		color: var(--faint);
+	}
+</style>

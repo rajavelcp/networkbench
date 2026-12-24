@@ -1,0 +1,555 @@
+---
+import { EXAMPLES } from '../../lib/automation/examples';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Network automation playground"
+	description="Render Jinja-style network config templates from YAML or JSON variables, one file per device, with Ansible's filters such as ipaddr. Runs in your browser."
+>
+	<p class="lead">
+		Write a Jinja-style template, give it variables in YAML or JSON, and see the configuration it
+		renders, one file per device. YAML is read as Ansible reads it, and filters such as ipaddr,
+		selectattr and combine work as they do in Ansible.
+	</p>
+
+	<div class="form">
+		<div class="fields">
+			<label class="field">
+				<span>Example</span>
+				<select id="example">
+					<option value="">Choose an example</option>
+					{EXAMPLES.map((example) => <option value={example.id}>{example.title}</option>)}
+				</select>
+			</label>
+			<button class="btn-quiet" type="button" id="clear">Clear</button>
+		</div>
+
+		<div class="panes breakout">
+			<section class="pane" data-pane="template" aria-labelledby="template-title">
+				<div class="pane-head">
+					<h2 id="template-title">Template</h2>
+					<button class="link-btn" type="button" data-open>Open a file</button>
+					<input type="file" hidden accept=".j2,.jinja,.jinja2,.tmpl,.txt,.cfg,.conf,text/*" />
+				</div>
+				<div class="editor" data-editor></div>
+			</section>
+			<section class="pane" data-pane="variables" aria-labelledby="variables-title">
+				<div class="pane-head">
+					<h2 id="variables-title">Variables</h2>
+					<select id="format" aria-label="Variables format">
+						<option value="auto">YAML or JSON</option>
+						<option value="yaml">YAML</option>
+						<option value="json">JSON</option>
+					</select>
+					<button class="link-btn" type="button" data-open>Open a file</button>
+					<input type="file" hidden accept=".yml,.yaml,.json,.txt,text/*" />
+				</div>
+				<div class="editor" data-editor></div>
+			</section>
+		</div>
+		<p class="hint keys">In an editor, Tab indents. To move on with the keyboard, press Esc, then Tab.</p>
+
+		<fieldset class="group">
+			<legend>Options</legend>
+			<div class="fields">
+				<span class="per-device">
+					<label class="check"><input type="checkbox" id="per-device" /> One file per device, from</label>
+					<input id="device-key" class="mono-input" value="devices" aria-label="Name of the device list in the variables" spellcheck="false" autocomplete="off" />
+				</span>
+				<label class="check"><input type="checkbox" id="strict" checked /> Fail on undefined variables</label>
+				<label class="check"><input type="checkbox" id="trim-blocks" checked /> <code>trim_blocks</code></label>
+				<label class="check"><input type="checkbox" id="lstrip-blocks" /> <code>lstrip_blocks</code></label>
+				<label class="check"><input type="checkbox" id="remember" /> Remember on this device</label>
+			</div>
+			<p class="hint saved-note" id="saved-note" hidden>
+				This link opened an example. Your saved work is still on this device:
+				<a href="/tools/automation-playground/">open the playground without the example</a> to get it back.
+				Ticking “Remember on this device” here would replace it with this example.
+			</p>
+		</fieldset>
+	</div>
+
+	<section class="output-area breakout" aria-labelledby="output-title">
+		<div class="out-head">
+			<h2 id="output-title">Output</h2>
+			<span class="status" id="status" aria-live="polite"></span>
+			<span class="out-tools">
+				<button class="btn-quiet" type="button" id="copy">Copy</button>
+				<button class="btn-quiet" type="button" id="download">Download</button>
+				<button class="btn-quiet" type="button" id="download-all" hidden>Download all (.zip)</button>
+			</span>
+		</div>
+		<div class="note bad" id="error" role="alert" hidden></div>
+		<div class="chips" id="devices" role="group" aria-label="Device" hidden></div>
+		<div class="editor output" data-editor id="output"></div>
+	</section>
+
+	<details class="reference">
+		<summary>What the templates support</summary>
+		<div class="ref-body">
+			<p>
+				Rendering uses <a href="https://mozilla.github.io/nunjucks/">Nunjucks</a>, which follows
+				Jinja2 closely, with additions so that templates written for Ansible work as they are. It is
+				not Python’s Jinja2, so check a template in your real pipeline before you rely on it.
+			</p>
+			<h3>Syntax</h3>
+			<p>
+				<code>{'{{ }}'}</code>, <code>{'{% if %}'}</code>, <code>{'{% for %}'}</code> with
+				<code>loop.index</code> and a condition (<code>{'{% for p in ports if p.up %}'}</code>),
+				<code>{'{% set %}'}</code>, <code>{'{% macro %}'}</code>,
+				<code>{'{# comments #}'}</code>, <code>True</code>, <code>False</code>, <code>None</code>,
+				slices such as <code>l[1:]</code>, <code>x in list</code> and tests such as
+				<code>is defined</code>.
+			</p>
+			<h3>Python methods</h3>
+			<p>
+				Strings: <code>upper</code>, <code>lower</code>, <code>strip</code>, <code>split</code>,
+				<code>startswith</code>, <code>endswith</code>, <code>replace</code>, <code>join</code>,
+				<code>zfill</code>, <code>ljust</code>, <code>rjust</code> and more. Lists:
+				<code>append</code>, <code>extend</code>, <code>insert</code>, <code>pop</code>,
+				<code>index</code>. Dicts: <code>items</code>, <code>keys</code>, <code>values</code>,
+				<code>get</code>, <code>update</code>.
+			</p>
+			<h3>Ansible filters</h3>
+			<p>
+				<code>to_json</code>, <code>to_nice_json</code>, <code>from_json</code>, <code>to_yaml</code>,
+				<code>to_nice_yaml</code>, <code>from_yaml</code>, <code>regex_replace</code>,
+				<code>regex_search</code>, <code>regex_findall</code>, <code>ternary</code>,
+				<code>mandatory</code>, <code>bool</code>, <code>combine</code>, <code>dict2items</code>,
+				<code>items2dict</code>, <code>unique</code>, <code>flatten</code>, <code>map</code>,
+				<code>selectattr</code>, <code>rejectattr</code>, <code>sum</code>, <code>min</code>,
+				<code>max</code>, and the tests <code>match</code>, <code>search</code> and
+				<code>regex</code>.
+			</p>
+			<h3>Network filters</h3>
+			<p>
+				<code>ipaddr</code> with <code>address</code>, <code>network</code>, <code>netmask</code>,
+				<code>hostmask</code>, <code>wildcard</code>, <code>prefix</code>, <code>broadcast</code>,
+				<code>size</code>, <code>network/prefix</code>, <code>host/prefix</code>,
+				<code>network_wildcard</code>, <code>first_usable</code>, <code>last_usable</code>,
+				<code>public</code>, <code>private</code> or a number for the nth address; and
+				<code>ipv4</code>, <code>ipv6</code>, <code>ipmath</code>, <code>nthhost</code> and
+				<code>cidr_merge</code>.
+			</p>
+			<h3>Variables</h3>
+			<p>
+				YAML is read as Ansible reads it: <code>yes</code>, <code>no</code>, <code>on</code> and
+				<code>off</code> are true or false, and <code>{'<<: *anchor'}</code> merge keys work. With
+				“One file per device”, each item of the list renders separately, with the shared variables
+				underneath its own and <code>inventory_hostname</code> set to its name.
+			</p>
+			<h3>Not supported yet</h3>
+			<p>
+				<code>{'{% include %}'}</code>, <code>{'{% import %}'}</code> and
+				<code>{'{% extends %}'}</code>; <code>x is in list</code> (write <code>x in list</code>); a test's argument without
+				parentheses (write <code>x is divisibleby(3)</code>, not <code>x is divisibleby 3</code>);
+				and undefined variables are only caught where they are printed, not inside
+				<code>{'{% if %}'}</code>.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		Templates and variables are rendered in your browser, in a separate worker that cannot reach the
+		network. They are not sent anywhere or put in the address bar. “Remember on this device” keeps
+		them in this browser only, until you clear them.
+	</p>
+</Tool>
+
+<script>
+	import { Renderer } from '../../lib/automation/client';
+	import { type Editor, createEditor } from '../../lib/automation/editor';
+	import { EXAMPLES } from '../../lib/automation/examples';
+	import type { Output, RenderRequest } from '../../lib/automation/render';
+	import type { Format } from '../../lib/automation/variables';
+	import { debounce } from '../../lib/debounce';
+	import { $, copyButton, download, make, makeButton, onDrop, onPick, params, setParams } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { safeFileName, zip } from '../../lib/zip';
+
+	const STORAGE_KEY = 'automation-playground';
+	const panes = [...document.querySelectorAll<HTMLElement>('.pane')];
+	const exampleSelect = $<HTMLSelectElement>('#example');
+	const formatSelect = $<HTMLSelectElement>('#format');
+	const perDevice = $<HTMLInputElement>('#per-device');
+	const deviceKey = $<HTMLInputElement>('#device-key');
+	const strict = $<HTMLInputElement>('#strict');
+	const trimBlocks = $<HTMLInputElement>('#trim-blocks');
+	const lstripBlocks = $<HTMLInputElement>('#lstrip-blocks');
+	const remember = $<HTMLInputElement>('#remember');
+	const status = $('#status');
+	const errorBox = $('#error');
+	const deviceChips = $('#devices');
+	const outputArea = $('.output-area');
+	const downloadAll = $<HTMLButtonElement>('#download-all');
+	const savedNote = $('#saved-note');
+
+	const renderer = new Renderer();
+	let outputs: Output[] = [];
+	let selected = '';
+	const runLater = debounce(run, 250);
+
+	const template = createEditor(panes[0].querySelector('[data-editor]')!, {
+		language: 'jinja',
+		label: 'Template',
+		placeholder: 'hostname {{ hostname }}',
+		onChange: changed,
+	});
+	const variables = createEditor(panes[1].querySelector('[data-editor]')!, {
+		language: 'yaml',
+		label: 'Variables',
+		placeholder: 'hostname: sw1',
+		onChange: changed,
+	});
+	const output = createEditor($('#output'), { language: 'text', label: 'Rendered output', readOnly: true });
+	const editors: Record<string, Editor> = { template, variables };
+
+	function request(): RenderRequest {
+		return {
+			template: template.get(),
+			variables: variables.get(),
+			format: formatSelect.value as Format,
+			deviceKey: perDevice.checked ? deviceKey.value.trim() || 'devices' : null,
+			options: { strict: strict.checked, trimBlocks: trimBlocks.checked, lstripBlocks: lstripBlocks.checked },
+		};
+	}
+
+	function changed() {
+		if (!programmatic) setParams({ example: '' });
+		save();
+		runLater();
+	}
+
+	async function run() {
+		const outcome = await renderer.render(request());
+		if (outcome.status === 'superseded') return;
+
+		template.markLine(null);
+		variables.markLine(null);
+		if (outcome.status === 'timeout') {
+			return fail('Stopped after 2 seconds. The template may loop over a very large range, or build a very large output.');
+		}
+		if (outcome.status === 'failed') return fail(`The renderer stopped: ${outcome.message}`);
+
+		const result = outcome.result;
+		if (formatSelect.value === 'auto') variables.setLanguage(result.format);
+		if (!result.ok) {
+			const { source, message, position, device } = result.error;
+			const editor = editors[source];
+			const where = make('span', '', source === 'template' ? 'Template' : 'Variables');
+			if (position) {
+				editor.markLine(position.line);
+				const jump = makeButton('link-btn', `line ${position.line}${position.column ? `, column ${position.column}` : ''}`, () => editor.goTo(position.line, position.column));
+				where.append(', ', jump);
+			}
+			if (device) where.append(` (${device})`);
+			return fail(where, message);
+		}
+
+		errorBox.hidden = true;
+		outputArea.classList.remove('stale');
+		outputs = result.outputs;
+		const lines = outputs.reduce((n, o) => n + o.text.split('\n').length, 0);
+		status.textContent = `${outputs.length === 1 && !perDevice.checked ? 'Rendered' : plural(outputs.length, 'file')}, ${lines.toLocaleString('en')} lines, in ${Math.max(1, Math.round(outcome.ms))} ms`;
+		showDevices();
+	}
+
+	// An error keeps the last good output on screen, faded, so typing does not make it jump.
+	function fail(where: string | Node, message?: string) {
+		errorBox.replaceChildren(...(message ? [make('strong', '', where), ': ', message] : [where]));
+		errorBox.hidden = false;
+		outputArea.classList.add('stale');
+		status.textContent = outputs.length ? 'Showing the last output that rendered' : '';
+	}
+
+	function showDevices() {
+		if (!outputs.some((o) => o.name === selected)) selected = outputs[0]?.name ?? '';
+		const several = outputs.length > 1 || perDevice.checked;
+		deviceChips.hidden = !several;
+		downloadAll.hidden = outputs.length < 2;
+		deviceChips.replaceChildren(
+			...outputs.map((o) => {
+				const chip = makeButton('chip', o.name, () => {
+					selected = o.name;
+					showDevices();
+				});
+				chip.setAttribute('aria-pressed', String(o.name === selected));
+				return chip;
+			}),
+		);
+		const current = outputs.find((o) => o.name === selected);
+		if (current && current.text !== output.get()) output.set(current.text);
+		if (!current) output.set('');
+	}
+
+	const current = () => outputs.find((o) => o.name === selected);
+	const fileName = (o: Output) => `${o.name === 'output' && !perDevice.checked ? 'rendered' : safeFileName(o.name)}.cfg`;
+
+	$('#copy').replaceWith(Object.assign(copyButton(() => current()?.text ?? ''), { id: 'copy' }));
+	$('#download').addEventListener('click', () => {
+		const o = current();
+		if (o) download(fileName(o), o.text, 'text/plain;charset=utf-8');
+	});
+	downloadAll.addEventListener('click', () => {
+		download('configs.zip', zip(outputs.map((o) => ({ name: fileName(o), data: o.text }))), 'application/zip');
+	});
+
+	// Files: the Open button, or a file dropped on the editor.
+	for (const pane of panes) {
+		const editor = editors[pane.dataset.pane!];
+		const picker = pane.querySelector<HTMLInputElement>('input[type=file]')!;
+		const box = pane.querySelector<HTMLElement>('[data-editor]')!;
+		const load = async (file: File) => {
+			if (file.size > 5_000_000) return fail(`${file.name} is over 5 MB, which is more than a template or variables file should be.`);
+			editor.set(await file.text());
+			if (pane.dataset.pane === 'variables' && /\.json$/i.test(file.name)) formatSelect.value = 'auto';
+		};
+		pane.querySelector('[data-open]')!.addEventListener('click', () => picker.click());
+		onPick(picker, load);
+		// Taken before the editor inside the box can handle the drop itself.
+		onDrop(box, load, { capture: true });
+	}
+
+	// An example can be linked to: /tools/automation-playground/?example=ios-bgp. The address only
+	// ever names an example, never what someone typed, and the first edit takes the name away.
+	let programmatic = false;
+	function loadExample(id: string, showInAddress = true): boolean {
+		const example = EXAMPLES.find((e) => e.id === id);
+		if (!example) return false;
+		programmatic = true;
+		perDevice.checked = example.deviceKey !== null;
+		if (example.deviceKey) deviceKey.value = example.deviceKey;
+		formatSelect.value = 'auto';
+		template.set(example.template);
+		variables.set(example.variables);
+		programmatic = false;
+		setParams({ example: showInAddress ? id : '' });
+		return true;
+	}
+
+	exampleSelect.addEventListener('change', () => {
+		loadExample(exampleSelect.value);
+		exampleSelect.value = '';
+	});
+	$('#clear').addEventListener('click', () => {
+		template.set('');
+		variables.set('');
+		perDevice.checked = false;
+		template.view.focus();
+	});
+	formatSelect.addEventListener('change', () => {
+		if (formatSelect.value !== 'auto') variables.setLanguage(formatSelect.value as 'yaml' | 'json');
+		changed();
+	});
+	deviceKey.addEventListener('input', changed);
+	for (const el of [perDevice, strict, trimBlocks, lstripBlocks]) el.addEventListener('change', changed);
+	// Saved work is deleted only when the box is unticked, never as a side effect of editing.
+	remember.addEventListener('change', () => {
+		if (remember.checked) return save();
+		try {
+			localStorage.removeItem(STORAGE_KEY);
+		} catch {}
+		savedNote.hidden = true;
+	});
+
+	// "Remember on this device" is off unless chosen: variables can hold passwords and keys.
+	interface Saved {
+		template: string;
+		variables: string;
+		format: string;
+		perDevice: boolean;
+		deviceKey: string;
+		strict: boolean;
+		trimBlocks: boolean;
+		lstripBlocks: boolean;
+	}
+
+	function save() {
+		if (!remember.checked) return;
+		try {
+			const saved: Saved = {
+				template: template.get(),
+				variables: variables.get(),
+				format: formatSelect.value,
+				perDevice: perDevice.checked,
+				deviceKey: deviceKey.value,
+				strict: strict.checked,
+				trimBlocks: trimBlocks.checked,
+				lstripBlocks: lstripBlocks.checked,
+			};
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+		} catch {}
+	}
+
+	function hasSaved() {
+		try {
+			return localStorage.getItem(STORAGE_KEY) !== null;
+		} catch {
+			return false;
+		}
+	}
+
+	function restore(): boolean {
+		try {
+			const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null;
+			if (!saved) return false;
+			programmatic = true;
+			remember.checked = true;
+			formatSelect.value = ['auto', 'yaml', 'json'].includes(saved.format) ? saved.format : 'auto';
+			perDevice.checked = !!saved.perDevice;
+			deviceKey.value = saved.deviceKey || 'devices';
+			strict.checked = saved.strict !== false;
+			trimBlocks.checked = saved.trimBlocks !== false;
+			lstripBlocks.checked = !!saved.lstripBlocks;
+			template.set(String(saved.template ?? ''));
+			variables.set(String(saved.variables ?? ''));
+			return true;
+		} catch {
+			return false;
+		} finally {
+			programmatic = false;
+		}
+	}
+
+	// A link to an example shows the example and leaves saved work alone, with a way back to it.
+	const linked = params().get('example') ?? '';
+	if (linked && loadExample(linked)) {
+		savedNote.hidden = !hasSaved();
+	} else {
+		setParams({ example: '' });
+		if (!restore()) loadExample(EXAMPLES[0].id, false);
+	}
+	run();
+</script>
+
+<style>
+	/* The editors and the output use more than the text column on a large screen. */
+	.panes {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 1rem;
+	}
+	.pane {
+		display: grid;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+	.pane-head,
+	.out-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.9rem;
+		min-height: 2rem;
+	}
+	.pane-head h2,
+	.out-head h2 {
+		margin: 0;
+		font-size: 0.88rem;
+		font-weight: 500;
+		letter-spacing: 0;
+	}
+	.pane-head .link-btn {
+		margin-left: auto;
+		font-size: 0.82rem;
+	}
+	#format {
+		width: auto;
+		padding: 0.2rem 0.4rem;
+		font-size: 0.82rem;
+	}
+	/* Each editor can be dragged taller from its bottom-right corner. */
+	.editor {
+		height: 24rem;
+		min-height: 8rem;
+		overflow: hidden;
+		resize: vertical;
+		border: 1px solid var(--field-edge);
+		border-radius: 4px;
+	}
+	.editor:focus-within {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.editor.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.editor.output {
+		height: 30rem;
+		background: var(--code-bg);
+	}
+	.editor.output :global(.cm-editor),
+	.editor.output :global(.cm-gutters) {
+		background: var(--code-bg);
+	}
+	.keys {
+		margin-top: -0.6rem;
+		font-size: 0.82rem;
+	}
+
+	.group {
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+	.per-device {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+	}
+	#device-key {
+		width: 8rem;
+		padding: 0.2rem 0.5rem;
+		font-size: 0.88rem;
+	}
+	.saved-note {
+		margin-top: 0.75rem;
+		font-size: 0.85rem;
+	}
+	.check code {
+		padding: 0;
+		background: none;
+		font-size: 0.88rem;
+	}
+
+	.output-area {
+		display: grid;
+		gap: 0.6rem;
+		margin-top: 2.5rem;
+	}
+	.status {
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.out-tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-left: auto;
+	}
+	.output-area.stale .editor.output {
+		opacity: 0.5;
+	}
+	#error :global(.link-btn) {
+		color: inherit;
+		font-size: inherit;
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+
+	/* A little closer than the other tools' reference (tools.css). */
+	.ref-body p {
+		margin-bottom: 0.5rem;
+	}
+
+	@media (max-width: 800px) {
+		.panes {
+			grid-template-columns: 1fr;
+		}
+		.editor {
+			height: 18rem;
+		}
+	}
+</style>

@@ -1,0 +1,286 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Domain WHOIS lookup"
+	description="Look up a domain's registrar, registration and expiry dates, status, name servers and DNSSEC through RDAP, the modern WHOIS, for over a thousand TLDs."
+>
+	<p class="lead">
+		Who a domain is registered with, when it was registered and when it expires, its status and
+		name servers. It asks the TLD’s registry directly over RDAP, the successor to WHOIS.
+	</p>
+
+	<form class="form" id="form">
+		<div class="fields">
+			<label class="field query">
+				<span>Domain</span>
+				<input id="domain" class="mono-input" placeholder="example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+			</label>
+			<button class="btn" type="submit">Look up</button>
+		</div>
+	</form>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		The registry for each TLD comes from <a href="https://data.iana.org/rdap/dns.json">IANA’s RDAP list</a>,
+		and your browser asks that registry directly. A few registries run RDAP without listing it
+		there (.me, .io, .ch and .li), so I keep those servers here. Most registries now redact owner details for
+		privacy, and some ccTLDs do not offer RDAP at all; for those, you get a link to the registry’s
+		own lookup instead.
+	</p>
+</Tool>
+
+<script>
+	import { parseAddress } from '../../lib/ip';
+	import { $, busyButton, facts, link, make, onSubmit, outsideLink, params, rawResponse, retryButton, setParams, toolHref } from '../../lib/dom';
+	import { lookupStatus } from '../../lib/outcome';
+	import { describeFailure } from '../../lib/service';
+	import { type Entity, type RdapEvent, day, domainServer, findRole, rdap as fetchRdap, redacted, relative, vcard, vcardText as text } from '../../lib/rdap';
+
+	const form = $<HTMLFormElement>('#form');
+	const input = $<HTMLInputElement>('#domain');
+	const busy = busyButton(form.querySelector('button')!, 'Looking up…');
+	const results = $('#results');
+	const said = lookupStatus(results);
+
+	// Registries without RDAP whose own lookup pages are worth sending people to. Any other TLD
+	// without RDAP gets IANA's entry for it, which names the registry and its WHOIS server.
+	const NO_RDAP: Record<string, [string, string]> = {
+		de: ['DENIC’s web WHOIS', 'https://webwhois.denic.de/'],
+		eu: ['EURid’s WHOIS', 'https://whois.eurid.eu/'],
+		dk: ['Punktum dk', 'https://punktum.dk/en'],
+		se: ['Internetstiftelsen’s domain search', 'https://internetstiftelsen.se/en/search-domains/'],
+		nu: ['Internetstiftelsen’s domain search', 'https://internetstiftelsen.se/en/search-domains/'],
+		be: ['DNS Belgium', 'https://www.dns.be/en'],
+		jp: ['JPRS WHOIS', 'https://whois.jprs.jp/en/'],
+		it: ['Registro .it', 'https://www.nic.it/en'],
+		es: ['dominios.es', 'https://www.dominios.es/en'],
+	};
+
+	// What the common EPP statuses mean, and which ones are a problem.
+	const STATUS: Record<string, [string, string?]> = {
+		active: ['Normal state, no restrictions.', 'ok'],
+		ok: ['Normal state, no restrictions.', 'ok'],
+		'client transfer prohibited': ['The registrar blocks transfers (registrar lock).'],
+		'server transfer prohibited': ['The registry blocks transfers.'],
+		'client update prohibited': ['The registrar blocks changes.'],
+		'server update prohibited': ['The registry blocks changes.'],
+		'client delete prohibited': ['The registrar blocks deletion.'],
+		'server delete prohibited': ['The registry blocks deletion.'],
+		'client renew prohibited': ['The registrar blocks renewal.', 'warn'],
+		'server renew prohibited': ['The registry blocks renewal.', 'warn'],
+		'client hold': ['Held by the registrar: not published in DNS, so it does not resolve.', 'bad'],
+		'server hold': ['Held by the registry: not published in DNS, so it does not resolve.', 'bad'],
+		inactive: ['No name servers delegated.', 'warn'],
+		'pending delete': ['About to be deleted.', 'bad'],
+		'redemption period': ['Expired and in the redemption grace period.', 'bad'],
+		'pending transfer': ['A transfer to another registrar is in progress.', 'warn'],
+		'auto renew period': ['Recently auto-renewed.'],
+		'add period': ['Recently registered.'],
+	};
+
+	interface Domain {
+		ldhName?: string;
+		unicodeName?: string;
+		status?: string[];
+		events?: RdapEvent[];
+		nameservers?: { ldhName?: string }[];
+		secureDNS?: { delegationSigned?: boolean };
+		entities?: Entity[];
+		links?: { rel?: string; href?: string; type?: string }[];
+	}
+
+	const rdap = (url: string) => fetchRdap<Domain>(url);
+
+	// Accepts URLs, email addresses and names with subdomains; returns the punycode name.
+	function normalize(text: string): string | null {
+		let name = text.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^[^@/]*@/, '').split(/[/?#:]/)[0].replace(/\.$/, '');
+		try {
+			name = new URL(`http://${name}`).hostname;
+		} catch {
+			return null;
+		}
+		return /^([a-z0-9-]+\.)+[a-z0-9-]{2,}$/.test(name) ? name : null;
+	}
+
+	function show(domain: Domain, registrarData: Domain | null, server: string, url: string) {
+		const event = (action: string) => domain.events?.find((e) => e.eventAction === action)?.eventDate;
+		const registered = event('registration');
+		const expires = event('expiration') ?? registrarData?.events?.find((e) => e.eventAction === 'expiration')?.eventDate;
+		const changed = event('last changed');
+
+		const registrar = findRole(domain.entities, 'registrar') ?? findRole(registrarData?.entities, 'registrar');
+		const ianaId = registrar?.publicIds?.find((p) => /iana/i.test(p.type))?.identifier;
+		const abuse = findRole(registrar?.entities, 'abuse') ?? findRole(registrarData?.entities, 'abuse');
+		const registrant = findRole(registrarData?.entities, 'registrant') ?? findRole(domain.entities, 'registrant');
+		const owner = text(registrant, 'org') || text(registrant, 'fn');
+		const adr = vcard(registrant, 'adr');
+		const country = (adr?.[1]?.cc as string) || (Array.isArray(adr?.[3]) ? (adr[3] as string[])[6] : '') || '';
+
+		const name = (domain.ldhName ?? '').toLowerCase();
+		const rows: [string, string | Node, string?][] = [
+			['Domain', domain.unicodeName && domain.unicodeName.toLowerCase() !== name ? `${domain.unicodeName}\n${name}` : name],
+			[
+				'Look up',
+				make('span', 'lookups', link('DNS records →', toolHref('dns', name)), link('Email check →', toolHref('dns', name, '&t=email')), link('Health check →', toolHref('health', name))),
+				'plain',
+			],
+		];
+		if (registrar) rows.push(['Registrar', `${text(registrar, 'fn') || 'Unknown'}${ianaId ? ` (IANA ID ${ianaId})` : ''}`, 'plain']);
+		if (registered) rows.push(['Registered', make('span', '', day(registered), make('small', 'muted', `  ${relative(registered)}`))]);
+		if (expires) {
+			const soon = Date.parse(expires) - Date.now() < 30 * 86400000;
+			rows.push(['Expires', make('span', '', day(expires), ' ', make('span', soon ? 'badge warn' : 'badge', relative(expires)))]);
+		}
+		if (changed) rows.push(['Last changed', day(changed)]);
+		if (domain.status?.length) {
+			rows.push([
+				'Status',
+				make(
+					'span',
+					'statuses',
+					...domain.status.map((s) => {
+						const [meaning, kind = ''] = STATUS[s.toLowerCase()] ?? ['', ''];
+						const badge = make('span', `badge ${kind}`, s);
+						if (meaning) badge.title = meaning;
+						return badge;
+					}),
+				),
+				'plain',
+			]);
+			const problems = domain.status.filter((s) => STATUS[s.toLowerCase()]?.[1] === 'bad');
+			if (problems.length) rows.push(['Note', STATUS[problems[0].toLowerCase()][0], 'plain']);
+		}
+		if (domain.nameservers?.length) {
+			const servers = domain.nameservers.map((n) => (n.ldhName ?? '').toLowerCase().replace(/\.$/, ''));
+			rows.push(['Name servers', make('span', '', ...servers.flatMap((s, i) => [i ? '\n' : '', link(s, toolHref('dns', s))]))]);
+		}
+		if (domain.secureDNS) rows.push(['DNSSEC', domain.secureDNS.delegationSigned ? 'Signed' : 'Not signed', 'plain']);
+		rows.push([
+			'Registrant',
+			redacted(owner) ? make('span', 'muted', 'Not published (redacted for privacy)') : `${owner}${country ? `, ${country}` : ''}`,
+			'plain',
+		]);
+		const abuseContact = [text(abuse, 'email'), text(abuse, 'tel')].filter(Boolean).join('\n');
+		if (abuseContact) rows.push(['Abuse contact', abuseContact]);
+
+		rows.push(['Source', make('span', '', server, '  ', outsideLink('raw RDAP', url))]);
+		// Thin registries such as .com answer for the domain, and its registrar for the rest.
+		const answers = registrarData
+			? [rawResponse(domain, 'registry’s raw RDAP response'), rawResponse(registrarData, 'registrar’s raw RDAP response')]
+			: [rawResponse(domain)];
+		return [facts(rows), ...answers];
+	}
+
+	function noRdap(tld: string) {
+		const iana = link(`IANA’s entry for .${tld}`, `https://www.iana.org/domains/root/db/${encodeURIComponent(tld)}.html`);
+		const out: Node[] = [
+			make('p', 'note warn', `The .${tld} registry does not offer RDAP, so this page cannot look it up directly.`),
+		];
+		const known = NO_RDAP[tld];
+		if (known) out.push(make('p', 'redirect', outsideLink(`Look it up at ${known[0]} →`, known[1], 'btn go')));
+		out.push(make('p', 'muted small', known ? 'Or see ' : 'See ', iana, ', which names the registry and its WHOIS server.'));
+		return out;
+	}
+
+	async function run() {
+		if (!input.value.trim()) return;
+		await lookUp(input.value.trim());
+		said(`The registration of ${input.value.trim()} is below.`);
+	}
+
+	async function lookUp(raw: string) {
+		setParams({ q: raw });
+
+		const address = parseAddress(raw);
+		if (address || /^as\d+$/i.test(raw)) {
+			const there = link('IP WHOIS, ASN and prefix lookup', toolHref('ip-whois', raw));
+			results.replaceChildren(make('p', 'note', 'Addresses and AS numbers are registered with regional registries, not domain registries. The ', there, ' shows who holds it.'));
+			return;
+		}
+		const name = normalize(raw);
+		if (!name) {
+			results.replaceChildren(make('p', 'note bad', 'That does not look like a domain name.'));
+			return;
+		}
+
+		busy(true);
+		try {
+			const tld = name.split('.').pop()!;
+			const base = await domainServer(tld);
+			if (!base) {
+				results.replaceChildren(...noRdap(tld));
+				return;
+			}
+
+			// The registered domain is the longest name the registry knows: www.bbc.co.uk isn't
+			// registered, bbc.co.uk is. Going longest first matters, since co.uk itself is a domain
+			// at Nominet.
+			const labels = name.split('.');
+			let found: { domain: Domain; url: string } | null = null;
+			for (let i = Math.max(0, labels.length - 4); i <= labels.length - 2 && !found; i++) {
+				const url = `${base}domain/${labels.slice(i).join('.')}`;
+				const domain = await rdap(url);
+				if (domain) found = { domain, url };
+			}
+			const server = new URL(base).hostname;
+			if (!found) {
+				results.replaceChildren(make('p', 'note ok', make('code', '', name), ` is not registered according to the .${tld} registry (${server}). It may be available.`));
+				return;
+			}
+
+			// Thin registries such as .com point to the registrar's own RDAP for fuller details.
+			const related = found.domain.links?.find((l) => l.rel === 'related' && l.type?.includes('rdap') && l.href);
+			const registrarData = related ? await rdap(related.href!).catch(() => null) : null;
+			results.replaceChildren(...show(found.domain, registrarData, server, found.url));
+		} catch (error) {
+			console.error('WHOIS lookup failed', error);
+			const tld = name.split('.').pop()!;
+			results.replaceChildren(make('p', 'note bad', `The lookup failed. ${describeFailure(error)} `, retryButton(run)), ...noRdap(tld).slice(1));
+		} finally {
+			busy(false);
+		}
+	}
+
+	onSubmit(form, run);
+
+	const q = params().get('q');
+	if (q) {
+		input.value = q;
+		run();
+	}
+</script>
+
+<style>
+	.query {
+		flex: 1;
+		min-width: 14rem;
+	}
+	.results :global(.lookups) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+	}
+	.results :global(.statuses) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	.results :global(.redirect) {
+		margin: 1.25rem 0 0;
+	}
+	.results :global(.btn.go) {
+		display: inline-block;
+		text-decoration: none;
+	}
+	.results :global(.btn.go:hover) {
+		color: var(--bg);
+	}
+	.results :global(.small) {
+		margin: 0.75rem 0 0;
+		font-size: 0.9rem;
+	}
+</style>

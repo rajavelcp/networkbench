@@ -1,0 +1,572 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="BGP best-path explainer"
+	description="Paste Cisco show ip bgp output for one prefix and see which path wins, at which step, why the others lost and what multipath installs. Runs in your browser."
+>
+	<p class="lead">
+		Paste the paths of one prefix from <code>show ip bgp &lt;prefix&gt;</code> on Cisco IOS-XE or
+		<code>show bgp ipv4 unicast &lt;prefix&gt;</code> on NX-OS. I go through the best-path steps the
+		way the platform’s documentation describes them, show where each path loses, and check the
+		answer against the path the router itself chose.
+	</p>
+
+	<ConfigInput label="Output" placeholder="Paste the output of show ip bgp <prefix> (IOS-XE) or show bgp ipv4 unicast <prefix> (NX-OS), or drop a file here" />
+
+	<details class="breakout settings" id="settings">
+		<summary>Best-path settings <span class="muted" id="settings-summary"></span></summary>
+		<div class="settings-body">
+			<div class="field">
+				<label for="bgp">The <code>router bgp</code> section <small>optional: it fills in the settings</small></label>
+				<textarea id="bgp" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="router bgp 64496&#10; bgp deterministic-med&#10; maximum-paths 2"></textarea>
+				<div id="bgp-notes"></div>
+			</div>
+			<div>
+				<p class="hint">
+					The output does not show these settings, and each one can change the answer. Only the
+					ones the platform documents are offered.
+				</p>
+				<div class="checks" id="checks"></div>
+				<div class="numbers" id="numbers"></div>
+			</div>
+		</div>
+	</details>
+
+	<div class="breakout tries" id="tries" hidden></div>
+
+	<section class="breakout result" id="result"></section>
+
+	<details class="reference">
+		<summary>How the best path is chosen, and what this tool follows</summary>
+		<div class="ref-body">
+			<h2>The steps</h2>
+			<p>
+				A path that is not valid (its next hop is not reachable, or it was kept only by soft
+				reconfiguration) is left out. The others are compared two at a time, and the first step
+				where they differ decides:
+			</p>
+			<ol>
+				<li>the higher <strong>weight</strong>, which only this router knows;</li>
+				<li>the higher <strong>local preference</strong> (on IOS-XE, a path without one has the default, 100 unless <code>bgp default local-preference</code> says otherwise);</li>
+				<li>a path this router <strong>originated</strong>; on IOS-XE a network or redistributed path before an aggregate;</li>
+				<li>the shorter <strong>AS path</strong>, where an AS set counts as one and confederation segments do not count;</li>
+				<li>the lower <strong>origin</strong>: IGP, then EGP, then incomplete;</li>
+				<li>the lower <strong>MED</strong>, compared only between paths from the same neighboring AS unless <code>always-compare-med</code> is on; a path without a MED counts as 0, or as the worst with <code>missing-as-worst</code>;</li>
+				<li><strong>eBGP over iBGP</strong>; IOS-XE counts confederation peers as internal here;</li>
+				<li>the lower <strong>IGP metric</strong> to the next hop;</li>
+				<li>
+					between two eBGP paths: on IOS-XE the <strong>older</strong> one, and on NX-OS the path that
+					is <strong>already best</strong>, unless <code>compare-routerid</code> is on;
+				</li>
+				<li>the lower <strong>router ID</strong>, or the originator ID of a reflected path;</li>
+				<li>the shorter <strong>cluster list</strong>;</li>
+				<li>the lower <strong>neighbor address</strong>.</li>
+			</ol>
+			<h2>Why the order matters</h2>
+			<p>
+				Because MED is compared only between some pairs, A can beat B, B beat C and C beat A. IOS-XE
+				then compares the paths from the newest to the oldest, so the order they arrived in can
+				change the answer. With <code>bgp deterministic-med</code> (and on NX-OS by default), the
+				paths are first grouped by neighboring AS, and the result is the same in any order. This
+				tool tries every order of up to seven paths and says when another one would choose
+				differently. IOS-XE lists the paths newest first, so without deterministic-med the order is
+				read from the output; with it the list is grouped and the order is not shown.
+			</p>
+			<h2>Multipath</h2>
+			<p>
+				With <code>maximum-paths</code> (eBGP) or <code>maximum-paths ibgp</code> above 1, paths
+				equal to the best in weight, local preference, AS path, origin, MED and IGP metric are
+				installed too. IOS-XE needs the same neighboring AS and installs the newest candidates
+				first; NX-OS needs the same AS path, or one of the same length with
+				<code>bestpath as-path multipath-relax</code>.
+			</p>
+			<h2>How could a path win?</h2>
+			<p>
+				Under each losing path, this lists the single changes that would make it best: its weight,
+				local preference, origin, MED or IGP metric, or prepending on the paths that beat it. Each
+				value is the smallest that works, found by running the comparison again, in every order of
+				arrival. Router ID, cluster list, neighbor address and eBGP over iBGP belong to the
+				sessions, so they are explained rather than offered. For changes made by inbound policy,
+				the lines are a prefix-list, its match line and the set line to add to the inbound
+				route-map for that neighbor, not a route-map of their own. “Change values” lets you type
+				your own; the result is then about your values, not the router’s.
+			</p>
+			<h2 id="based-on">Based on Cisco’s documentation</h2>
+			<p>
+				It follows Cisco’s “Select BGP Best-path Algorithm” and the deterministic-med note for
+				IOS-XE, and the Nexus 9000 unicast routing configuration guide (10.6) for NX-OS, not a test
+				on a router. Where a document is silent, or contradicts itself, the comparison is “not
+				modelled”, with the reason, and never a guess: MED between confederation paths without
+				<code>med confed</code>, the value of a missing MED with <code>missing-as-worst</code> on
+				IOS-XE, a confederation peer on NX-OS, and AIGP and the cost community. The output’s format
+				is read from Cisco’s published samples; a line it does not read is named under the result.
+				If your router does something different from what is shown here, I would like to hear about
+				it.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The output and settings are read in your browser. They are not sent anywhere, kept on this
+		device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { settingProblems } from '../../lib/bestpath/decide';
+	import { BEST_PATH_SAMPLES, type BestPathTry } from '../../lib/bestpath/examples';
+	import { type ParsedOutput, parseBgpOutput } from '../../lib/bestpath/parse';
+	import { type EditField, type Edits, type Message, type View, explain, findingsText, parseEdit, withSuggestion } from '../../lib/bestpath/view';
+	import { whatIf } from '../../lib/bestpath/whatif';
+	import { configBox, tryList } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, copyButton, make, makeButton } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { type Platform, detectedText } from '../../lib/platform';
+	import { pathsTable, watchEdges } from '../../ui/bestpath/paths';
+	import { settingsForm } from '../../ui/bestpath/settings';
+	import { whatIfPanel } from '../../ui/bestpath/whatif';
+
+	const result = $('#result');
+	const bgp = $<HTMLTextAreaElement>('#bgp');
+	const triesBox = $('#tries');
+
+	let platformShown: Platform | null = null;
+	const { box: output, platform, choice, detected, outcome, openLinked } = configBox({
+		samples: BEST_PATH_SAMPLES,
+		result: '#result',
+		filled: [bgp],
+		replaced: (sample) => {
+			if (sample) bgp.value = sample.bgp;
+			else if (BEST_PATH_SAMPLES.some((s) => s.bgp === bgp.value)) bgp.value = '';
+			platformShown = null;
+			showTries(sample?.tries ?? []);
+			run();
+		},
+		typed: () => {
+			showTries(BEST_PATH_SAMPLES.find((s) => s.config === output.value)?.tries ?? []);
+			runLater();
+		},
+		refused: (message) => {
+			result.replaceChildren(make('p', 'note bad', message));
+			outcome.say('Not read.');
+		},
+	});
+	const runLater = debounce(run, 200);
+	const form = settingsForm(show);
+
+	let parsed: ParsedOutput | null = null;
+	// The visitor's changes to the table, the path asked about in "How could it win?", and
+	// whether the table shows inputs. A new output starts afresh.
+	let edits: Edits = {};
+	let asked: string | null = null;
+	let editing = false;
+	let editError = '';
+
+	function run() {
+		edits = {};
+		asked = null;
+		editError = '';
+		if (!output.value.trim()) {
+			parsed = null;
+			detected.textContent = '';
+			result.replaceChildren(make('p', 'muted', 'Paste the output for one prefix, or load an example.'));
+			outcome.say('');
+			return;
+		}
+		parsed = parseBgpOutput(output.value, choice());
+		detected.textContent = parsed.problems.length ? '' : detectedText(platform.value, parsed.platform);
+		if (parsed.platform !== platformShown) {
+			platformShown = parsed.platform;
+			form.reset(parsed.platform);
+		}
+		show();
+	}
+
+	function show() {
+		if (!parsed) return;
+		const problems = settingProblems(form.settings);
+		if (problems.length) {
+			result.replaceChildren(...problems.map((p) => make('p', 'note bad', p)));
+			outcome.say('Check the best-path settings.');
+			return;
+		}
+		// The input that had focus, to give it back after the table is drawn again.
+		const active = document.activeElement as HTMLElement | null;
+		const focusKey = active?.dataset.key;
+		const view = explain(parsed, form.settings, form.notes, edits);
+		result.replaceChildren(...draw(parsed, view));
+		outcome.say(view.problems.length ? 'The output could not be read.' : view.headline.text);
+		markEdges();
+		if (focusKey) result.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus();
+	}
+	const markEdges = watchEdges(result);
+
+	// --- Results
+
+	const note = (m: Message) => make('p', m.tone ? `note ${m.tone}` : 'note', m.text);
+	const list = (className: string, items: string[]) => make('ul', className, ...items.map((text) => make('li', '', text)));
+
+	function draw({ prefix }: ParsedOutput, v: View): Node[] {
+		if (v.problems.length) return v.problems.map((p) => make('p', 'note bad', p));
+		// The headline, with the prefix and the router's agreement on a smaller line under it.
+		const headline = note(v.headline);
+		headline.classList.add('headline');
+		const paths = plural(v.columns.length, 'path');
+		headline.append(make('span', 'detail', make('span', 'context', prefix ? `${prefix}, ${paths}.` : `${paths}.`), v.headline.detail ? ` ${v.headline.detail}` : ''));
+
+		const parts: Node[] = [make('div', 'messages', headline, ...v.messages.map(note)), make('p', 'copy-findings', copyButton(() => findingsText(v, prefix), 'Copy findings')), editBar(v.changes.length > 0)];
+		if (v.changes.length) parts.push(list('changes', v.changes));
+		if (editError) parts.push(make('p', 'note bad', editError));
+		parts.push(pathsTable(v, { editing, edit, asked, ask }));
+		if (v.columns.some((c) => c.state === 'not-best' && c.result && c.result !== 'see below'))
+			parts.push(make('p', 'hint legend', 'Under each path, the step at which it loses to the best path; the value that decides is underlined.'));
+		if (asked) {
+			parts.push(
+				whatIfPanel(whatIf(v.paths, form.settings, asked, prefix), {
+					close() {
+						asked = null;
+						show();
+					},
+					tryIt(suggestion) {
+						edits = withSuggestion(edits, v.paths, suggestion.paths);
+						show();
+					},
+				}),
+			);
+		}
+		if (v.sentences.length) parts.push(make('h2', '', 'Why'), list('why', v.sentences));
+		if (v.trace.length)
+			parts.push(make('details', 'trace', make('summary', '', 'The comparisons, in the router’s order'), make('ol', '', ...v.trace.map((t) => make('li', '', t)))));
+		if (v.notes.length) parts.push(make('h2', '', 'Not read'), list('not-read', v.notes));
+		return parts;
+	}
+
+	// Changing values in the table, and undoing the changes made so far.
+	function editBar(changed: boolean) {
+		const toggle = makeButton('btn-quiet', editing ? 'Done changing values' : 'Change values', () => {
+			editing = !editing;
+			show();
+		});
+		toggle.setAttribute('aria-pressed', String(editing));
+		const reset = makeButton('link-btn', 'Reset to the output', () => {
+			edits = {};
+			editError = '';
+			show();
+		});
+		const words = editing
+			? 'Weight, local preference, AS path, origin, MED and IGP metric; press Enter or leave a box to apply.'
+			: 'Try your own weight, local preference, AS path, origin, MED or IGP metric and see which path wins.';
+		return make('div', 'edit-bar', toggle, changed && reset, make('span', 'muted', words));
+	}
+
+	// A value that cannot be used is said over the table, which keeps the one before it.
+	function edit(path: string, field: EditField, text: string) {
+		const value = parseEdit(field, text);
+		if (typeof value === 'string') editError = `Path ${path}: ${value}`;
+		else {
+			editError = '';
+			edits = { ...edits, [path]: { ...edits[path], ...value } };
+		}
+		show();
+	}
+
+	function ask(path: string) {
+		asked = path;
+		show();
+		result.querySelector('.whatif')?.scrollIntoView({ block: 'nearest' });
+	}
+
+	// --- Samples
+
+	function showTries(tries: BestPathTry[]) {
+		triesBox.hidden = !tries.length;
+		triesBox.replaceChildren(
+			...tryList(
+				tries.map((t) => ({
+					label: t.description,
+					run: () => {
+						if (!parsed) return;
+						$<HTMLDetailsElement>('#settings').open = true;
+						form.reset(parsed.platform, t.settings);
+						show();
+					},
+				})),
+			),
+		);
+	}
+
+	bgp.addEventListener('input', () => {
+		if (!parsed) return;
+		form.reset(parsed.platform);
+		show();
+	});
+	platform.addEventListener('change', run);
+
+	if (!openLinked()) run();
+</script>
+
+<style>
+	.settings {
+		margin-top: 1.5rem;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+	.settings summary {
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.settings summary .muted {
+		font-weight: 400;
+		font-size: 0.88rem;
+	}
+	.settings-body {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 1.25rem 2rem;
+		margin-top: 0.9rem;
+	}
+	.settings-body label[for='bgp'] {
+		font-size: 0.88rem;
+		font-weight: 500;
+	}
+	.settings-body label small {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	#bgp {
+		white-space: pre;
+		overflow: auto;
+	}
+	.checks {
+		display: grid;
+		gap: 0.4rem;
+		margin: 0.6rem 0 1rem;
+	}
+	.checks :global(code),
+	.numbers :global(code) {
+		font-size: 0.84rem;
+	}
+	.numbers {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem 1.2rem;
+	}
+	.tries {
+		margin-top: 1.25rem;
+	}
+
+	.result {
+		margin-top: 2rem;
+	}
+	.result :global(.messages) {
+		margin-bottom: 1rem;
+	}
+	.result :global(.note.headline) {
+		font-size: 1rem;
+		font-weight: 500;
+	}
+	.result :global(.headline .detail) {
+		display: block;
+		margin-top: 0.15rem;
+		color: var(--muted);
+		font-size: 0.86rem;
+		font-weight: 400;
+	}
+	.result :global(.headline .context) {
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+	}
+	.result :global(:is(h2, h3)) {
+		margin: 1.4rem 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.result :global(.paths th),
+	.result :global(.paths td) {
+		vertical-align: top;
+		white-space: nowrap;
+	}
+	.result :global(.paths td) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+	}
+	.result :global(.paths thead th) {
+		font-weight: 600;
+	}
+	.result :global(.paths th.label) {
+		color: var(--muted);
+		font-weight: 400;
+		font-size: 0.86rem;
+		text-align: left;
+	}
+	.result :global(.paths .from) {
+		display: block;
+		margin: 0.1rem 0 0.3rem;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+		font-weight: 400;
+	}
+	.result :global(.paths .best) {
+		background: var(--code-bg);
+	}
+	.result :global(.paths td.lose) {
+		box-shadow: inset 0 -2px 0 var(--mark-bad);
+		color: var(--bad);
+		font-weight: 600;
+	}
+	/* The columns fade out at an edge with more past it, in either theme: the mask only sets how
+	   much of the table shows. */
+	.result :global(.paths-box[data-more='right']) {
+		mask-image: linear-gradient(to right, black calc(100% - 6rem), transparent);
+	}
+	.result :global(.paths-box[data-more='left']) {
+		mask-image: linear-gradient(to left, black calc(100% - 6rem), transparent);
+	}
+	.result :global(.paths-box[data-more='both']) {
+		mask-image: linear-gradient(to right, transparent, black 6rem, black calc(100% - 6rem), transparent);
+	}
+	.result :global(.paths-box:focus-visible) {
+		outline: 1px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.result :global(.edit-bar) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.3rem 1.2rem;
+		margin-bottom: 0.6rem;
+		font-size: 0.9rem;
+	}
+	.result :global(.edit-bar .muted) {
+		font-size: 0.84rem;
+	}
+	.result :global(.changes) {
+		margin: 0 0 0.8rem;
+		padding-left: 1.2rem;
+		font-size: 0.88rem;
+	}
+	.result :global(.paths td.changed) {
+		background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+	}
+	/* Normal weight and colour even in the cell a path loses at: the cell's underline marks it. */
+	.result :global(.cell-input) {
+		width: 7.5rem;
+		padding: 0.15rem 0.35rem;
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		font-weight: 400;
+	}
+	.result :global(.cell-input[aria-invalid='true']) {
+		border-color: var(--mark-bad);
+	}
+	.result :global(.paths .ask-row td) {
+		font-family: var(--font-sans);
+	}
+	.result :global(.paths .ask) {
+		padding: 0.15rem 0.55rem;
+		font-size: 0.78rem;
+		font-weight: 400;
+	}
+	/* The path whose answer is open below the table. */
+	.result :global(.paths .ask[aria-pressed='true']) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.result :global(.whatif) {
+		margin-top: 1.5rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--rule);
+	}
+	.result :global(.whatif-head) {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+	.result :global(.whatif-head h3) {
+		margin-top: 0;
+	}
+	/* minmax(0, 1fr) and min-width: 0 let a suggestion be narrower than its longest route-map
+	   line, which then scrolls in its own box instead of widening the page on a phone. */
+	.result :global(.suggestions) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		margin: 0.6rem 0 0.8rem;
+		padding-left: 1.3rem;
+	}
+	.result :global(.suggestions > li) {
+		min-width: 0;
+	}
+	.result :global(.suggestions p) {
+		margin: 0.2rem 0;
+		font-size: 0.88rem;
+	}
+	.result :global(.suggestion-head) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.3rem 0.7rem;
+	}
+	.result :global(.suggestions .try-it) {
+		margin-top: 0.3rem;
+	}
+	.result :global(.lines) {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.6rem;
+		margin: 0.4rem 0;
+	}
+	.result :global(.lines .output) {
+		flex: 1;
+		min-width: 0;
+		font-size: 0.82rem;
+	}
+	.result :global(.legend) {
+		margin-top: 0.5rem;
+		font-size: 0.84rem;
+	}
+	.result :global(.why),
+	.result :global(.not-read) {
+		margin: 0;
+		padding-left: 1.2rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+	.result :global(.why li + li),
+	.result :global(.not-read li + li) {
+		margin-top: 0.3rem;
+	}
+	.result :global(.trace) {
+		margin-top: 1rem;
+		font-size: 0.9rem;
+	}
+	.result :global(.trace summary) {
+		cursor: pointer;
+	}
+	.result :global(.trace ol) {
+		margin: 0.5rem 0 0;
+		color: var(--muted);
+	}
+
+	@media (max-width: 700px) {
+		.settings-body {
+			grid-template-columns: 1fr;
+		}
+		/* Copy goes under the lines, so they keep the screen's width. */
+		.result :global(.lines) {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.result :global(.lines .btn-quiet) {
+			align-self: flex-start;
+		}
+	}
+</style>

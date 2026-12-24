@@ -1,0 +1,547 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="QoS policy analyzer"
+	tabTitle="Cisco QoS policy analyzer"
+	description="Find Cisco IOS-XE and NX-OS QoS classes that never match, check priority, bandwidth and policing against Cisco’s documents, and test a packet."
+>
+	<p class="lead">
+		Paste the class-maps and policy-maps from a Cisco IOS-XE or NX-OS configuration, with the access
+		lists they use. Each class is checked for whether any packet can reach it, and the lines under it
+		against Cisco’s documents for the platform. You can then test which class a packet falls into,
+		why, and what is done to it.
+	</p>
+
+	<ConfigInput placeholder="Paste class-maps, policy-maps and their access lists, or a whole configuration, or drop a file here">
+		<label class="field" id="hardware-field" hidden>
+			<span>Device</span>
+			<select id="hardware" aria-describedby="hardware-hint">
+				<option value="">Choose one</option>
+				<option value="router">Router (ISR, ASR)</option>
+				<option value="catalyst9300">Catalyst 9300</option>
+				<option value="other">Other Catalyst (not checked)</option>
+			</select>
+		</label>
+	</ConfigInput>
+	<p class="note handed" id="handed" hidden></p>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>What it reads and how to read the findings</summary>
+		<div class="ref-body">
+			<h2 id="findings">Findings</h2>
+			<p>
+				<strong>Never matches</strong>: earlier classes of the policy take every packet the class
+				could match, so it never gets one. They can take it together, not only one at a time.
+				<strong>Matches nothing</strong>: no packet can meet the class-map at all, usually a
+				<code>match-all</code> with two lines that cannot both hold, such as two DSCP values.
+				<strong>Changes nothing</strong> (counted as needless lines): a match line without which its
+				class-map matches exactly the same packets. <strong>Out of reach</strong>: a class of a child policy that no packet reaching
+				its parent class can get to.
+			</p>
+			<p>
+				A class that cannot be fully read (a missing access list, an option the tool does not model)
+				never counts as taking traffic, so it hides nothing after it; a class it might hide is not
+				reported. Where the overlaps are too many to work out exactly, the class is “not analyzed”,
+				never guessed. A class-map no policy uses is named, not counted as a finding. In the packet
+				test, a class an earlier class might take the packet from is shown as “unless … takes it
+				first”, never as a sure answer.
+			</p>
+			<h2 id="checks">Checks</h2>
+			<p>
+				The lines under each class (<code>priority</code>, <code>bandwidth</code>, <code>shape
+				average</code>, <code>police</code>, <code>set</code>) are checked against the rules Cisco’s
+				documents state for the platform, each finding quoting its document. <strong>Not
+				supported</strong> means the document says the device refuses the line or does not support
+				it; a line without the badge says how the document reads it, such as a priority rate without
+				a policer being held to that rate only under congestion. IOS-XE runs on routers and switches
+				whose rules differ, and the configuration does not say which, so the checks wait until you
+				choose the device. A line marked “Note” is not a finding.
+			</p>
+			<ul>
+				<li>
+					Router (ISR, ASR): Cisco’s IOS XE 17 guides to QoS scheduling, hierarchical scheduling and
+					low latency queueing with priority percentage. Bandwidth in one unit per policy, priority
+					and bandwidth percent up to 99, bandwidth remaining percent up to 100, minimum bandwidth only
+					in a class with no queuing child, three levels at most.
+				</li>
+				<li>
+					Catalyst 9300: its IOS XE 17.9.x QoS guide. Priority only with level 1 or 2, eight queuing
+					classes, queuing only on DSCP, CoS or precedence classes, one set per class and no priority
+					with set, a conform action of transmit, two levels, and queuing in a child only under a port
+					shaper. Other Catalyst models are not checked, as their documents differ: choose
+					“Other Catalyst” and the page says so.
+				</li>
+				<li>
+					NX-OS: the Nexus 9000 10.4(x) marking and policing chapters. <code>set qos-group</code> only
+					in an input policy, and no markdown on violate with a one-rate policer. Queuing is a
+					<code>type queuing</code> policy there, which is not read.
+				</li>
+			</ul>
+			<p>
+				Rules about input and output apply only to policies attached to an interface in the paste.
+				What a child policy’s percentages are a share of is not stated in the documents, so no rate in
+				bits per second is worked out.
+			</p>
+			<h2>What it reads</h2>
+			<p>
+				IOS-XE: <code>class-map</code> with <code>match-any</code> or <code>match-all</code> (the
+				default), <code>match [ip] dscp</code> and <code>match [ip] precedence</code> (up to eight
+				values, names or numbers; <code>ip</code> for IPv4 only), <code>match cos</code>,
+				<code>match access-group</code> by name or number, <code>match class-map</code>,
+				<code>match any</code> and <code>match not</code>. NX-OS: <code>class-map type qos</code>
+				(match-any by default), <code>match [not] dscp</code>, <code>precedence</code> and
+				<code>cos</code> with comma lists, and ranges for precedence and CoS, and
+				<code>match access-group name</code>. Policy-maps (<code>type qos</code> on NX-OS) with their
+				classes in order, <code>class-default</code> last, and a child policy under a class with
+				<code>service-policy</code>. The access lists are read as the ACL analyzer reads them.
+			</p>
+			<p>
+				Where Cisco’s documents say how a line works, the tool follows them, and says so: on NX-OS a
+				<code>match-all</code> type qos class-map works as <code>match-any</code>, and permit and deny
+				are ignored in a QoS access list, so a deny line counts as a match. Where they are silent or
+				differ, the tool says it cannot tell rather than guess: a deny or <code>log</code> line in an
+				IOS-XE access list used for classification, <code>precedence</code> on an IPv6 packet,
+				<code>match cos</code> on an untagged frame, and the neighbor discovery lines the router adds to
+				IPv6 access lists. <code>match protocol</code> (NBAR), <code>qos-group</code>,
+				<code>discard-class</code> and other criteria are not modelled.
+			</p>
+			<h2>What it does not do</h2>
+			<p>
+				Queuing policies (<code>type queuing</code>, <code>type network-qos</code>, <code>system
+				qos</code>) are skipped and named, and lines under a class in forms the tool does not read are
+				named “not read”, with the reason. Nothing is said about how traffic will behave on a link,
+				which the configuration cannot show.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
+		on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { tryPacketWords } from '../../lib/acl/packet-param';
+	import { configBox } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, fadeLongLines, make } from '../../lib/dom';
+	import { detectedText, readPlatform } from '../../lib/platform';
+	import type { HardwareChoice } from '../../lib/qos/checks';
+	import { analyzer } from '../../lib/qos/client';
+	import { QOS_SAMPLES } from '../../lib/qos/examples';
+	import { checkedAgainst } from '../../lib/qos/words';
+	import { resultOf } from '../../lib/worker-client';
+	import { HANDED, receivePacket } from '../../ui/packet-test';
+	import { type Report, issueLists, layoutOf, policyOrder, policySection, summaryBlock, summaryText } from '../../ui/qos/report';
+	import { packetTester } from '../../ui/qos/tester';
+	import { openLinkedReference, openReference } from '../../ui/reference';
+
+	// Links to the closed reference (#findings, #checks) open it: on arrival, and from the badges.
+	openLinkedReference();
+	document.addEventListener('click', (event) => {
+		const a = (event.target as Element).closest?.('a[href^="#"]');
+		const id = a?.getAttribute('href')?.slice(1);
+		if (id === 'findings' || id === 'checks') {
+			event.preventDefault();
+			openReference(id);
+			history.replaceState(null, '', `#${id}`);
+		}
+	});
+
+	const results = $('#results');
+
+	// A packet from the packet decoder: it fills the packet test.
+	const handed = receivePacket((packet) => `${tryPacketWords(packet)}. Paste your class-maps and policy-maps, and the packet test is filled in with it.`);
+
+	// IOS-XE's device, which the configuration does not say: chosen, or set by a sample. Its hint
+	// sits beside it, after what Detect found, and says what the choice does.
+	const hardwareField = $('#hardware-field');
+	const hardware = $<HTMLSelectElement>('#hardware');
+	const hardwareChoice = () => (hardware.value || null) as HardwareChoice | null;
+	const HARDWARE_HINT: Record<string, string> = {
+		'': 'Choose the device to check priority, bandwidth, shaping and policing: routers and Catalyst switches follow different Cisco documents.',
+		router: 'Checked against Cisco’s IOS XE 17 QoS guides for routers.',
+		catalyst9300: 'Checked against Cisco’s Catalyst 9300 QoS guide.',
+		other: 'Not checked: of the Catalyst switches, only the 9300’s guide is followed.',
+	};
+	const EMPTY_HINT = 'An IOS-XE paste then asks for the device, as routers and Catalyst switches follow different Cisco documents.';
+
+	const { box: config, platform, choice, detected, outcome, openLinked } = configBox({
+		tool: 'qos',
+		samples: QOS_SAMPLES,
+		result: '#results',
+		filled: [hardware],
+		replaced: (sample) => {
+			if (sample?.hardware) hardware.value = sample.hardware;
+			run();
+		},
+		typed: () => runLater(),
+		refused: (message) => {
+			results.replaceChildren(make('p', 'note bad', message));
+			outcome.say('Not analyzed.');
+		},
+	});
+	const analyze = analyzer();
+	const runLater = debounce(run, 300);
+
+	async function run() {
+		const text = config.value;
+		if (!text.trim()) {
+			detected.textContent = EMPTY_HINT;
+			hardwareField.hidden = true;
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const result = resultOf(await analyze.run({ text, platform: choice(), hardware: hardwareChoice() }), 'analyzed', {
+			timeout: 'The analysis took too long and was stopped. Try one policy-map at a time.',
+			failed: 'The analysis failed.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') {
+			detected.textContent = '';
+			hardwareField.hidden = true;
+			results.replaceChildren(make('p', 'note bad', result));
+			outcome.say('Not analyzed.');
+			return;
+		}
+		showDevice(result.config.platform);
+		show({ ...result, hardware: hardwareChoice() }, text);
+	}
+
+	// What the paste was read as, and what its checks follow: IOS-XE asks for the device, while
+	// NX-OS needs no choice, so its line says it.
+	function showDevice(found: Report['config']['platform']) {
+		const ios = found === 'ios';
+		const needed = ios && !hardware.value;
+		hardwareField.hidden = !ios;
+		hardware.classList.toggle('needs', needed);
+		const hint = make('span', needed ? 'needs-hint' : '', HARDWARE_HINT[hardware.value] ?? '');
+		hint.id = 'hardware-hint';
+		detected.replaceChildren(detectedText(platform.value, found, readPlatform(config.value)), ...(ios ? [' ', hint] : [` Checked against ${checkedAgainst(found, null)}.`]));
+	}
+
+	function show(report: Report, text: string) {
+		if (!report.config.policyMaps.size) {
+			const none = 'No policy-maps found. The tool reads lines such as “class-map match-any NAME”, “policy-map NAME” and, on NX-OS, “class-map type qos NAME” and “policy-map type qos NAME”, with the class-maps and access lists they use.';
+			results.replaceChildren(make('p', 'note', none));
+			outcome.say('No policy-maps found.');
+			return;
+		}
+		const order = policyOrder(report.config);
+		const layout = layoutOf(order);
+		const lists = issueLists(report, layout);
+		// Drawn first: the tester marks their rows, and the counts link to them.
+		const sections = order.map((policy) => policySection(report, policy, layout));
+		const tries = QOS_SAMPLES.find((s) => s.config === text)?.tries ?? [];
+		const tester = packetTester(report.config, order, layout, [...(handed ? [{ policy: order[0].name, description: HANDED, packet: handed }] : []), ...tries]);
+		results.replaceChildren(summaryBlock(report, layout), ...lists, tester, ...sections);
+		fadeLongLines(results.querySelectorAll<HTMLElement>('.entries td.class .match, .entries td.class .action'));
+		outcome.say(summaryText(report));
+	}
+
+	platform.addEventListener('change', run);
+	hardware.addEventListener('change', run);
+	if (!openLinked()) detected.textContent = EMPTY_HINT;
+</script>
+
+<style>
+	.results :global(.summary) {
+		display: grid;
+		gap: 1rem;
+	}
+	.results :global(.summary .stats) {
+		grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+	}
+	.results :global(.summary .clean),
+	.results :global(.summary .not-run-line),
+	.results :global(.summary .unused) {
+		margin: 0;
+	}
+	.results :global(.summary-head) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.4rem 1rem;
+	}
+	.results :global(.summary-head .inventory) {
+		margin: 0;
+		font-weight: 500;
+	}
+	/* A count is a way to its first row: the whole tile is the link. */
+	.results :global(a.stat-link) {
+		color: inherit;
+		text-decoration: none;
+	}
+	.results :global(a.stat-link .stat-in) {
+		display: grid;
+		gap: 0.05rem;
+	}
+	.results :global(a.stat-link .stat-in > span) {
+		color: var(--muted);
+		font-size: 0.8rem;
+	}
+	.results :global(a.stat-link .stat-in > b) {
+		font-family: var(--font-mono);
+		font-size: 1.1rem;
+		line-height: 1.35;
+		font-weight: 500;
+	}
+	.results :global(a.stat-link:hover),
+	.results :global(a.stat-link:focus-visible) {
+		border-color: var(--muted);
+	}
+	.results :global(a.stat-link:hover .stat-in > span) {
+		text-decoration: underline;
+	}
+	.results :global(.stat.not-run b),
+	.results :global(.summary .not-run-line) {
+		color: var(--warn);
+	}
+	.results :global(.issues h2) {
+		margin: 0 0 0.4rem;
+		font-size: 1.05rem;
+	}
+	.results :global(.issues ul) {
+		margin: 0;
+		padding-left: 1.1rem;
+		font-size: 0.88rem;
+	}
+	.results :global(.issues li + li) {
+		margin-top: 0.4rem;
+	}
+	.results :global(.issues code),
+	.results :global(.entries code) {
+		font-size: 0.84rem;
+	}
+	.results :global(.entries a.badge),
+	.results :global(.policy-checks a.badge),
+	.results :global(.test-result a.badge) {
+		text-decoration: none;
+	}
+	.results :global(.entries a.badge:hover),
+	.results :global(.policy-checks a.badge:hover),
+	.results :global(.test-result a.badge:hover) {
+		text-decoration: underline;
+	}
+	/* Config lines in the table read as one block, not as separate code boxes. */
+	.results :global(.entries td.class code) {
+		padding: 0;
+		background: none;
+	}
+	.results :global(.list-report) {
+		scroll-margin-top: 1rem;
+	}
+	.results :global(.list-head) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.4rem 0.8rem;
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.list-head h2) {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: 1.05rem;
+	}
+	.results :global(.list-head .muted) {
+		font-size: 0.85rem;
+	}
+	.results :global(.entries td.num) {
+		width: 2.5rem;
+	}
+	.results :global(.entries td.class) {
+		min-width: 0;
+	}
+	.results :global(.entries td.class .name) {
+		font-weight: 600;
+	}
+	.results :global(.entries td.class .mode) {
+		font-size: 0.82rem;
+	}
+	/* The class-map's match lines under the name, then the policy's lines for the class, fainter. */
+	/* A config line never breaks at its hyphens: a long one scrolls on its own. */
+	.results :global(.entries td.class .match),
+	.results :global(.entries td.class .action) {
+		display: block;
+		padding-left: 1rem;
+		overflow-x: auto;
+		white-space: pre;
+	}
+	/* One that runs past the row fades at the edge, so it reads as scrolling (fadeLongLines). */
+	.results :global(.entries td.class .more) {
+		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
+	.results :global(.entries td.class .read-as) {
+		color: var(--warn);
+		font-size: 0.82rem;
+	}
+	.results :global(.entries td.class .action code) {
+		color: var(--faint);
+	}
+	.results :global(.entries td.class .action.sub) {
+		padding-left: 2rem;
+	}
+	.results :global(.entries td.class .action.unread code) {
+		color: var(--warn);
+	}
+	.results :global(.source-doc) {
+		color: var(--faint);
+	}
+	/* The CoS choices finish the sentence they sit in, so they take its size and read as links,
+	   like the sample's tries, not as the muted small buttons elsewhere. */
+	.results :global(.cos-tries .link-btn) {
+		color: var(--text);
+		font-size: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.2em;
+	}
+	.results :global(.cos-tries .link-btn:hover) {
+		color: var(--accent);
+	}
+	.results :global(.policy-checks) {
+		margin: 0 0 0.8rem;
+		padding-left: 1.1rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+	}
+	.results :global(.policy-checks .line-note) {
+		margin-top: 0;
+	}
+	.results :global(.policy-checks li + li) {
+		margin-top: 0.4rem;
+	}
+	#hardware-field[hidden] {
+		display: none;
+	}
+	/* Until a device is chosen the checks do not run: the field says so in amber. */
+	:global(#hardware.needs) {
+		border-color: var(--mark-warn);
+	}
+	:global(.needs-hint) {
+		color: var(--warn);
+	}
+	.results :global(.entries td.class .match.changes code) {
+		color: var(--warn);
+	}
+	.results :global(.entries td.what) {
+		width: 45%;
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.results :global(.entries td.what .badge) {
+		margin-right: 0.2rem;
+	}
+	.results :global(.line-note) {
+		display: block;
+		margin-top: 0.3rem;
+	}
+	.results :global(.line-note.warning) {
+		color: var(--warn);
+	}
+	.results :global(.line-note.bad) {
+		color: var(--bad);
+	}
+	/* A class that never gets a packet is struck through, its lines fainter; the badge says why. */
+	.results :global(tr.shadowed td.class .name) {
+		text-decoration: line-through;
+		text-decoration-color: var(--mark-bad);
+	}
+	.results :global(tr.shadowed td.class .match code) {
+		color: var(--muted);
+	}
+	/* The class the tested packet lands in, at every level it passes. */
+	.results :global(.entries tr.current) {
+		outline: 1px solid var(--accent);
+		outline-offset: -1px;
+	}
+	.results :global(.entries tr:focus) {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.results :global(.tested) {
+		color: var(--accent);
+		font-size: 0.82rem;
+	}
+	.results :global(.note-word) {
+		color: var(--faint);
+	}
+	.results :global(.unused) {
+		font-size: 0.88rem;
+	}
+	.results :global(.tester-head) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.4rem 1rem;
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.tester-head h2) {
+		margin: 0;
+		font-size: 1.05rem;
+	}
+	.results :global(.tester .fields) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.tester .fields[hidden]),
+	.results :global(.tester .field[hidden]) {
+		display: none;
+	}
+	.results :global(.tester .field input:not(.narrow)) {
+		width: 16rem;
+	}
+	.results :global(.tries) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.test-result p) {
+		margin: 0.3rem 0 0;
+	}
+	.results :global(.test-result .answer) {
+		margin-top: 0.6rem;
+	}
+
+	@media (max-width: 700px) {
+		/* The headers stay for screen readers; the rows keep their table roles (set in the script). */
+		.results :global(.entries thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.results :global(.entries tr) {
+			display: grid;
+			grid-template-columns: 2rem 1fr;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.entries td) {
+			padding-left: 0.5rem;
+			border-bottom: none;
+		}
+		.results :global(.entries td.num) {
+			width: auto;
+			padding-right: 0.4rem;
+			text-align: left;
+		}
+		.results :global(.entries td.what) {
+			grid-column: 1 / -1;
+			width: auto;
+			padding-top: 0;
+		}
+		.results :global(.entries td.what:empty) {
+			display: none;
+		}
+		.results :global(.tester .field input:not(.narrow)) {
+			width: 100%;
+		}
+	}
+</style>

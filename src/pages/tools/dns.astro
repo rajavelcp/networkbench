@@ -1,0 +1,337 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="DNS lookup"
+	description="Look up DNS records through Cloudflare or Google DNS: A, AAAA, MX, TXT, NS, SOA, CAA and more, reverse lookups for addresses, and an SPF and DMARC check."
+>
+	<p class="lead">
+		Query any record type through Cloudflare or Google public DNS. Enter an address for a reverse
+		lookup, or pick Email to check a domain’s MX, SPF and DMARC.
+	</p>
+
+	<form class="form" id="form">
+		<div class="fields">
+			<label class="field name">
+				<span>Name or address</span>
+				<input id="name" class="mono-input" placeholder="example.com or 8.8.8.8" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+			</label>
+			<label class="field">
+				<span>Records</span>
+				<select id="type">
+					<option value="common">Common records</option>
+					<option value="all">All record types</option>
+					<option value="email">Email: MX, SPF, DMARC</option>
+					<option>A</option>
+					<option>AAAA</option>
+					<option>CNAME</option>
+					<option>MX</option>
+					<option>NS</option>
+					<option>TXT</option>
+					<option>SOA</option>
+					<option>CAA</option>
+					<option>SRV</option>
+					<option>PTR</option>
+					<option>HTTPS</option>
+					<option>DS</option>
+					<option>DNSKEY</option>
+				</select>
+			</label>
+			<label class="field">
+				<span>Resolver</span>
+				<select id="resolver">
+					<option value="cloudflare">Cloudflare</option>
+					<option value="google">Google</option>
+				</select>
+			</label>
+			<button class="btn" type="submit">Look up</button>
+		</div>
+	</form>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		Queries go from your browser straight
+		to <a href="https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/">Cloudflare</a> or <a href="https://developers.google.com/speed/public-dns/docs/doh">Google</a> over
+		DNS-over-HTTPS. Only if your network blocks that do queries go through this site, to the same resolver.
+	</p>
+</Tool>
+
+<script>
+	import { isPublicAddress, reverseName } from '../../lib/ip';
+	import { $, busyButton, filterChips, link, make, onSubmit, params, rawResponse, retryButton, setParams, showOnly, table, toolHref } from '../../lib/dom';
+	import { type Answer, type Reply, type Resolver, TYPES, describeDnsFailure, dnsQuery, explainDmarc, explainSpfRecord, getSpf, nameFault, txt } from '../../lib/dns';
+	import { lookupStatus } from '../../lib/outcome';
+
+	const form = $<HTMLFormElement>('#form');
+	const nameInput = $<HTMLInputElement>('#name');
+	const typeSelect = $<HTMLSelectElement>('#type');
+	const resolverSelect = $<HTMLSelectElement>('#resolver');
+	const busy = busyButton(form.querySelector('button')!, 'Looking up…');
+	const results = $('#results');
+	const said = lookupStatus(results);
+
+	const TYPE_NAMES = Object.fromEntries(Object.entries(TYPES).map(([name, n]) => [n, name]));
+	const STATUS: Record<number, string> = { 0: 'NOERROR', 1: 'FORMERR', 2: 'SERVFAIL', 3: 'NXDOMAIN', 4: 'NOTIMP', 5: 'REFUSED' };
+	const COMMON = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SOA', 'CAA'];
+	const SETS: Record<string, string[]> = { common: COMMON, all: [...COMMON, 'HTTPS', 'SRV', 'PTR', 'DS', 'DNSKEY'] };
+
+	// One line on what each record type is for, shown under its heading.
+	const ABOUT: Record<string, string> = {
+		A: 'The IPv4 address the name points to.',
+		AAAA: 'The IPv6 address the name points to.',
+		CNAME: 'An alias: this name stands for another name, which is looked up instead.',
+		MX: 'The mail servers that accept email for the domain. Senders try the lowest number first.',
+		NS: 'The name servers that hold the domain’s records and answer for it.',
+		TXT: 'Free-form text, used for SPF, DMARC, DKIM and proofs of ownership for services such as Google or Microsoft 365.',
+		SOA: 'Start of authority: the primary name server, the admin contact, the zone’s serial number and the timers other servers use to refresh it.',
+		CAA: 'The certificate authorities allowed to issue TLS certificates for the domain. With none, any authority may.',
+		PTR: 'Reverse DNS: the hostname an address points back to. Mail servers often check it.',
+		SRV: 'Where to find a service, such as SIP or XMPP: host, port, priority and weight.',
+		HTTPS: 'Connection hints for browsers: HTTP/3 support, alternative endpoints and keys for encrypted client hello.',
+		DS: 'A hash of the domain’s signing key, published by the parent zone so DNSSEC trust can chain down to it.',
+		DNSKEY: 'The public keys the zone signs its records with, for DNSSEC.',
+	};
+	const about = (type: string) => make('p', 'about', ABOUT[type] ?? '');
+
+	// The record type chosen in the filter, kept across lookups while the results have that type.
+	let filter = '';
+
+	// The chips that show one type's section alone, with that choice made again where it can be.
+	const typeFilter = (sections: HTMLElement[], found: [type: string, text: string, count?: number][]) => {
+		if (!found.some(([type]) => type === filter)) filter = '';
+		showOnly(sections, filter);
+		return filterChips('Record type', found, filter, (value) => showOnly(sections, (filter = value)));
+	};
+
+	// Every reply of the current lookup, in the order the queries were sent, for the raw toggle.
+	let replies: (Reply | undefined)[] = [];
+	const query = (name: string, type: string): Promise<Reply> => {
+		const list = replies;
+		const slot = list.push(undefined) - 1;
+		return dnsQuery(name, type, resolverSelect.value as Resolver).then((reply) => (list[slot] = reply));
+	};
+
+	// Answers link onwards: public addresses to who announces them, and the hostnames in NS,
+	// CNAME, PTR and MX records to a lookup of their own.
+	const dataCell = (a: Answer): string | Node => {
+		if (a.type === 16) return txt(a.data);
+		const data = a.data.replace(/\.$/, '');
+		if ((a.type === 1 || a.type === 28) && isPublicAddress(data)) return link(data, toolHref('ip-whois', data));
+		if (a.type === 2 || a.type === 5 || a.type === 12) return link(data, toolHref('dns', data));
+		const mx = a.type === 15 && data.match(/^(\d+)\s+(\S+)$/);
+		if (mx) return make('span', '', `${mx[1]} `, link(mx[2], toolHref('dns', mx[2])));
+		return data;
+	};
+
+	// On a phone each answer is a card; when every answer has the same name, the cards leave it
+	// out, as it is the name that was looked up.
+	const answersTable = (answers: Answer[], showType: boolean) => {
+		const sameName = new Set(answers.map((a) => a.name)).size === 1;
+		const view = table(
+			showType ? ['Name', 'Type', 'TTL', 'Data'] : ['Name', 'TTL', 'Data'],
+			answers.map((a) => [
+				[a.name.replace(/\.$/, ''), sameName ? 'mono same-name' : 'mono'],
+				...(showType ? [[TYPE_NAMES[a.type] ?? String(a.type), 'mono'] as [string, string]] : []),
+				[String(a.TTL), 'num'],
+				[dataCell(a), 'mono wrap-any'],
+			]),
+			showType ? ['', '', 'num'] : ['', 'num'],
+			{ stack: true },
+		);
+		view.classList.add('answers');
+		return view;
+	};
+
+	const statusLine = (reply: Reply) =>
+		make(
+			'p',
+			'status',
+			make('span', reply.Status === 0 ? 'badge ok' : 'badge bad', STATUS[reply.Status] ?? `Status ${reply.Status}`),
+			' ',
+			make('span', reply.AD ? 'badge ok' : 'badge', reply.AD ? 'DNSSEC validated' : 'Not DNSSEC validated'),
+		);
+
+	// A part of the email check, which the filter chips can show on its own.
+	const emailSection = (name: string, ...content: (Node | null)[]) => {
+		const section = make('section', '', make('h2', '', name), ...content);
+		section.dataset.filter = name;
+		return section;
+	};
+	const recordText = (record: string) => [make('pre', 'output', make('code', '', record)), make('div', 'gap')];
+
+	function mxSection(answers: Answer[]) {
+		return emailSection(
+			'MX',
+			about('MX'),
+			answers.length
+				? answersTable(answers.sort((a, b) => parseInt(a.data) - parseInt(b.data)), false)
+				: make('p', 'note warn', 'No MX records: this domain does not receive mail, or relies on its A record.'),
+		);
+	}
+
+	async function spfSection(domain: string, records: string[]) {
+		if (!records.length) return emailSection('SPF', make('p', 'note bad', 'No SPF record. Anyone can send mail claiming to be from this domain.'));
+		const [record] = records;
+		const { terms, total, ends } = await explainSpfRecord(record, domain, query);
+		return emailSection(
+			'SPF',
+			records.length > 1 ? make('p', 'note bad', 'More than one SPF record. Receivers treat this as an error (permerror), so SPF fails.') : null,
+			...recordText(record),
+			table(
+				['Term', 'Meaning', 'Lookups'],
+				terms.map((t) => [[t.term, 'mono wrap-any'], t.text, [t.lookups ? String(t.lookups) : '–', 'num']]),
+				['', '', 'num'],
+				{ stack: true },
+			),
+			make(
+				'p',
+				total > 10 ? 'note bad' : 'note ok',
+				`${total} of 10 DNS lookups, counting nested includes. `,
+				total > 10 ? 'Over the limit: receivers will return permerror and SPF fails.' : 'Within the limit.',
+			),
+			ends ? null : make('p', 'note warn', 'No “-all” or “~all” at the end, so mail from other servers is not marked as failing.'),
+		);
+	}
+
+	function dmarcSection(domain: string, record: string | undefined) {
+		if (!record) return emailSection('DMARC', make('p', 'note bad', `No DMARC record at _dmarc.${domain}.`));
+		const { tags, warnings } = explainDmarc(record);
+		return emailSection(
+			'DMARC',
+			...recordText(record),
+			table(['Tag', 'Value', 'Meaning'], tags.map(({ tag, value, text }) => [[tag, 'mono'], [value, 'mono wrap-any'], text]), [], { stack: true }),
+			...warnings.map((text) => make('p', 'note warn', text)),
+		);
+	}
+
+	async function email(domain: string) {
+		const [mx, spf, dmarcReply] = await Promise.all([query(domain, 'MX'), getSpf(domain, query), query(`_dmarc.${domain}`, 'TXT')]);
+		const ofType = (reply: Reply, type: string) => (reply.Answer ?? []).filter((a) => a.type === TYPES[type]);
+		return [
+			mxSection(ofType(mx, 'MX')),
+			await spfSection(domain, spf),
+			dmarcSection(domain, ofType(dmarcReply, 'TXT').map((a) => txt(a.data)).find((t) => /^v=DMARC1/i.test(t))),
+			make('p', 'note', 'DKIM keys live at selector._domainkey.' + domain + '. Look up TXT for a selector you know, e.g. from a message header.'),
+		];
+	}
+
+	async function run() {
+		const raw = nameInput.value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+		if (!raw) return;
+		const reverse = reverseName(raw);
+		const type = reverse ? 'PTR' : typeSelect.value;
+		const name = reverse ?? raw.replace(/\.$/, '');
+		const fault = reverse ? '' : nameFault(name);
+		if (fault) nameInput.setAttribute('aria-invalid', 'true');
+		else nameInput.removeAttribute('aria-invalid');
+		if (fault) {
+			results.replaceChildren(make('p', 'note bad', fault));
+			said('');
+			return;
+		}
+		setParams({ q: raw, t: typeSelect.value === 'common' ? '' : typeSelect.value, r: resolverSelect.value === 'cloudflare' ? '' : resolverSelect.value });
+
+		busy(true);
+		replies = [];
+		try {
+			const out: Node[] = [];
+			if (reverse) out.push(make('p', 'note', 'Reverse lookup of ', make('code', '', name)));
+
+			if (type === 'email') {
+				const nodes = await email(name);
+				const sections = nodes.filter((node): node is HTMLElement => node instanceof HTMLElement && !!node.dataset.filter);
+				const found = sections.map((section): [string, string] => [section.dataset.filter!, section.dataset.filter!]);
+				out.push(typeFilter(sections, found), ...nodes);
+			} else if (SETS[type]) {
+				const types = SETS[type];
+				const replies = await Promise.all(types.map((t) => query(name, t)));
+				out.push(statusLine(replies[0]));
+				const empty: string[] = [];
+				const sections: HTMLElement[] = [];
+				const found: [string, string, number][] = [];
+				replies.forEach((reply, i) => {
+					// Answers to an A query can include the CNAME chain; keep only the asked-for type.
+					const answers = (reply.Answer ?? []).filter((a) => a.type === TYPES[types[i]]);
+					if (!answers.length) return empty.push(types[i]);
+					const section = make('section', '', make('h2', '', types[i]), about(types[i]), answersTable(answers, false));
+					section.dataset.filter = types[i];
+					sections.push(section);
+					found.push([types[i], types[i], answers.length]);
+				});
+				const chips = typeFilter(sections, found);
+				if (found.length > 1) out.push(chips);
+				out.push(...sections);
+				if (empty.length) out.push(make('p', 'note', `No ${empty.join(', ')} records.`));
+			} else {
+				const reply = await query(name, type);
+				out.push(statusLine(reply));
+				const answers = reply.Answer ?? [];
+				out.push(
+					make(
+						'section',
+						'',
+						make('h2', '', type),
+						about(type),
+						answers.length
+							? answersTable(answers, answers.some((a) => a.type !== TYPES[type]))
+							: make('p', 'note', `No ${type} records for ${name}.`),
+					),
+				);
+			}
+			// The resolver's own JSON, passed on unchanged when it came through this site's relay.
+			const sent = replies.filter((reply): reply is Reply => !!reply);
+			if (sent.length) out.push(rawResponse(sent.length === 1 ? sent[0] : sent, sent.length === 1 ? 'raw DNS response' : `raw DNS responses (${sent.length})`));
+			results.replaceChildren(...out);
+		} catch (error) {
+			console.error('DNS lookup failed', error);
+			results.replaceChildren(make('p', 'note bad', `The lookup failed. ${describeDnsFailure(error)} You can try the other resolver. `, retryButton(run)));
+		} finally {
+			busy(false);
+			said(`The records of ${raw} are below.`);
+		}
+	}
+
+	onSubmit(form, run);
+
+	const p = params();
+	if (p.get('t')) typeSelect.value = p.get('t')!;
+	if (p.get('r')) resolverSelect.value = p.get('r')!;
+	if (p.get('q')) {
+		nameInput.value = p.get('q')!;
+		run();
+	}
+</script>
+
+<style>
+	/* A raw SPF or DMARC record wraps between its terms (and inside a long one, such as a key)
+	   rather than scrolling, so all of it is readable on a phone. */
+	.results :global(pre.output) {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	/* A row of its own: beside the two lists it showed 15 characters of the name. */
+	.name {
+		flex: 1 1 100%;
+	}
+	.results :global(.status) {
+		margin: 0;
+	}
+	/* The record tables stack, so keep their columns lined up. */
+	.results :global(.answers td:first-child) {
+		width: 32%;
+	}
+	.results :global(.answers td.num) {
+		width: 5rem;
+	}
+	.results :global(.about) {
+		margin: -0.3rem 0 0.8rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+	}
+	.results :global(.gap) {
+		height: 1rem;
+	}
+</style>

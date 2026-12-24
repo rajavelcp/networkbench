@@ -1,0 +1,1589 @@
+---
+import Tool from '../../layouts/Tool.astro';
+import { EXAMPLE_GROUPS, PACKET_EXAMPLES } from '../../lib/packet-examples';
+import { FIELDS, SUPPORTED_PROTOCOLS } from '../../lib/packet-filter';
+
+// The fields the display filter reads, by protocol, for the reference below.
+const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
+	.map((proto) => [proto, Object.keys(FIELDS).filter((name) => FIELDS[name].proto === proto)] as const)
+	.filter(([, names]) => names.length);
+---
+
+<Tool
+	title="Packet decoder"
+	description="Decode a pcap or hex dump header by header, from Ethernet and VLANs to TCP, DNS, DHCP and tunnels such as VXLAN and GRE, with explained examples."
+>
+	<p class="lead">
+		Paste the hex dump of one or more captured packets, or open a capture file, to read the
+		headers field by field with the checksums checked, or to see, sentence by sentence, how the
+		layers fit together. It is for the times a capture is on a switch or firewall and getting it into
+		Wireshark is more trouble than the question is worth.
+	</p>
+	<p class="learn">
+		New to packets? Start with <a href="?example=ping" data-example="ping">a ping</a>, <a href="?example=dns" data-example="dns">a DNS lookup</a> or <a href="?example=vxlan" data-example="vxlan">a VXLAN tunnel</a>, each explained header by header. Example lists all {PACKET_EXAMPLES.length}.
+	</p>
+	<p class="note handed" id="handed" hidden></p>
+
+	<div class="form">
+		<div class="field">
+			<span class="input-head">
+				<label for="input">Hex dump <small>the output as it is, with offsets and the text column, or just the hex</small></label>
+				<span class="actions">
+					<span class="pick">
+						<label for="example">Example</label>
+						<select id="example">
+							<option value="">Choose an example</option>
+							<option value="mixed">Four packets from a Cisco dump</option>
+							{
+								EXAMPLE_GROUPS.map((group) => (
+									<optgroup label={group}>
+										{PACKET_EXAMPLES.filter((e) => e.group === group).map((e) => (
+											<option value={e.id}>{e.title}</option>
+										))}
+									</optgroup>
+								))
+							}
+						</select>
+					</span>
+					<span class="files">
+						<button class="link-btn" type="button" id="open">Open a file</button>
+						<button class="link-btn" type="button" id="clear">Clear</button>
+						<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+					</span>
+				</span>
+			</span>
+			<textarea id="input" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="hint" placeholder="Paste the dump here, for example:&#10;0000:  00000c9f f06e0050 56a81b2c 08004500"></textarea>
+			<input type="file" id="file" accept=".pcap,.pcapng,.cap,.txt,.log,.dump,.hex,text/plain" hidden />
+			<p class="hint" id="hint"></p>
+		</div>
+		<details class="options">
+			<summary>Where the dump starts</summary>
+			<div class="fields">
+				<label class="field">
+					<span>The dump starts at</span>
+					<select id="start" aria-describedby="start-hint">
+						<option value="auto">Work it out</option>
+						<option value="ethernet">The Ethernet header</option>
+						<option value="ip">The IP header</option>
+					</select>
+				</label>
+				<p class="hint start-hint" id="start-hint">Change it only when the first header comes out wrong.</p>
+			</div>
+		</details>
+	</div>
+
+	<p class="sr-only" id="status" aria-live="polite"></p>
+	<div class="results" id="results"></div>
+
+	<div class="filter-field" id="filter-field" hidden>
+		<div class="filter-head">
+			<label for="filter">Display filter <small>in Wireshark’s syntax</small></label>
+		</div>
+		<input
+			id="filter"
+			class="mono-input"
+			type="text"
+			spellcheck="false"
+			autocapitalize="off"
+			autocomplete="off"
+			placeholder="e.g. icmp or udp.port == 53"
+			aria-describedby="filter-reading filter-flows filter-count"
+		/>
+		<p class="hint" id="filter-reading"></p>
+		<ul class="filter-flows" id="filter-flows" hidden></ul>
+		<details class="filter-words" id="filter-words" hidden>
+			<summary>Word by word, as it reads in a tunnel or an ICMP error</summary>
+			<p class="hint"></p>
+		</details>
+		<ul class="filter-notes" id="filter-notes" hidden></ul>
+		<p class="filter-count" id="filter-count" hidden></p>
+		<p class="filter-capture" id="filter-capture" hidden></p>
+		<details class="filter-ref" id="filter-reference">
+			<summary>What the filter reads</summary>
+			<div class="ref-body">
+				<p>
+					The filter takes Wireshark’s display filter syntax, a part of it, so a filter written here
+					works in Wireshark and the other way round. Anything outside that part is refused with the
+					reason, never applied in part. Under the box, the filter is said back in plain words.
+				</p>
+				<h3>Protocols</h3>
+				<p>{SUPPORTED_PROTOCOLS.map((p, i) => <>{i > 0 && ' '}<code>{p}</code></>)}: a packet with that header.</p>
+				<h3>Fields</h3>
+				<dl class="filter-fields">
+					{
+						fieldsByProtocol.map(([proto, names]) => (
+							<>
+								<dt>{proto}</dt>
+								<dd>{names.map((n, i) => <>{i > 0 && ' '}<code>{n}</code></>)}</dd>
+							</>
+						))
+					}
+				</dl>
+				<h3>Operators</h3>
+				<p>
+					<code>and</code>, <code>or</code> and <code>not</code> (or <code>&amp;&amp;</code>,
+					<code>||</code> and <code>!</code>) with parentheses; <code>==</code>, <code>!=</code>,
+					<code>~=</code>, <code>===</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>
+					and <code>&gt;=</code>, or their word forms; and sets, as in
+					<code>tcp.port in {'{'}80, 443, 8000..8080{'}'}</code>. Addresses take a prefix:
+					<code>ip.src == 10.0.0.0/8</code>.
+				</p>
+				<h3>Headers that repeat</h3>
+				<p>
+					A tunnel has two IP headers, and an ICMP error quotes the header of the packet it is about.
+					As in Wireshark, a field without a layer number matches in any of them, and
+					<code>ip.src#2</code> picks the second. The row says which header matched: outer, inner
+					or quoted. <code>!=</code> shows a packet that has the field and no header with the value;
+					<code>~=</code> shows one where some header has another value. Neither shows a packet
+					without the field, as in Wireshark: write <code>not tcp.port == 443</code> to include
+					those.
+				</p>
+				<h3>When it cannot tell</h3>
+				<p>
+					Where Wireshark would read a packet differently from this decoder, the packet is shown
+					marked “Cannot tell”, with the reason, rather than guessed: a header cut short by the
+					capture (except TCP and UDP, which Wireshark reads as far as the bytes go, as in the 8
+					bytes an ICMP error quotes), what is inside a fragment (Wireshark decodes it on the frame that completes the
+					packet), what UDP carries when Wireshark would choose it by the other port, mDNS and
+					LLMNR, DNS over TCP, and an MPLS payload that is not IP.
+				</p>
+			</div>
+		</details>
+	</div>
+
+	<section class="section">
+		<div class="section-head">
+			<h2>Where to get a hex dump</h2>
+		</div>
+		<dl class="facts sources">
+			<dt>Cisco IOS-XE</dt>
+			<dd><span class="cmd">show monitor capture CAP buffer dump</span><span class="cmd">monitor capture CAP export flash:CAP.pcap</span></dd>
+			<dt>Cisco ASA</dt>
+			<dd>show capture CAP dump</dd>
+			<dt>tcpdump</dt>
+			<dd>tcpdump -xx -c 10 -i eth0 host 10.1.1.1</dd>
+			<dt>Wireshark</dt>
+			<dd class="plain">Right-click a packet, then Copy, then “as a Hex Dump” or “as a Hex Stream”.</dd>
+		</dl>
+		<p class="after">
+			A capture file (pcap or pcapng) or a saved session log can be opened or dropped on the box.
+			A capture file is shown as a hex dump of its first 200 packets, and in a log the lines that
+			are not part of a dump are skipped. Other hex dumps work too, as long as each line is an offset followed by the bytes, or the
+			input is nothing but hex. A line that holds fewer bytes than the next line's offset says is
+			named rather than decoded, as part of the dump is missing. With <code>tcpdump -x</code> (one
+			x) the dump starts at the IP header, which is detected.
+		</p>
+		<p class="after">
+				Save as pcap writes the packets shown to a file for Wireshark, so a display filter narrows
+				it. A capture file opened here keeps each packet’s time in its heading in the box, and the
+				saved file keeps it too; a dump without times gives the packets made-up ones, a
+				millisecond apart.
+			</p>
+		<p class="after">
+			To take the capture in the first place, the <a href="/tools/capture/">packet capture builder</a> writes
+			the commands and the filter for the traffic you describe.
+		</p>
+	</section>
+
+	<p class="source">
+		Everything is decoded in your browser. Nothing you paste or filter on is sent anywhere or
+		kept in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import mixed from '../../data/example-capture.txt?raw';
+	import { DEFAULTS as CAPTURE_DEFAULTS, buildCapture } from '../../lib/capture/build';
+	import { decodeFlows } from '../../lib/capture/state';
+	import { debounce } from '../../lib/debounce';
+	import { $, checkbox, chipSwitch, download, make, makeButton, onDrop, onPick, params, replaceText, setParams } from '../../lib/dom';
+	import { pluralCount } from '../../lib/format';
+	import { readCaptureFile, writePcap } from '../../lib/capture-file';
+	import { parseHexDump, toHexDump } from '../../lib/hex-dump';
+	import { type Packet, type Start, decodePacket } from '../../lib/packet';
+	import { type Time, formatGap, formatSince, formatTime } from '../../lib/packet-time';
+	import { exampleById, exampleDump } from '../../lib/packet-examples';
+	import { type Facts, type Result as FilterResult, packetFacts, testPacket } from '../../lib/packet-filter';
+	import { type Relation, relate } from '../../lib/packet-pairs';
+	import { mapLegend } from '../../ui/packet/explain';
+	import { filterBox } from '../../ui/packet/filter';
+	import { showFilterCapture } from '../../ui/packet/handoff';
+	import { type PacketRow, type View, packetRow } from '../../ui/packet/row';
+	import { smooth } from '../../ui/packet/shared';
+
+	const input = $<HTMLTextAreaElement>('#input');
+	const start = $<HTMLSelectElement>('#start');
+	const picker = $<HTMLInputElement>('#file');
+	const chooser = $<HTMLSelectElement>('#example');
+	const hint = $('#hint');
+	const results = $('#results');
+	const status = $('#status');
+	const clear = $<HTMLButtonElement>('#clear');
+	const undo = $<HTMLButtonElement>('#undo');
+	const filterField = $('#filter-field');
+	const filterCount = $('#filter-count');
+	const filterCapture = $('#filter-capture');
+	const handed = $('#handed');
+
+	// More than this many packets is a job for Wireshark.
+	const LIMIT = 200;
+
+	// Fields or Explain, one choice for every packet, made once above the list.
+	let view: View = 'fields';
+	// What each field is for, shown under its value in Fields when asked for.
+	let notes = false;
+
+	// The example in the box, while the box holds it unchanged.
+	let current: { id: string; text: string } | null = null;
+
+	// The packets listed, and what the display filter reads of each.
+	let rows: PacketRow[] = [];
+	let facts: Facts[] = [];
+
+	const announce = (text: string) => (status.textContent = text);
+	// Read out once typing pauses: how many packets, and how many to check.
+	const say = debounce(announce, 600);
+
+	// Opens a packet in the list and brings it into view, or says that the filter hides it.
+	function goTo(index: number) {
+		const item = rows[index]?.item;
+		if (!item) return;
+		if (item.hidden) {
+			announce(`Packet ${index + 1} is hidden by the display filter.`);
+			return;
+		}
+		item.open = true;
+		item.scrollIntoView({ block: 'nearest', behavior: smooth() });
+		item.querySelector('summary')?.focus({ preventScroll: true });
+	}
+
+	/* ---------- Reading the box ---------- */
+
+	// The box could not be read: the box says so, with its red edge and the reason under it.
+	function invalid(message: string | null, quiet = false) {
+		if (message && !quiet) input.setAttribute('aria-invalid', 'true');
+		else input.removeAttribute('aria-invalid');
+		if (message) {
+			hint.className = quiet ? 'hint' : 'hint error';
+			hint.dataset.invalid = '';
+			hint.textContent = message;
+		} else if ('invalid' in hint.dataset) {
+			hint.textContent = '';
+			hint.className = 'hint';
+			delete hint.dataset.invalid;
+		}
+	}
+
+	interface Listed {
+		packets: Packet[];
+		times: (Time | undefined)[];
+		// How many the dump holds, more than are listed past LIMIT.
+		found: number;
+	}
+
+	// The packets in the box, or why there are none; `quiet` while one is still being typed.
+	function readPackets(): Listed | { message: string; quiet?: boolean } {
+		const dump = parseHexDump(input.value);
+		// Each packet with where it starts: as chosen, or else as its heading says.
+		const packets = dump.packets
+			.map((bytes, i) => ({ bytes, begin: start.value === 'auto' ? (dump.starts[i] ?? 'auto') : (start.value as Start), time: dump.times[i] }))
+			.filter((packet) => packet.bytes.length)
+			.slice(0, LIMIT);
+		if (!packets.length)
+			return { message: 'No packet found in that. Paste the dump with an offset at the start of each line, or the bytes as plain hex with nothing else around them.' };
+		// A gap in the dump: decoding would join bytes that are not next to each other.
+		if (dump.short) {
+			const { line, offset, bytes, step } = dump.short;
+			return {
+				message: `Line ${line} (offset ${offset.toString(16).padStart(4, '0')}) holds ${pluralCount(bytes, 'byte')}, but the next line starts ${step} bytes on, so part of the dump is missing. Copy the dump again, whole.`,
+			};
+		}
+		// More on a line than was read, which may be data: decoding would leave it out unsaid.
+		if (dump.unread) {
+			const { line, offset, bytes } = dump.unread;
+			return {
+				message: `Only the first ${pluralCount(bytes, 'byte')} of line ${line} (offset ${offset.toString(16).padStart(4, '0')}) can be read for sure: the rest may be data or a text column. If it is data, paste the bytes alone, without the offset. If it is text, remove it.`,
+			};
+		}
+		// The start of a packet, while it is still being typed or pasted.
+		const [{ bytes }] = packets;
+		if (packets.length === 1 && bytes.length < 14)
+			return { message: `${pluralCount(bytes.length, 'byte')} so far. The smallest header read here, Ethernet, is 14 bytes.`, quiet: true };
+		return { packets: packets.map((p) => decodePacket(p.bytes, p.begin)), times: packets.map((p) => p.time), found: dump.packets.length };
+	}
+
+	/* ---------- The list ---------- */
+
+	// How a packet relates to the others, and its time, for its row.
+	function relationOf(index: number, relation: Relation, times: (Time | undefined)[], first: Time | undefined) {
+		const time = times[index];
+		const gap = (other: number) => {
+			const then = times[other];
+			return time && then ? `, ${formatGap(time.ns - then.ns, Math.min(time.digits, then.digits))} later` : '';
+		};
+		const parts: string[] = [];
+		const links: Node[] = [];
+		const add = (to: number | undefined, words: (n: number) => [part: string, link: string]) => {
+			if (to === undefined) return;
+			const [part, link] = words(to + 1);
+			parts.push(part);
+			links.push(makeButton('link-btn', link, () => goTo(to)));
+		};
+		add(relation.replyTo, (n) => [`Reply to packet ${n}${gap(n - 1)}`, `Go to packet ${n}, the request`]);
+		add(relation.about, (n) => [`Error about packet ${n}${gap(n - 1)}`, `Go to packet ${n}, which it is about`]);
+		add(relation.answeredBy, (n) => [`Answered by packet ${n}`, `Go to packet ${n}, the reply`]);
+		return {
+			since: time && first ? formatSince(time.ns - first.ns, time.digits) : undefined,
+			related: parts.join('; '),
+			links: links.length ? make('p', 'jumps', ...links) : null,
+		};
+	}
+
+	// Saves the packets shown, all of them or those the filter has not hidden, and says what it
+	// did or why it cannot.
+	function savePcap({ packets, times }: Listed): string {
+		// A pcap file holds one link type: all at the Ethernet header, or all at the IP header.
+		const first = packets.map((p) => p.layers[0]?.name);
+		const linkType = first.every((name) => name === 'Ethernet') ? 1 : first.every((name) => name === 'IPv4' || name === 'IPv6') ? 101 : null;
+		if (!linkType) return 'These packets start at different headers, some at Ethernet and some at IP, and a pcap file holds only one kind, so they cannot be saved together.';
+		const kept = packets.map((packet, i) => ({ bytes: packet.bytes, time: times[i] })).filter((_, i) => !rows[i].item.hidden);
+		if (!kept.length) return 'The display filter hides every packet, so there is nothing to save.';
+		const name = `${current?.id ?? 'packets'}.pcap`;
+		const keptTimes = kept.map((k) => k.time);
+		download(name, writePcap(kept.map((k) => k.bytes), linkType, keptTimes), 'application/vnd.tcpdump.pcap');
+		const which = kept.length < packets.length ? `the ${pluralCount(kept.length, 'packet')} the filter shows` : pluralCount(kept.length, 'packet');
+		const when = keptTimes.every(Boolean) ? 'with their times' : 'a millisecond apart, as the dump has no times for them';
+		return `Saved ${which} as ${name}, ${when}.`;
+	}
+
+	// Fields or Explain for every packet at once, with what goes with each: the notes on what a
+	// field is for, and the key to the maps.
+	function viewControls() {
+		const { box, label: notesToggle } = checkbox('Show what each field is for', 'notes-toggle');
+		box.checked = notes;
+		box.addEventListener('change', () => {
+			notes = box.checked;
+			refresh();
+		});
+		const legend = mapLegend();
+		const views = chipSwitch<View>(
+			[['fields', 'Fields'], ['explain', 'Explain']],
+			view,
+			(next) => {
+				view = next;
+				refresh();
+				for (const row of rows) row.show(view);
+			},
+			{ name: 'View every packet as', className: 'chips views', tag: 'span' },
+		);
+		const refresh = () => {
+			views.press(view);
+			notesToggle.hidden = view !== 'fields';
+			results.classList.toggle('notes', notes);
+			legend.hidden = view !== 'explain';
+		};
+		refresh();
+		return { chips: views.row, notesToggle, legend };
+	}
+
+	function showList(listed: Listed) {
+		const { packets, times, found } = listed;
+		const firstTime = times.find(Boolean);
+		const relations = relate(packets);
+		facts = packets.map((packet, i) => packetFacts(packet, i + 1));
+		// An example opens all its packets, as there are only a few and they go together.
+		const openAll = packets.length === 1 || (current !== null && packets.length <= 4);
+		rows = packets.map((packet, i) => {
+			const asked = relations[i].replyTo;
+			return packetRow(packet, i, openAll, view, {
+				...relationOf(i, relations[i], times, firstTime),
+				request: asked === undefined ? undefined : { packet: packets[asked], n: asked + 1 },
+				preset: current !== null && i === 0,
+				goTo,
+				announce,
+			});
+		});
+		const toggle = makeButton('link-btn', openAll ? 'Close all' : 'Open all', () => {
+			const open = toggle.textContent === 'Open all';
+			for (const { item } of rows) if (!item.hidden) item.open = open;
+			toggle.textContent = open ? 'Close all' : 'Open all';
+		});
+		const told = make('p', 'hint told');
+		told.setAttribute('aria-live', 'polite');
+		const save = makeButton('link-btn', 'Save as pcap', () => (told.textContent = savePcap(listed)));
+		const { chips, notesToggle, legend } = viewControls();
+		const example = current && exampleById(current.id);
+		results.replaceChildren(
+			make(
+				'section',
+				'',
+				example && make('p', 'note look', make('strong', '', `${example.title}. `), example.look),
+				make('div', 'head-row', make('h2', '', pluralCount(packets.length, 'packet')), chips, make('span', 'actions', save, packets.length > 1 && toggle)),
+				told,
+				make('div', 'sub-row', notesToggle),
+				firstTime && make('p', 'hint since', `Times are seconds since the first packet, captured at ${formatTime(firstTime)}.`),
+				filterField,
+				legend,
+				found > LIMIT && make('p', 'note', `Only the first ${LIMIT} of ${pluralCount(found, 'packet')} are shown.`),
+				make('div', 'packets', ...rows.map((row) => row.item)),
+			),
+		);
+		filterField.hidden = false;
+		handed.hidden = true;
+		applyFilter();
+		const checks = packets.filter((p) => p.issues.some((issue) => issue.kind)).length;
+		const capped = found > LIMIT ? ` (the first ${LIMIT} of ${found})` : '';
+		const matching = filter.filter ? ` ${filterCount.textContent}` : '';
+		say(`${pluralCount(packets.length, 'packet')} decoded${capped}${checks ? `, ${checks} to check` : ''}.${matching}`);
+	}
+
+	function update() {
+		rows = [];
+		if (!input.value.trim()) {
+			invalid(null);
+			results.replaceChildren();
+			say('');
+			return;
+		}
+		const read = readPackets();
+		if ('message' in read) {
+			invalid(read.message, read.quiet);
+			results.replaceChildren();
+			say(read.message);
+			return;
+		}
+		invalid(null);
+		showList(read);
+	}
+
+	/* ---------- The display filter ---------- */
+
+	const filter = filterBox(() => {
+		applyFilter();
+		say(filter.filter ? filterCount.textContent! : `All ${pluralCount(rows.length, 'packet')} shown.`);
+	});
+
+	// Hides the packets the filter does not match, marks those it cannot tell, and says how many.
+	function applyFilter() {
+		const node = filter.filter;
+		const tested = rows.map((row, i): FilterResult | null => {
+			const result = node && testPacket(node, facts[i]);
+			row.setResult(result);
+			return result;
+		});
+		filterCount.hidden = !node;
+		if (node) {
+			const matched = tested.filter((r) => r?.match).length;
+			const unsure = tested.filter((r) => r?.match === null).length;
+			filterCount.textContent =
+				`${matched} of ${pluralCount(rows.length, 'packet')} match.` + (unsure ? ` For ${unsure} more the filter cannot tell; ${unsure === 1 ? 'it is' : 'they are'} shown, marked.` : '');
+		}
+		showFilterCapture(filterCapture, node, tested);
+	}
+
+	function forget() {
+		if (!current) return;
+		current = null;
+		chooser.value = '';
+		setParams({ example: '' });
+	}
+
+	// The visitor's own text, kept after Clear or an example replaced it, until the next edit.
+	let kept: string | null = null;
+	function keep(text: string | null, label = 'Undo clear') {
+		kept = text;
+		undo.textContent = label;
+		undo.hidden = kept === null;
+		clear.hidden = !undo.hidden;
+	}
+	const ownText = () => (input.value.trim() && !current ? input.value : null);
+
+	// While the page itself replaces the text, so that is not taken for the visitor's typing.
+	let replacing = false;
+	const replace = (text: string) => {
+		replacing = true;
+		replaceText(input, text);
+		replacing = false;
+	};
+
+	// `show`: bring the example's note into view, when the visitor chose it on this page.
+	function loadExample(id: string, show = false): boolean {
+		const example = exampleById(id);
+		const text = id === 'mixed' ? mixed.trim() : example ? exampleDump(example) : null;
+		if (text === null) return false;
+		const own = ownText();
+		current = { id, text };
+		// Set directly rather than typed: focusing the box here would open a phone's keyboard.
+		input.value = text;
+		start.value = 'auto';
+		chooser.value = id;
+		hint.textContent = '';
+		hint.className = 'hint';
+		delete hint.dataset.invalid;
+		if (own !== null) {
+			keptView = view;
+			keep(own, 'Back to your dump');
+		}
+		setParams({ example: id });
+		// The examples are there to learn from, so they open explained.
+		view = 'explain';
+		update();
+		if (show) results.querySelector('.look')?.scrollIntoView({ block: 'start', behavior: smooth() });
+		return true;
+	}
+	// The links under the intro load their example here, without reloading the page.
+	for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-example]')) {
+		a.addEventListener('click', (event) => {
+			event.preventDefault();
+			loadExample(a.dataset.example!, true);
+		});
+	}
+
+	// A capture file (pcap or pcapng), or text: a saved session log or a dump copied to a file.
+	// A capture file is turned into a hex dump in the box, so it can be read and edited there.
+	async function load(file: File) {
+		hint.className = 'hint error';
+		delete hint.dataset.invalid;
+		if (file.size > 100_000_000) {
+			hint.textContent = `${file.name} is too large to read here.`;
+			return;
+		}
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		const capture = readCaptureFile(bytes, LIMIT);
+		if (capture) {
+			const count = capture.packets.length;
+			const left = capture.unreadable ? ` ${pluralCount(capture.unreadable, 'packet')} left out: only Ethernet and IP captures are decoded, not Wi-Fi or other link types.` : '';
+			if (!count) {
+				hint.textContent = capture.total ? `No packet in ${file.name} could be read.${left}` : `${file.name} has no packets in it.`;
+				return;
+			}
+			hint.className = 'hint';
+			hint.textContent = `${count < capture.total - capture.unreadable ? `Read the first ${count} of ${pluralCount(capture.total, 'packet')}` : `Read ${pluralCount(count, 'packet')}`} from ${file.name}.${left}`;
+			forget();
+			keep(null);
+			input.value = toHexDump(capture.packets, capture.starts, capture.times);
+			update();
+			return;
+		}
+		if (file.size > 5_000_000) {
+			hint.textContent = `${file.name} is too large to read here. Copy the part with the packets in it.`;
+			return;
+		}
+		if (bytes.subarray(0, 4096).includes(0)) {
+			hint.textContent = `${file.name} is neither text nor a pcap or pcapng capture file.`;
+			return;
+		}
+		hint.className = 'hint';
+		hint.textContent = `Read from ${file.name}.`;
+		forget();
+		keep(null);
+		input.value = new TextDecoder().decode(bytes);
+		update();
+	}
+	$('#open').addEventListener('click', () => picker.click());
+	onPick(picker, load);
+	// A file can also be dropped on the box.
+	onDrop(input, load, { mark: false });
+
+	input.addEventListener('input', () => {
+		if (replacing) return;
+		if (!('invalid' in hint.dataset)) hint.textContent = '';
+		if (current && input.value !== current.text) forget();
+		keep(null);
+		update();
+	});
+	start.addEventListener('change', update);
+	// The fold stays open while the start is set by hand, so the setting is never hidden.
+	const options = start.closest('details')!;
+	start.addEventListener('change', () => (options.open ||= start.value !== 'auto'));
+	chooser.addEventListener('change', () => {
+		if (chooser.value) loadExample(chooser.value, true);
+	});
+	// The view the visitor had, put back with their text.
+	let keptView: View = 'fields';
+	clear.addEventListener('click', () => {
+		const own = ownText();
+		keptView = view;
+		hint.textContent = '';
+		forget();
+		replace('');
+		keep(own);
+		update();
+	});
+	undo.addEventListener('click', () => {
+		const text = kept;
+		if (text === null) return;
+		hint.textContent = '';
+		forget();
+		replace(text);
+		keep(null);
+		view = keptView;
+		update();
+	});
+	// A filter from the capture builder: the link carries its flows, from which the filter is
+	// written as the builder writes it. The flows leave the address bar once read.
+	const handedFlows = params().get('f');
+	if (handedFlows !== null) {
+		setParams({ f: '' });
+		const flows = decodeFlows(handedFlows);
+		const built = flows.length ? buildCapture({ ...CAPTURE_DEFAULTS, flows }) : null;
+		const text = built && !built.errors.length ? built.platforms.find((p) => p.platform === 'Wireshark')?.filter : undefined;
+		if (text && filter.set(text)) {
+			handed.textContent = `The capture builder’s Wireshark filter, for ${pluralCount(flows.length, 'flow')}, is ready in the display filter. Paste or open a capture, and only the packets it matches are shown.`;
+		} else {
+			handed.className = 'note warn handed';
+			handed.textContent = 'The link from the capture builder holds no flow this page can read, so there is no filter. Copy the filter from the capture builder instead.';
+		}
+		handed.hidden = false;
+	}
+
+	if (!loadExample(params().get('example') ?? '')) {
+		chooser.value = '';
+		update();
+	}
+</script>
+
+<style>
+	.input-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.25rem 1rem;
+	}
+	.input-head > label {
+		flex: 1 1 18rem;
+		font-size: 0.88rem;
+		font-weight: 500;
+	}
+	/* The examples and the file actions, two pairs, so a narrow screen wraps between them. */
+	.input-head .actions,
+	.input-head .files {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.25rem 1rem;
+		/* A long example title must not widen the page on a phone: the list shrinks instead. */
+		min-width: 0;
+		max-width: 100%;
+	}
+	.input-head .link-btn {
+		flex: none;
+		font-size: 0.85rem;
+	}
+	.pick {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
+		max-width: 100%;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	/* A percentage width, so the list's longest title never sets the form's least width. */
+	.pick select {
+		flex: 0 1 auto;
+		width: 100%;
+		min-width: 0;
+		max-width: 24rem;
+		padding: 0.15rem 0.4rem;
+		font-size: 0.85rem;
+	}
+	#hint:empty {
+		display: none;
+	}
+	.learn {
+		margin-top: 0.75rem;
+		color: var(--muted);
+	}
+	/* "Where the dump starts": rarely needed, so folded, with the shared quiet chevron. */
+	.options {
+		margin-top: 0.75rem;
+	}
+	.options summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.2rem 0;
+		color: var(--muted);
+		font-size: 0.9rem;
+		cursor: pointer;
+		list-style: none;
+	}
+	.options summary::-webkit-details-marker {
+		display: none;
+	}
+	.options summary::before {
+		content: '';
+		width: 0.35rem;
+		height: 0.35rem;
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		transform: rotate(-45deg);
+		transition: transform 0.15s;
+	}
+	.options[open] summary::before {
+		transform: rotate(45deg);
+	}
+	.options summary:hover {
+		color: var(--text);
+	}
+	.options .fields {
+		margin-top: 0.5rem;
+	}
+	.start-hint {
+		align-self: end;
+		padding-bottom: 0.6rem;
+	}
+	#input {
+		min-height: 12rem;
+		font-size: 0.82rem;
+		white-space: pre;
+		overflow-x: auto;
+	}
+	.sources {
+		margin-top: 1rem;
+	}
+	/* One command to a line, so each is copied whole. */
+	.sources .cmd {
+		display: block;
+	}
+	.after {
+		margin-top: 1rem;
+		color: var(--muted);
+		font-size: 0.92rem;
+	}
+	/* Padding on an inline link adds to what can be tapped without moving the line: 24px. */
+	.after a {
+		padding-block: 0.25rem;
+	}
+
+	.results :global(.packets) {
+		border-top: 1px solid var(--rule);
+	}
+	.results :global(.packet) {
+		border-bottom: 1px solid var(--rule);
+	}
+	.results :global(summary) {
+		display: grid;
+		grid-template-columns: 2.6rem 1fr auto;
+		gap: 0 0.75rem;
+		align-items: baseline;
+		padding: 0.7rem 0;
+		cursor: pointer;
+		list-style: none;
+	}
+	.results :global(summary::-webkit-details-marker) {
+		display: none;
+	}
+	.results :global(summary:hover .flow) {
+		color: var(--accent);
+	}
+	.results :global(.no),
+	.results :global(.size) {
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+		white-space: nowrap;
+	}
+	/* The fold's chevron before the number, so a closed packet reads as one that opens. */
+	.results :global(.packet > summary .no) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.55rem;
+	}
+	.results :global(.packet > summary .no::before) {
+		content: '';
+		flex: none;
+		width: 0.35rem;
+		height: 0.35rem;
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		transform: rotate(-45deg);
+		transition: transform 0.15s;
+	}
+	.results :global(.packet[open] > summary .no::before) {
+		transform: rotate(45deg);
+	}
+	.results :global(summary .what) {
+		display: grid;
+		gap: 0.1rem;
+		min-width: 0;
+	}
+	.results :global(.badge .sr-only) {
+		white-space: nowrap;
+	}
+	.results :global(.flow) {
+		font-family: var(--font-mono);
+		font-size: 0.92rem;
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.info) {
+		color: var(--muted);
+		font-size: 0.9rem;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.body) {
+		padding: 0.25rem 0 2rem 3.35rem;
+	}
+	.results :global(.path) {
+		margin: 0 0 1rem;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+	}
+	.results :global(.body > .note) {
+		margin-bottom: 0.5rem;
+	}
+	.results :global(.layer) {
+		margin-top: 1.75rem;
+	}
+	.results :global(.layer h4) {
+		margin: 0 0 0.5rem;
+		font-size: 1rem;
+		font-weight: 500;
+	}
+	/* A layer's name marks its bytes in the dump: a button that reads as the heading it is. */
+	.results :global(.pick-bytes) {
+		padding: 0.15rem 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		text-decoration: underline dotted;
+		text-decoration-color: var(--field-edge);
+		text-underline-offset: 0.25em;
+	}
+	.results :global(.pick-bytes:hover),
+	.results :global(.pick-bytes[aria-pressed='true']) {
+		color: var(--accent);
+		text-decoration-color: currentColor;
+	}
+	/* What each field is for, under its value, when asked for. */
+	.results :global(.layer .what) {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--muted);
+		font-family: var(--font-sans);
+		font-size: 0.86rem;
+	}
+	.results:not(.notes) :global(.layer .what) {
+		display: none;
+	}
+	.results :global(.range) {
+		margin-left: 0.75rem;
+		color: var(--faint);
+		font-size: 0.8rem;
+		font-weight: 400;
+		letter-spacing: 0;
+	}
+	.results :global(.facts) {
+		grid-template-columns: 11rem 1fr;
+	}
+	.results :global(.facts > dt),
+	.results :global(.facts > dd) {
+		padding: 0.4rem 0;
+	}
+	.results :global(.facts > dd) {
+		font-size: 0.9rem;
+	}
+	.results :global(.meaning) {
+		margin-left: 0.9rem;
+		color: var(--muted);
+		font-family: var(--font-sans);
+		font-size: 0.85rem;
+	}
+	.results :global(.value.warn .meaning) {
+		color: var(--bad);
+	}
+	.results :global(.dump) {
+		margin: 0;
+		padding: 0.8rem 1rem;
+		font-size: 0.8rem;
+		line-height: 1.7;
+	}
+	.results :global(.off) {
+		color: var(--faint);
+	}
+	.results :global(.b) {
+		padding: 0.15rem 0.5ch;
+		background: var(--code-bg);
+	}
+	/* Neutral: the accent is kept for the layer that is marked. */
+	.results :global(.b.alt) {
+		background: color-mix(in srgb, var(--text) 9%, var(--code-bg));
+	}
+	.results :global(.b.gap) {
+		margin-left: 1ch;
+	}
+	.results :global(.b.t) {
+		padding: 0.15rem 0;
+	}
+	.results :global(.b.hot) {
+		background: var(--accent);
+		color: var(--bg);
+	}
+
+	.results :global(.head-row) {
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1.25rem;
+	}
+	.results :global(.head-row h2) {
+		margin: 0;
+	}
+	.results :global(.head-row .views) {
+		margin-right: auto;
+	}
+	.results :global(.head-row .actions) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 1.25rem;
+	}
+	/* Under the header row: the field notes switch (Fields only). */
+	.results :global(.sub-row) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.25rem 1.25rem;
+		margin-top: 0.5rem;
+	}
+	.results :global(.sub-row:not(:has(> :not([hidden])))) {
+		display: none;
+	}
+	.results :global(.notes-toggle) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding-block: 0.2rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+		cursor: pointer;
+	}
+	/* Copy: a layer's hex beside its name, a value's beside it while pointed at or focused. */
+	.results :global(.layer h4 .copy) {
+		margin-left: 0.75rem;
+		font-size: 0.8rem;
+		font-weight: 400;
+	}
+	.results :global(.layer dd .copy) {
+		margin-left: 0.75rem;
+		font-family: var(--font-sans);
+		font-size: 0.8rem;
+		opacity: 0;
+	}
+	.results :global(.layer dd:hover .copy),
+	.results :global(.layer dd .copy:focus-visible) {
+		opacity: 1;
+	}
+	.results :global(.told) {
+		margin-top: 0.4rem;
+	}
+	.results :global(.told:empty) {
+		display: none;
+	}
+	.results :global(.packets) {
+		margin-top: 0.75rem;
+	}
+	.results :global(.look) {
+		margin-bottom: 1.5rem;
+	}
+
+	/* Explain: the map, its key, and the sentences. */
+	.results :global(.map) {
+		margin-top: 0.25rem;
+		background: var(--bg);
+	}
+	/* The map stays in view while its sentences scroll under it, when it takes at most 60% of
+	   the window's height (`fitMap` in the script), so the sentences keep room. */
+	.results :global(.map.sticks) {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding-bottom: 0.5rem;
+		border-bottom: 1px solid var(--rule);
+		/* Covers the sentences' tint, which reaches half a rem past the column on each side,
+		   and its focus ring. */
+		box-shadow:
+			-0.75rem 0 0 var(--bg),
+			0.75rem 0 0 var(--bg);
+	}
+	/* Which packet the map is, only while it stays at the top. */
+	.results :global(.map-who) {
+		display: none;
+		margin: 0;
+		padding-top: 0.4rem;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+	}
+	.results :global(.map.stuck .map-who) {
+		display: block;
+	}
+	/* The chosen sentence's bytes and words, one line, with Clear when it is marked. */
+	.results :global(.map-caption) {
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+		min-height: 1.75rem;
+		font-size: 0.85rem;
+	}
+	.results :global(.map-caption .quiet) {
+		color: var(--faint);
+	}
+	/* Only the bytes: the sentence is right below, marked, and the field is named on the map. */
+	.results :global(.map-caption .bytes) {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.results :global(.map-caption .where) {
+		color: var(--muted);
+	}
+	.results :global(.map-caption .reads) {
+		color: var(--muted);
+	}
+	/* A bit reading can take two lines (three on a phone): a packet that has one keeps that room
+	   whether or not a sentence is marked, so marking one never moves the sentences under the
+	   pointer. */
+	.results :global(.map-caption.long) {
+		min-height: 3.2rem;
+	}
+	.results :global(.map-caption.long .bytes) {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		white-space: normal;
+	}
+	.results :global(.map-caption .bits) {
+		color: var(--text);
+	}
+	/* The bits of the field the sentence is about. */
+	.results :global(.map-caption .bits.on) {
+		color: var(--accent);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.results :global(.map-caption code) {
+		font-size: 0.8rem;
+		background: none;
+		padding: 0;
+	}
+	.results :global(.map-caption .link-btn) {
+		flex: none;
+		font-size: 0.85rem;
+	}
+	.results :global(.map svg) {
+		display: block;
+		overflow: visible;
+	}
+	.results :global(.map .row) {
+		cursor: pointer;
+	}
+	/* The request's map beside a reply's leads to no sentence. */
+	.results :global(.map .row.still),
+	.results :global(.map .byte-track.still) {
+		cursor: default;
+	}
+	.results :global(.map .byte-track) {
+		cursor: pointer;
+		fill: var(--code-bg);
+		stroke: var(--field-edge);
+		stroke-width: 1;
+	}
+	/* The bar's break where data is drawn shorter: a gap in the page's colour between two slants. */
+	.results :global(.map .break-gap) {
+		fill: var(--bg);
+	}
+	.results :global(.map .break) {
+		fill: none;
+		stroke: var(--field-edge);
+		stroke-width: 1;
+	}
+	/* What a length counts past the end of the capture, drawn on past the bar. */
+	.results :global(.map .beyond) {
+		stroke-dasharray: 3 2;
+	}
+	/* Over a reply's map and its request's, which packet each is. */
+	.results :global(.map .map-name) {
+		fill: var(--muted);
+		font-family: var(--font-sans);
+		font-size: 12px;
+	}
+	.results :global(.map .tick) {
+		stroke: var(--field-edge);
+		stroke-width: 1;
+	}
+	/* The edge keeps 3:1, as a row's extent is what it shows. */
+	.results :global(.map .head) {
+		fill: color-mix(in srgb, var(--text) 9%, var(--bg));
+		stroke: var(--field-edge);
+		stroke-width: 1;
+	}
+	.results :global(.map .inner .head) {
+		fill: color-mix(in srgb, var(--text) 20%, var(--bg));
+	}
+	.results :global(.map .quoted .head) {
+		fill: var(--bg);
+		stroke: var(--muted);
+		stroke-dasharray: 3 2;
+	}
+	.results :global(.map .on .head) {
+		stroke: var(--accent);
+		stroke-width: 1.5;
+		stroke-dasharray: none;
+	}
+	/* The line for what a header carries: heavier than a hairline, so the rows read as nested
+	   rather than as boxes on a ruler. */
+	.results :global(.map .carry) {
+		stroke: var(--muted);
+		stroke-width: 1.5;
+	}
+	.results :global(.map .offset),
+	.results :global(.map .carries),
+	.results :global(.map .arc-label),
+	.results :global(.map .span-size),
+	.results :global(.map .field-label) {
+		font-family: var(--font-sans);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		paint-order: stroke;
+		stroke: var(--bg);
+		stroke-width: 3px;
+		stroke-linejoin: round;
+	}
+	.results :global(.map .offset),
+	.results :global(.map .carries) {
+		fill: var(--muted);
+	}
+	/* Named like the idle arcs they sit on: faint, which keeps 4.5:1 as text. */
+	.results :global(.map .arc-label) {
+		fill: var(--faint);
+	}
+	.results :global(.map .span-size),
+	.results :global(.map .field-label) {
+		fill: var(--accent);
+	}
+	/* A checksum the decoder found wrong. */
+	.results :global(.map .field-label.warn) {
+		fill: var(--warn);
+	}
+	.results :global(.map .name) {
+		fill: var(--text);
+		font-family: var(--font-sans);
+		font-size: 12px;
+	}
+	/* A name over the marked field keeps its contrast. */
+	.results :global(.map .name) {
+		paint-order: stroke;
+		stroke: color-mix(in srgb, var(--text) 9%, var(--bg));
+		stroke-width: 3px;
+		stroke-linejoin: round;
+	}
+	.results :global(.map .inner .name) {
+		stroke: color-mix(in srgb, var(--text) 20%, var(--bg));
+	}
+	.results :global(.map .name.out) {
+		stroke: var(--bg);
+	}
+	.results :global(.map .from) {
+		fill: var(--accent);
+	}
+	/* The part of a name over the marked field, in the page's color on the accent. */
+	.results :global(.map .name.over) {
+		fill: var(--bg);
+		stroke: none;
+	}
+	.results :global(.map .to) {
+		fill: color-mix(in srgb, var(--accent) 35%, transparent);
+	}
+	.results :global(.map .arc) {
+		fill: none;
+		stroke: var(--accent);
+		stroke-width: 1.5;
+	}
+	.results :global(.map .arc.idle) {
+		stroke: var(--faint);
+		stroke-width: 1;
+	}
+	.results :global(.map .arc-hit) {
+		fill: none;
+		stroke: transparent;
+		stroke-width: 8;
+		pointer-events: stroke;
+	}
+	.results :global(.map-key) {
+		margin: 0.5rem 0 1.25rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	/* The legend above the packets: a drawn sample of each mark, then how to use the map. */
+	.results :global(.map-legend) {
+		max-width: 38em;
+		margin-top: 1rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.results :global(.map-legend ul) {
+		display: grid;
+		gap: 0.2rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.results :global(.map-legend li) {
+		display: flex;
+		align-items: baseline;
+		gap: 0.6rem;
+	}
+	.results :global(.map-legend b) {
+		color: var(--text);
+		font-weight: 500;
+	}
+	.results :global(.map-legend p) {
+		margin: 0.5rem 0 0;
+	}
+	.results :global(.map-legend .swatch) {
+		flex: none;
+		align-self: flex-start;
+		width: 32px;
+		height: 14px;
+		margin-top: 0.2em;
+		overflow: visible;
+	}
+	.results :global(.map-legend .byte-track) {
+		fill: var(--code-bg);
+		stroke: var(--field-edge);
+	}
+	.results :global(.map-legend .tick) {
+		stroke: var(--field-edge);
+	}
+	.results :global(.map-legend .head) {
+		fill: color-mix(in srgb, var(--text) 9%, var(--bg));
+		stroke: var(--field-edge);
+	}
+	.results :global(.map-legend .carry) {
+		stroke: var(--muted);
+		stroke-width: 1.5;
+	}
+	.results :global(.map-legend .arc) {
+		fill: none;
+		stroke: var(--accent);
+		stroke-width: 1.5;
+	}
+	.results :global(.links .group) {
+		margin-top: 1.25rem;
+	}
+	.results :global(.links h4) {
+		margin: 0 0 0.25rem;
+		font-size: 1rem;
+		font-weight: 500;
+	}
+	.results :global(.links ul) {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.results :global(.links li) {
+		max-width: 38em;
+		margin: 0 -0.5rem;
+		padding: 0.35rem 0.5rem;
+		border-radius: 4px;
+		font-size: 0.92rem;
+		text-wrap: pretty;
+		cursor: pointer;
+		/* Brought into view below the map that stays at the top, not under it. */
+		scroll-margin-top: var(--map-h, 0);
+	}
+	.results :global(.links li.on) {
+		background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+	}
+	/* Drawn inside the tint, so the focus ring never shows beside the map as it slides under. */
+	.results :global(.links li:focus-visible) {
+		outline-offset: -2px;
+	}
+	.results :global(.links li.warn) {
+		color: var(--warn);
+	}
+	.results :global(.links .every) {
+		margin-top: 0.35rem;
+		font-size: 0.92rem;
+	}
+	/* A reply's headers that read as in its request: one line, after what is new. */
+	.results :global(.links .same) {
+		margin-top: 1.5rem;
+		font-size: 0.92rem;
+	}
+	/* Its names can wrap: the chevron stays level with the first line. */
+	.results :global(.links .same > summary) {
+		align-items: baseline;
+	}
+	.results :global(.links .same > summary::before) {
+		flex: none;
+		align-self: flex-start;
+		margin-top: 0.45em;
+	}
+	/* The shared fold's chevron, without its frame, so it stays quiet under the sentences. */
+	.results :global(.links .same > summary),
+	.results :global(.links .every summary) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.2rem 0;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.results :global(.links .same > summary::before),
+	.results :global(.links .every summary::before) {
+		content: '';
+		width: 0.35rem;
+		height: 0.35rem;
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		transform: rotate(-45deg);
+		transition: transform 0.15s;
+	}
+	.results :global(.links .same[open] > summary::before),
+	.results :global(.links .every[open] summary::before) {
+		transform: rotate(45deg);
+	}
+	.results :global(.links .same > summary:hover),
+	.results :global(.links .every summary:hover) {
+		color: var(--text);
+	}
+	.results :global(.links .every dl) {
+		display: grid;
+		grid-template-columns: minmax(7rem, max-content) 1fr;
+		gap: 0.15rem 1rem;
+		margin: 0.35rem 0 0.5rem;
+	}
+	.results :global(.links .every dt) {
+		color: var(--muted);
+	}
+	.results :global(.links .every dd) {
+		margin: 0;
+	}
+	.results :global(.links .every .what) {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+
+	@media (max-width: 560px) {
+		.results :global(.map-caption.long) {
+			min-height: 4.5rem;
+		}
+		.results :global(.map-caption.long .bytes) {
+			-webkit-line-clamp: 3;
+		}
+		.results :global(.body) {
+			padding-left: 0;
+		}
+		.results :global(.facts) {
+			grid-template-columns: 1fr;
+		}
+		.results :global(.facts > dt) {
+			padding-bottom: 0;
+		}
+		.results :global(.facts > dd) {
+			padding-top: 0.1rem;
+		}
+		.results :global(.meaning) {
+			display: block;
+			margin-left: 0;
+		}
+	}
+
+	/* The display filter, above the packets. */
+	.filter-field {
+		display: grid;
+		gap: 0.35rem;
+		margin: 1.25rem 0 1rem;
+	}
+	.filter-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.25rem 1rem;
+	}
+	.filter-head label {
+		font-size: 0.88rem;
+		font-weight: 500;
+	}
+	.filter-head small {
+		color: var(--faint);
+		font-size: 0.8rem;
+		font-weight: 400;
+	}
+	.filter-head a {
+		padding-block: 0.25rem;
+		font-size: 0.85rem;
+	}
+	#filter {
+		font-size: 0.9rem;
+	}
+	#filter-reading:empty {
+		display: none;
+	}
+	.filter-notes {
+		max-width: 38em;
+		margin: 0;
+		padding-left: 1.1rem;
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.filter-notes li + li {
+		margin-top: 0.2rem;
+	}
+	.filter-count {
+		margin: 0.25rem 0 0;
+		font-size: 0.92rem;
+	}
+	.filter-fields {
+		display: grid;
+		grid-template-columns: 5rem 1fr;
+		gap: 0.3rem 1rem;
+		margin: 0;
+	}
+	.filter-fields dt {
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+	}
+	.filter-fields dd {
+		margin: 0;
+		line-height: 1.7;
+	}
+	.results :global(.since) {
+		margin-top: 0.5rem;
+	}
+	/* The time over the size, at the end of each row. */
+	.results :global(.side) {
+		display: grid;
+		justify-items: end;
+		gap: 0.1rem;
+	}
+	.results :global(.time) {
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.8rem;
+		white-space: nowrap;
+	}
+	.results :global(.related),
+	.results :global(.why) {
+		color: var(--muted);
+		font-size: 0.85rem;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.handoff) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin: 0 0 0.75rem;
+		font-size: 0.88rem;
+	}
+	.results :global(.handoff > a) {
+		padding: 0.25rem 0;
+	}
+	.results :global(.handoff-note) {
+		margin: -0.5rem 0 0.75rem;
+	}
+	/* In Explain, after the sentences, set apart from the last of them. */
+	.results :global(.handoff-after) {
+		margin-top: 1.75rem;
+	}
+	.filter-flows {
+		margin: 0.25rem 0 0;
+		padding-left: 1.2rem;
+		font-size: 0.9rem;
+	}
+	.filter-words,
+	.filter-ref {
+		margin: 0.4rem 0 0;
+		font-size: 0.88rem;
+	}
+	/* Not a packet row: drawn like the "Every field" fold, with its chevron. The reference sits
+	   right under the filter, so the visitor never leaves it to look a field up. */
+	.filter-words summary,
+	.filter-ref summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.25rem 0;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.filter-words summary::before,
+	.filter-ref summary::before {
+		content: '';
+		flex: none;
+		width: 0.35rem;
+		height: 0.35rem;
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		transform: rotate(-45deg);
+		transition: transform 0.15s;
+	}
+	.filter-words[open] summary::before,
+	.filter-ref[open] summary::before {
+		transform: rotate(45deg);
+	}
+	.filter-words summary:hover,
+	.filter-ref summary:hover {
+		color: var(--text);
+	}
+	.filter-words p {
+		margin: 0.3rem 0 0;
+	}
+	.filter-ref .ref-body {
+		margin: 0.25rem 0 0.75rem;
+		padding-left: 0.85rem;
+	}
+	.filter-ref .ref-body h3:first-of-type {
+		margin-top: 0.75rem;
+	}
+	.filter-capture {
+		margin: 0.4rem 0 0;
+		font-size: 0.88rem;
+	}
+	.results :global(.jumps) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 1.25rem;
+		margin: 0 0 0.75rem;
+		font-size: 0.88rem;
+	}
+	/* A jump within the list reads as the link it is, like the hand-offs to the other tools. */
+	.results :global(.jumps .link-btn),
+	.results :global(.mirrors h4 .link-btn) {
+		color: var(--text);
+		font-size: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.2em;
+	}
+	.results :global(.jumps .link-btn:hover),
+	.results :global(.mirrors h4 .link-btn:hover) {
+		color: var(--accent);
+	}
+	/* What the display filter matched, in Fields. 10% of the accent keeps muted text at 4.5:1. */
+	.results :global(.matched) {
+		background: color-mix(in srgb, var(--accent) 10%, transparent);
+	}
+	/* The tint reaches a little past the text on each side, without the two cells overlapping. */
+	.results :global(.facts > dt.matched) {
+		margin-left: -0.4rem;
+		padding-left: 0.4rem;
+	}
+	.results :global(.facts > dd.matched) {
+		margin-right: -0.4rem;
+		padding-right: 0.4rem;
+	}
+</style>

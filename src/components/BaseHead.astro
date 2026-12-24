@@ -1,0 +1,100 @@
+---
+// Import the global.css file here so that it is included on
+// all pages through the use of the <BaseHead /> component.
+import '../styles/global.css';
+import { Font } from 'astro:assets';
+import { SITE_NAME } from '../consts';
+import { SITE_ALT } from '../lib/og';
+import { homeData, jsonLd } from '../lib/structured';
+
+interface Props {
+	title: string;
+	description: string;
+	// A Content-Security-Policy for this page, e.g. LOCAL_ONLY_CSP for tools that run in the browser.
+	csp?: string;
+	// Structured data (src/lib/structured.ts); the home page gets the site and its author.
+	structured?: Record<string, unknown>;
+	// The preview image for shared links, 1200 × 630 (tools get their own, src/lib/og.ts).
+	image?: { path: string; alt: string };
+	// Kept out of search results: no canonical URL, and robots noindex (the 404 page, a sent form).
+	noindex?: boolean;
+}
+
+const canonicalURL = new URL(Astro.url.pathname, Astro.site);
+
+const { title, description } = Astro.props;
+// In `astro dev` only, the live picker of a design tool loads its script from a helper on
+// localhost:8400 and talks to it. Builds (and so dist/_headers) never carry this.
+const LIVE_HELPER = 'http://localhost:8400';
+const csp =
+	import.meta.env.DEV && Astro.props.csp
+		? Astro.props.csp
+				.replace("script-src 'self'", `script-src 'self' ${LIVE_HELPER}`)
+				.replace("connect-src 'self'", `connect-src 'self' ${LIVE_HELPER}`)
+		: Astro.props.csp;
+const image = Astro.props.image ?? { path: '/og.png', alt: SITE_ALT };
+const imageURL = new URL(image.path, Astro.site);
+const structured = Astro.props.structured ?? (Astro.url.pathname === '/' ? homeData(Astro.site!) : null);
+const structuredJson = structured && jsonLd(structured);
+---
+
+<!-- Global Metadata -->
+<meta charset="utf-8" />
+<!-- First, so the policy covers everything the page loads after it. -->
+{csp && <meta http-equiv="Content-Security-Policy" content={csp} />}
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<!-- iOS zooms the page when a field with text under 16px gets focus (the code boxes are smaller,
+     to fit a config's lines), and the page stays zoomed. maximum-scale=1 stops that zoom, and iOS
+     ignores it for pinch zoom (since iOS 10), so people can still zoom. Elsewhere it would block
+     zoom (WCAG 1.4.4), so it is set on iOS only. -->
+<script is:inline>
+	if (/iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+		document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width,initial-scale=1,maximum-scale=1');
+</script>
+<meta name="color-scheme" content="light dark" />
+<!-- Apply a saved theme choice before first paint so the page doesn't flash. -->
+<script is:inline>
+	try {
+		const theme = localStorage.getItem('theme');
+		if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+	} catch {}
+</script>
+<!-- Icons rendered from favicon.svg by `npm run icons`. No SVG icon is offered: Firefox takes an
+     SVG over every other icon and draws it at 16px blurred, where the .ico's 16px image is drawn
+     pixel by pixel (Chrome took the .ico already; both checked 2026-12-09). The icon sits on its
+     own dark tile, so it needs no dark-mode version. -->
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="sitemap" href="/sitemap-index.xml" />
+<meta name="generator" content={Astro.generator} />
+
+<!-- Only the upright sans is preloaded: italic (44 KB) appears on two tool pages, which fetch it
+     when they show it. -->
+<Font cssVariable="--font-sans" preload={[{ style: 'normal' }]} />
+<Font cssVariable="--font-mono" preload />
+
+<!-- Canonical URL -->
+{!Astro.props.noindex && <link rel="canonical" href={canonicalURL} />}
+{Astro.props.noindex && <meta name="robots" content="noindex" />}
+
+<!-- Primary Meta Tags -->
+<title>{title}</title>
+<meta name="description" content={description} />
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content={SITE_NAME} />
+<meta property="og:url" content={canonicalURL} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:image" content={imageURL} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={image.alt} />
+
+<!-- Twitter -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content={imageURL} />
+
+{structuredJson && <script type="application/ld+json" is:inline set:html={structuredJson} />}

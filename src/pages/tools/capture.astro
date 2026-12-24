@@ -1,0 +1,566 @@
+---
+import Tool from '../../layouts/Tool.astro';
+import { DEFAULTS } from '../../lib/capture/build';
+import { EXAMPLES } from '../../lib/capture/state';
+
+// The output tabs; each name is the platform's name in the engine's output.
+const PLATFORMS = [
+	{ id: 'ios', name: 'Cisco IOS-XE' },
+	{ id: 'nxos', name: 'Cisco NX-OS' },
+	{ id: 'linux', name: 'Linux tcpdump' },
+	{ id: 'wireshark', name: 'Wireshark' },
+];
+---
+
+<Tool
+	title="Packet capture builder"
+	description="Describe the traffic once and get Cisco IOS-XE EPC, NX-OS ethanalyzer and tcpdump commands with the matching Wireshark filter, for IPv4 and IPv6."
+>
+	<p class="lead">
+		Describe the traffic you want to see, and get the whole capture procedure for Cisco IOS-XE,
+		NX-OS and tcpdump on Linux, with the Wireshark filter for reading the file. Every one matches
+		the same packets, in both directions, for IPv4 and IPv6.
+	</p>
+
+	<div class="form">
+		<p class="examples" id="examples">
+			<span class="muted">Try an example:</span>
+			{
+				EXAMPLES.map((e) => (
+					<>
+						<button type="button" class="link-btn" data-example={e.id} title={e.about}>
+							{e.label}
+						</button>
+					</>
+				))
+			}
+		</p>
+
+		<fieldset class="group">
+			<legend>Traffic</legend>
+			<div id="flows"></div>
+			<button class="btn-quiet" type="button" id="add">Add a flow</button>
+		</fieldset>
+
+		<fieldset class="group">
+			<legend>Capture</legend>
+			<div class="fields">
+				<label class="field">
+					<span>Capture name <small>up to 8 characters</small></span>
+					<input name="n" value={DEFAULTS.name} maxlength="8" class="narrow" spellcheck="false" autocapitalize="off" autocomplete="off" />
+				</label>
+				<label class="field">
+					<span>Stop after <small>seconds</small></span>
+					<input name="sec" type="number" min="1" max="1000000" value={DEFAULTS.seconds} class="narrow" />
+				</label>
+				<label class="field">
+					<span>Or after <small>packets</small></span>
+					<input name="pkts" type="number" min="1" class="narrow" placeholder="No limit" />
+				</label>
+			</div>
+		</fieldset>
+	</div>
+
+	<div class="results">
+		<section class="config" id="commands" aria-labelledby="commands-title">
+			<h2 id="commands-title">Commands</h2>
+			<div id="errors" aria-live="polite"></div>
+			<p class="sr-only" id="status" role="status"></p>
+			<div class="chips" role="tablist" aria-label="Platform">
+				{
+					PLATFORMS.map((p, i) => (
+						<button
+							type="button"
+							role="tab"
+							class="chip"
+							id={`tab-${p.id}`}
+							data-platform={p.name}
+							aria-controls={`panel-${p.id}`}
+							aria-selected={i === 0 ? 'true' : 'false'}
+							tabindex={i === 0 ? 0 : -1}
+						>
+							{p.name}
+						</button>
+					))
+				}
+			</div>
+
+			<div class="panel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" data-platform="Cisco IOS-XE">
+				<div class="fields">
+					<label class="field">
+						<span>Capture on</span>
+						<select name="at">
+							<option value="">An interface</option>
+							<option value="cp">Traffic to or from the device</option>
+						</select>
+					</label>
+					<label class="field" id="ios-interface">
+						<span>Interface</span>
+						<input name="if" value={DEFAULTS.iosInterface} spellcheck="false" autocapitalize="off" autocomplete="off" />
+					</label>
+					<label class="field">
+						<span>Buffer <small>MB, 1 to 100</small></span>
+						<input name="buf" type="number" min="1" max="100" value={DEFAULTS.bufferMb} class="narrow" />
+					</label>
+					<label class="field">
+						<span>Save the file to</span>
+						<input name="to" value={DEFAULTS.iosExport} class="narrow" spellcheck="false" autocapitalize="off" autocomplete="off" />
+					</label>
+					<label class="check"><input type="checkbox" name="circ" /> Circular buffer</label>
+				</div>
+				<div class="config-body"></div>
+			</div>
+
+			<div class="panel" role="tabpanel" id="panel-nxos" aria-labelledby="tab-nxos" data-platform="Cisco NX-OS" hidden>
+				<div class="fields">
+					<label class="field">
+						<span>Interface <small>for traffic through the switch</small></span>
+						<input name="nif" value={DEFAULTS.nxosInterface} spellcheck="false" autocapitalize="off" autocomplete="off" />
+					</label>
+				</div>
+				<p class="hint" id="nxos-time" hidden>
+					The time limit is not used here: ethanalyzer stops at the packet limit or with Ctrl+C.
+				</p>
+				<div class="config-body"></div>
+			</div>
+
+			<div class="panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" data-platform="Linux tcpdump" hidden>
+				<div class="fields">
+					<label class="field">
+						<span>Interface</span>
+						<input name="lif" value={DEFAULTS.linuxInterface} class="narrow" spellcheck="false" autocapitalize="off" autocomplete="off" />
+					</label>
+				</div>
+				<div class="config-body"></div>
+			</div>
+
+			<div class="panel" role="tabpanel" id="panel-wireshark" aria-labelledby="tab-wireshark" data-platform="Wireshark" hidden>
+				<div class="config-body"></div>
+			</div>
+		</section>
+	</div>
+
+	<section class="section about">
+		<div class="section-head">
+			<h2 id="what-to-know">What to know</h2>
+		</div>
+		<p>
+			An end is an address, a prefix such as 192.0.2.0/24 or 2001:db8::/48, or “any”. Ports are
+			for TCP and UDP: one port, several with commas between them, or a range such as 1024-65535.
+			A flow with “any” at both ends is captured for IPv4 and IPv6.
+		</p>
+		<p>
+			The filters are written out in full, one part for each direction, so that they match
+			exactly what you described. A shorter filter such as “host A and host B and port 443” also
+			matches traffic from port 443 of the client, which you did not ask for. Each output is
+			tested against the same packets, at every edge of every prefix and port range.
+		</p>
+		<p>
+			The Cisco commands follow Cisco’s documentation: Embedded Packet Capture for IOS-XE,
+			on an interface or on the control plane (the traffic to and from the device itself), and
+			ethanalyzer and SPAN to the CPU for NX-OS. I have not tried them on a device, and notes
+			under the commands say where the documentation leaves a question open. A capture uses the
+			device’s memory and CPU, and its access list or monitor session is a configuration change,
+			so run it as you would any other change. The last block removes everything again.
+		</p>
+		<p>
+			On NX-OS, ethanalyzer sees only packets to or from the switch itself. For traffic through
+			the switch, the output copies a port to the CPU and filters the copies there. What Cisco
+			does not document, such as a filter on that session for IPv6 or saving a filtered capture
+			to a file, is not offered.
+		</p>
+		<p>
+			To read the result without Wireshark, the <a href="/tools/packet/">packet decoder</a> opens
+			the capture file or a hex dump of it.
+		</p>
+	</section>
+
+	<p class="source">
+		The commands are written in your browser and nothing is sent anywhere. The flows and settings
+		are kept in the address bar, so that a result can be bookmarked or shared: a link you share
+		shows the addresses you typed.
+	</p>
+</Tool>
+
+<script>
+	import { type CaptureSettings, type FlowInput, type PlatformOutput, type Protocol, buildCapture } from '../../lib/capture/build';
+	import { EXAMPLES, MAX_FLOWS, decodeFlows, encodeFlows } from '../../lib/capture/state';
+	import { $, make, makeButton, newTabLink, outputBlock, params, setParams, wireTabs } from '../../lib/dom';
+	import { formState } from '../../lib/form-state';
+	import { statusLine } from '../../lib/outcome';
+
+	const form = $('.form');
+	const commands = $('#commands');
+	const flowList = $('#flows');
+	const addButton = $<HTMLButtonElement>('#add');
+	const errorList = $('#errors');
+	const nxosTime = $('#nxos-time');
+	const say = statusLine();
+	// The capture settings are in the form; each platform's own settings are in its tab.
+	const inputs = formState(document.querySelectorAll<HTMLInputElement>('.form [name], #commands [name]'), { trim: true });
+	const { get, set } = inputs;
+	const iosInterface = $('#ios-interface');
+	const DEFAULT_FLOWS = encodeFlows(EXAMPLES[0].settings.flows);
+
+	// --- The flows, one row each
+
+	const PROTOCOLS: [Protocol, string][] = [
+		['tcp', 'TCP'],
+		['udp', 'UDP'],
+		['icmp', 'ICMP'],
+		['ip', 'Any IP'],
+	];
+
+	function field<T extends HTMLElement>(label: string, control: T, key = '') {
+		const span = make('span', '', label);
+		if (key) span.dataset.label = key;
+		return make('label', 'field', span, control);
+	}
+
+	// Both ways, the ends are equal; one way, the first is where the packets come from.
+	const END_LABELS = { both: ['One end', 'Other end'], oneWay: ['From', 'To'] };
+
+	function textInput(key: string, text: string, placeholder: string, className = '') {
+		const input = make('input', className);
+		input.dataset.key = key;
+		input.value = text;
+		input.placeholder = placeholder;
+		input.spellcheck = false;
+		input.autocapitalize = 'off';
+		input.autocomplete = 'off';
+		return input;
+	}
+
+	function select(key: string, options: [string, string][], chosen: string) {
+		const el = make('select');
+		el.dataset.key = key;
+		for (const [v, text] of options) {
+			const option = make('option', '', text);
+			option.value = v;
+			el.append(option);
+		}
+		el.value = chosen;
+		return el;
+	}
+
+	function addRow(flow: FlowInput) {
+		const remove = makeButton('btn-quiet', 'Remove');
+		remove.dataset.remove = '';
+		const [aLabel, bLabel] = flow.oneWay ? END_LABELS.oneWay : END_LABELS.both;
+		flowList.append(
+			make(
+				'div',
+				'flow',
+				make(
+					'div',
+					'flow-top',
+					field('Protocol', select('protocol', PROTOCOLS, flow.protocol)),
+					field(
+						'Direction',
+						select(
+							'oneWay',
+							[
+								['', 'Both ways'],
+								['1', 'One way'],
+							],
+							flow.oneWay ? '1' : '',
+						),
+					),
+					remove,
+				),
+				field(aLabel, textInput('a', flow.a.address === 'any' ? '' : flow.a.address, 'any'), 'a'),
+				field('Ports', textInput('aPorts', flow.a.ports ?? '', 'any')),
+				field(bLabel, textInput('b', flow.b.address === 'any' ? '' : flow.b.address, 'any'), 'b'),
+				field('Ports', textInput('bPorts', flow.b.ports ?? '', 'any')),
+			),
+		);
+	}
+
+	function readFlows(): FlowInput[] {
+		return [...flowList.querySelectorAll<HTMLElement>('.flow')].map((row, index, rows) => {
+			const control = (key: string) => row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-key="${key}"]`)!;
+			const protocol = control('protocol').value as Protocol;
+			const ported = protocol === 'tcp' || protocol === 'udp';
+			for (const key of ['aPorts', 'bPorts']) {
+				const input = control(key) as HTMLInputElement;
+				input.disabled = !ported;
+				// A disabled field shows nothing, so it does not read as an empty one meaning "any".
+				input.placeholder = ported ? 'any' : '';
+			}
+			const oneWay = control('oneWay').value === '1';
+			const labels = oneWay ? END_LABELS.oneWay : END_LABELS.both;
+			row.querySelector('[data-label="a"]')!.textContent = labels[0];
+			row.querySelector('[data-label="b"]')!.textContent = labels[1];
+			row.querySelector<HTMLButtonElement>('[data-remove]')!.hidden = rows.length === 1;
+			row.setAttribute('aria-label', `Flow ${index + 1}`);
+			row.setAttribute('role', 'group');
+			return {
+				protocol,
+				a: { address: control('a').value, ports: ported ? control('aPorts').value : '' },
+				b: { address: control('b').value, ports: ported ? control('bPorts').value : '' },
+				oneWay,
+			};
+		});
+	}
+
+	function setFlows(flows: FlowInput[]) {
+		flowList.replaceChildren();
+		for (const flow of flows) addRow(flow);
+	}
+
+	// --- The result
+
+	// The settings' fields in the form, by the names the engine reports them wrong under.
+	const FIELDS: [name: string, field: string][] = [
+		['n', 'name'],
+		['sec', 'seconds'],
+		['pkts', 'packets'],
+		['buf', 'bufferMb'],
+		['if', 'iosInterface'],
+		['to', 'iosExport'],
+		['nif', 'nxosInterface'],
+		['lif', 'linuxInterface'],
+	];
+
+	const number = (text: string) => (text === '' ? null : Number(text));
+
+	function update() {
+		const flows = readFlows();
+		addButton.hidden = flows.length >= MAX_FLOWS;
+		const encoded = encodeFlows(flows);
+		setParams({
+			example: '',
+			f: encoded === DEFAULT_FLOWS ? '' : encoded,
+			...inputs.toParams(),
+		});
+		const settings: CaptureSettings = {
+			flows,
+			name: get('n'),
+			iosAttach: get('at') === 'cp' ? 'control-plane' : 'interface',
+			iosInterface: get('if'),
+			nxosInterface: get('nif'),
+			linuxInterface: get('lif'),
+			seconds: number(get('sec')),
+			packets: number(get('pkts')),
+			bufferMb: number(get('buf')) ?? Number.NaN,
+			circular: get('circ') === '1',
+			iosExport: get('to'),
+		};
+		const { errors, wrong, platforms } = buildCapture(settings);
+		nxosTime.hidden = settings.seconds === null;
+		iosInterface.hidden = settings.iosAttach === 'control-plane';
+		// Errors go above the tabs, so the settings in each tab stay there to be corrected.
+		errorList.replaceChildren(...errors.map((text) => make('p', 'note bad', text)));
+		const bad = new Set(wrong);
+		const mark = (input: Element, field: string) => (bad.has(field) ? input.setAttribute('aria-invalid', 'true') : input.removeAttribute('aria-invalid'));
+		for (const [name, field] of FIELDS) mark(document.querySelector(`[name="${name}"]`)!, field);
+		[...flowList.children].forEach((row, i) => row.querySelectorAll<HTMLInputElement>('input[data-key]').forEach((input) => mark(input, `${i}.${input.dataset.key}`)));
+		for (const panel of panels) {
+			const shown = platforms.find((p) => p.platform === panel.dataset.platform);
+			panel.querySelector('.config-body')!.replaceChildren(...(shown ? body(shown, errors.length ? '' : encoded) : []));
+		}
+		const end = (e: FlowInput['a']) => `${e.address.trim() || 'any'}${e.ports?.trim() ? ` port ${e.ports.trim()}` : ''}`;
+		say(errors.length ? '' : `Commands written for ${flows.map((f) => `${f.protocol === 'ip' ? 'any IP' : f.protocol.toUpperCase()} from ${end(f.a)} to ${end(f.b)}`).join('; ')}.`);
+		return errors;
+	}
+
+	function body(p: PlatformOutput, flows: string) {
+		return [
+			...p.blocks.flatMap((b) => outputBlock(b.title, b.text)),
+			...(p.platform === 'Wireshark' && flows ? [tryOn(flows)] : []),
+			...p.notes.map((text) => make('p', 'note', text)),
+		];
+	}
+
+	// The packet decoder, in a new tab, with this filter in its display filter box. The link
+	// carries the flows, as this page's own address does, and the decoder writes the filter.
+	function tryOn(flows: string) {
+		const a = newTabLink('Try this filter on a capture', `/tools/packet/?${new URLSearchParams({ f: flows })}`);
+		return make('p', 'try-on', a, ' in the packet decoder, which shows each packet it matches and in which header.');
+	}
+
+	// --- The platform tabs, with arrow keys between them
+
+	const tabs = [...commands.querySelectorAll<HTMLElement>('[role="tab"]')];
+	const panels = [...commands.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
+
+	const choose = wireTabs(tabs, (index) => {
+		for (const panel of panels) panel.hidden = panel.dataset.platform !== tabs[index].dataset.platform;
+	});
+
+	// A link may carry a setting the engine refuses; open the tab that holds it.
+	function showErrorTab(errors: string[]) {
+		const text = errors.join(' ');
+		const platform = /IOS-XE|buffer size/.test(text) ? 'Cisco IOS-XE' : /NX-OS/.test(text) ? 'Cisco NX-OS' : /Linux/.test(text) ? 'Linux tcpdump' : '';
+		const tab = tabs.find((t) => t.dataset.platform === platform);
+		if (tab) choose(tab);
+	}
+
+	// --- Events
+
+	function load(settings: CaptureSettings) {
+		setFlows(settings.flows);
+		set('n', settings.name);
+		set('sec', settings.seconds === null ? '' : String(settings.seconds));
+		set('pkts', settings.packets === null ? '' : String(settings.packets));
+		set('buf', String(settings.bufferMb));
+		set('circ', settings.circular ? '1' : '');
+		set('at', settings.iosAttach === 'control-plane' ? 'cp' : '');
+		set('if', settings.iosInterface);
+		set('to', settings.iosExport);
+		set('nif', settings.nxosInterface);
+		set('lif', settings.linuxInterface);
+		update();
+	}
+
+	$('#examples').addEventListener('click', (event) => {
+		const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-example]');
+		if (chip) load(EXAMPLES.find((e) => e.id === chip.dataset.example)!.settings);
+	});
+
+	addButton.addEventListener('click', () => {
+		addRow({ protocol: 'tcp', a: { address: '' }, b: { address: '' } });
+		update();
+		flowList.querySelector<HTMLElement>('.flow:last-child [data-key="a"]')?.focus();
+	});
+
+	flowList.addEventListener('click', (event) => {
+		const button = (event.target as HTMLElement).closest('[data-remove]');
+		if (!button) return;
+		button.closest('.flow')!.remove();
+		update();
+	});
+
+	form.addEventListener('input', update);
+	commands.addEventListener('input', update);
+
+	const p = params();
+	const linked = EXAMPLES.find((e) => e.id === p.get('example'));
+	if (linked) {
+		load(linked.settings);
+	} else {
+		const flows = decodeFlows(p.get('f') ?? '');
+		setFlows(flows.length ? flows : EXAMPLES[0].settings.flows);
+		inputs.fromParams(p);
+		showErrorTab(update());
+	}
+</script>
+
+<style>
+	.group {
+		display: grid;
+		gap: 0.6rem;
+		justify-items: start;
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+	/* The examples look like the site's links, so they are seen as something to click. */
+	.examples {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1rem;
+		align-items: baseline;
+		margin: 0;
+		color: var(--muted);
+	}
+	.examples .link-btn {
+		color: var(--text);
+		font-size: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
+	}
+	.examples .link-btn:hover {
+		color: var(--accent);
+		text-decoration-color: currentColor;
+	}
+	/* Reference text, at the size of the ACL analyzer's. */
+	.about p {
+		font-size: 0.92rem;
+	}
+	.fields .check {
+		padding-bottom: 0.55rem;
+	}
+	#flows {
+		display: grid;
+		gap: 0.9rem;
+		width: 100%;
+		container-type: inline-size;
+	}
+	/* A flow: protocol and direction above, then each end with its ports. On a phone the two
+	   ends are one above the other. One line per flow was tried and dropped (2026-11-16): in the
+	   page's 39rem the address fields were too narrow for an IPv6 prefix. */
+	#flows :global(.flow) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 6rem;
+		gap: 0.7rem 0.6rem;
+	}
+	@container (min-width: 34rem) {
+		#flows :global(.flow) {
+			grid-template-columns: minmax(0, 1fr) 5.5rem minmax(0, 1fr) 5.5rem;
+		}
+	}
+	#flows :global(.flow + .flow) {
+		padding-top: 0.9rem;
+		border-top: 1px solid var(--rule);
+	}
+	#flows :global(.flow-top) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem;
+		align-items: end;
+		grid-column: 1 / -1;
+	}
+	#flows :global(.flow input) {
+		width: 100%;
+		min-width: 0;
+	}
+	/* Ports do not apply to the protocol: an empty, shaded field rather than a faded "any". */
+	#flows :global(input:disabled) {
+		border-style: dashed;
+		background: var(--code-bg);
+		color: var(--faint);
+	}
+	#flows :global([data-remove]) {
+		margin: 0 0 0.2rem auto;
+	}
+
+	.config {
+		display: grid;
+		gap: 0.8rem;
+	}
+	.config h2 {
+		margin: 0;
+	}
+	#errors:empty {
+		display: none;
+	}
+	.panel {
+		display: grid;
+		gap: 1rem;
+		padding-top: 0.4rem;
+	}
+	.panel .hint {
+		min-height: 0;
+	}
+	.config-body {
+		display: grid;
+		gap: 0.4rem;
+	}
+	.config-body :global(pre) {
+		margin: 0 0 0.6rem;
+	}
+	.config-body :global(.try-on) {
+		margin: 0 0 0.6rem;
+		font-size: 0.9rem;
+	}
+	.config-body:empty {
+		display: none;
+	}
+	/* Text to read, not a table: a note under the commands keeps to about 80 characters a line. */
+	#commands :global(.note) {
+		max-width: 36rem;
+	}
+</style>

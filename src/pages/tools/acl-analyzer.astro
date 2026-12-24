@@ -1,0 +1,509 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="ACL and prefix-list analyzer"
+	tabTitle="Cisco ACL and prefix-list analyzer"
+	description="Find Cisco IOS-XE and NX-OS ACL and prefix-list lines that never match or can be removed, and test which line a packet or route meets. Runs in your browser."
+>
+	<p class="lead">
+		Paste access lists or prefix-lists from a Cisco IOS-XE or NX-OS configuration. Every line is
+		checked for whether it can ever match and whether it is needed, and you can test which line a
+		packet or a route meets.
+	</p>
+
+	<ConfigInput placeholder="Paste access lists or prefix-lists, or a whole configuration, or drop a file here" />
+	<p class="note handed" id="handed" hidden></p>
+
+	<details class="compare breakout" id="compare">
+		<summary>Compare with a new version</summary>
+		<p>
+			The box above holds the current version. Put the changed one here to see which traffic becomes
+			permitted or denied. Paste the object groups it uses too.
+		</p>
+		<div class="field">
+			<span class="side-head">
+				<label for="new-version">New version</label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="start-from">Copy the current version here</button>
+					<button class="link-btn" type="button" id="open-new">Open a file</button>
+				</span>
+			</span>
+			<textarea id="new-version" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the changed access lists, or drop a file here"></textarea>
+			<input type="file" id="file-new" hidden accept=".txt,.cfg,.conf,.log,text/*" />
+		</div>
+		<p class="sr-only" id="compared" role="status"></p>
+		<div id="comparison"></div>
+	</details>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>What it reads and how to read the findings</summary>
+		<div class="ref-body">
+			<h2 id="findings">Findings</h2>
+			<p>
+				<strong>Shadowed</strong>: the line never matches, because earlier lines take all of its
+				traffic, some of it with the opposite action. This is usually a mistake, such as a deny placed
+				after a broader permit.
+				<strong>Redundant</strong>: the line never matches, because earlier lines already do the
+				same with all of its traffic. <strong>Unneeded</strong>: the line matches traffic, but later
+				lines would treat that traffic the same way without it. Earlier or later lines can take a
+				line’s traffic together, not only one at a time.
+			</p>
+			<p>
+				<strong>Rejected</strong>: the router itself would refuse the line, for example a sequence
+				number that is already used, or <code>ge</code> and <code>le</code> values that do not fit
+				the prefix, so it is left out of the analysis. <strong>Not analyzed</strong>: the tool cannot
+				prove what the line does, because it does not fully understand the line or its overlaps
+				are too many to work out, and it says which. It reports no finding for that line rather
+				than guess.
+			</p>
+			<p>
+				Removing one unneeded line can make another one needed, so remove them one at a time, or use
+				“Clean up”, which does that and keeps every result identical. Shadowed lines
+				are left in the copy: they usually point to a mistake to fix rather than a line to delete.
+				Lines with <code>log</code> are never called unneeded, and a final explicit deny is not
+				flagged, because it is often kept for its hit counter.
+			</p>
+			<h2>Comparing two versions</h2>
+			<p>
+				The comparison lists the traffic that one version permits and the other denies, with the line that
+				decides it in each. A list that is only reordered or written another way has no change. Lists are
+				matched by name; a single list on each side is compared whatever its name. Lines that are not
+				analyzed, or that match only while a condition holds (<code>time-range</code>,
+				<code>fragments</code>), are left out of both versions and named, so check those by hand.
+			</p>
+			<h2>What it reads</h2>
+			<p>
+				Numbered and named IPv4 ACLs, IPv6 ACLs and IPv4 and IPv6 prefix-lists, in IOS-XE and NX-OS
+				syntax: <code>host</code>, <code>any</code>, wildcard masks (contiguous or not) and prefixes,
+				protocol and port names, several ports after <code>eq</code>, <code>neq</code>,
+				<code>lt</code>, <code>gt</code>, <code>range</code>, ICMP types and codes,
+				<code>established</code>, <code>log</code>, remarks and sequence numbers, with lines
+				numbered the way the router numbers them. Every ACL ends with the lines the router adds
+				without showing them, including the permits IPv6 ACLs have for
+				neighbor solicitations and advertisements.
+			</p>
+			<p>
+				<code>dscp</code> (a value or a name such as <code>ef</code>) and, on IPv4 lines,
+				<code>precedence</code> are analyzed like the addresses and ports: precedence 5 is DSCP 40
+				to 47. Cisco’s documents do not say whether one line may carry both, so such a line, an
+				IPv6 line with <code>precedence</code>, and options such as <code>tos</code>,
+				<code>time-range</code>, <code>fragments</code> and TCP flags make a line conditional: it
+				can be found never to match, but it is never used as proof that another line never matches.
+				An NX-OS DSCP mask (<code>dscp 33 30</code>) is not analyzed, as Cisco does not say which
+				bits it leaves out. In the packet test, a DSCP left empty is not known, so a line that
+				matches by DSCP is named as one that may decide first. Reflexive ACLs and options the tool does not know are marked
+				“not analyzed” with the reason, never guessed. The packet test assumes a packet that is not a
+				fragment.
+			</p>
+			<h2>Object groups</h2>
+			<p>
+				IOS-XE <code>object-group network</code> and <code>v6-network</code> (host, address and
+				netmask, prefix, range, any, nested <code>group-object</code>) and
+				<code>object-group service</code>, used in place of the protocol. NX-OS
+				<code>object-group ip address</code> and <code>ipv6 address</code>, used with
+				<code>addrgroup</code>, and <code>object-group ip port</code>, used with
+				<code>portgroup</code>. Groups can come before or after the ACLs that use them; a line that
+				uses a group missing from the paste is not analyzed. In an IOS network group the second
+				address is a netmask, not a wildcard as in an ACL line, and a wildcard typed there is flagged.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
+		on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import type { FilterList, Parsed } from '../../lib/acl/cisco';
+	import { analyzer, cleaner, comparer } from '../../lib/acl/client';
+	import { SAMPLES, type SampleTry } from '../../lib/acl/examples';
+	import { tryPacketFamily, tryPacketWords } from '../../lib/acl/packet-param';
+	import { type ListReport, summaryOf, summaryText } from '../../lib/acl/report';
+	import { NO_FINDINGS, findingsText } from '../../lib/acl/words';
+	import { configBox, tooLarge } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, copyButton, link, make, onDrop, onPick, stat } from '../../lib/dom';
+	import { statusLine } from '../../lib/outcome';
+	import { detectedText, readPlatform } from '../../lib/platform';
+	import { resultOf } from '../../lib/worker-client';
+	import { comparisonView } from '../../ui/acl/comparison';
+	import { listSection } from '../../ui/acl/list';
+	import { HANDED, receivePacket } from '../../ui/packet-test';
+	import { openLinkedReference } from '../../ui/reference';
+
+	// The home page links each finding word to #findings, which sits in the closed reference.
+	openLinkedReference();
+
+	const results = $('#results');
+
+	// A packet from the packet decoder: it fills the packet test under each access list of its
+	// family, whatever is pasted.
+	const handed = receivePacket(
+		(packet) => `${tryPacketWords(packet)}. Paste your access lists, and the packet test under each IPv${tryPacketFamily(packet)} list is filled in with it.`,
+	);
+	const {
+		box: config,
+		platform,
+		choice,
+		detected,
+		outcome,
+		openLinked,
+	} = configBox({
+		tool: 'acl-analyzer',
+		samples: SAMPLES,
+		result: '#results',
+		// "sample" was the complex one's first name.
+		aliases: { sample: 'complex' },
+		replaced: () => run(),
+		typed: () => runLater(),
+		refused: (message) => fail(message),
+	});
+	const analyze = analyzer();
+	const clean = cleaner();
+	const runLater = debounce(run, 300);
+
+	// The new version, compared with the box above whenever either changes.
+	const compareBox = $<HTMLDetailsElement>('#compare');
+	const newVersion = $<HTMLTextAreaElement>('#new-version');
+	const comparison = $('#comparison');
+	const sayCompared = statusLine('#compared');
+	const comparing = comparer();
+	const compareLater = debounce(compare, 300);
+
+	async function compare() {
+		if (!compareBox.open) return;
+		if (!config.value.trim() || !newVersion.value.trim()) {
+			comparison.replaceChildren();
+			sayCompared('');
+			return;
+		}
+		const result = resultOf(await comparing.run({ kind: 'compare', before: config.value, after: newVersion.value, platform: choice() }), 'compared', {
+			timeout: 'The comparison took too long and was stopped. Try one access list at a time.',
+			failed: 'The comparison failed.',
+		});
+		if (result === undefined) return;
+		comparison.replaceChildren(...(typeof result === 'string' ? [make('p', 'note bad', result)] : comparisonView(result.comparisons, result.lists)));
+		sayCompared(typeof result === 'string' ? result : [...comparison.querySelectorAll('.compared > p, .compared h3')].map((el) => el.textContent).join(' '));
+	}
+	const setNewVersion = (text: string) => {
+		newVersion.value = text;
+		compare();
+	};
+	const loadNewVersion = async (file: File) => {
+		const problem = tooLarge(file);
+		if (problem) comparison.replaceChildren(make('p', 'note bad', problem));
+		else setNewVersion(await file.text());
+	};
+	compareBox.addEventListener('toggle', compare);
+	newVersion.addEventListener('input', compareLater);
+	$('#start-from').addEventListener('click', () => {
+		setNewVersion(config.value);
+		newVersion.focus();
+	});
+	$('#open-new').addEventListener('click', () => $('#file-new').click());
+	onPick($<HTMLInputElement>('#file-new'), loadNewVersion);
+	onDrop(newVersion, loadNewVersion);
+
+	function fail(message: string) {
+		detected.textContent = '';
+		results.replaceChildren(make('p', 'note bad', message));
+		outcome.say('Not analyzed.');
+	}
+
+	async function run() {
+		compare();
+		const text = config.value;
+		if (!text.trim()) {
+			detected.textContent = '';
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const result = resultOf(await analyze.run({ kind: 'analyze', text, platform: choice() }), 'analyzed', {
+			timeout: 'The analysis took too long and was stopped. Try one access list at a time.',
+			failed: 'The analysis failed.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') return fail(result);
+		detected.textContent = detectedText(platform.value, result.parsed.platform, readPlatform(text));
+		show(result.parsed, result.reports, text);
+	}
+
+	function show(parsed: Parsed, reports: ListReport[], text: string) {
+		if (!parsed.lists.length) {
+			results.replaceChildren(
+				make('p', 'note', 'No access lists or prefix-lists found. The tool reads lines such as "ip access-list extended NAME", "access-list 101 permit ...", "ipv6 access-list NAME" and "ip prefix-list NAME permit ...".'),
+			);
+			outcome.say('No access lists or prefix-lists found.');
+			return;
+		}
+		const summary = summaryOf(parsed, reports);
+		const tries = SAMPLES.find((s) => s.config === text)?.tries ?? [];
+		const cleanUp = async (index: number) =>
+			resultOf(await clean.run({ kind: 'clean', text, platform: choice(), list: index }), 'cleaned', {
+				timeout: 'Working out the cleaned list took too long.',
+				failed: 'The cleaned list could not be worked out.',
+			});
+		results.replaceChildren(
+			make(
+				'div',
+				'summary',
+				make('div', 'stats', ...summary.counts.map(([label, n]) => stat(label, n.toLocaleString('en')))),
+				summary.clean && make('p', 'clean', NO_FINDINGS),
+				make('p', 'copy-findings', copyButton(() => findingsText(parsed, reports), 'Copy findings')),
+				parsed.lists.length > 1 && jumpTo(parsed.lists, reports),
+			),
+			...parsed.lists.map((list, i) => listSection(list, reports[i], i, [...handedTry(list), ...tries.filter((t) => t.list === list.name)], cleanUp)),
+		);
+		outcome.say(summaryText(parsed, reports));
+	}
+
+	// A chip for each list, with how many of its lines have a finding.
+	function jumpTo(lists: FilterList[], reports: ListReport[]) {
+		const chips = lists.map((list, i) => {
+			const problems = reports[i].findings.filter((f) => f.status !== 'ok').length + reports[i].neighborDiscovery.length;
+			const a = link(list.name, `#list-${i}`);
+			a.className = 'chip';
+			if (problems) a.append(make('span', 'count', ` ${problems}`));
+			return a;
+		});
+		const nav = make('nav', 'chips jump', ...chips);
+		nav.setAttribute('aria-label', 'Lists');
+		return nav;
+	}
+
+	// The decoder's packet as the first thing to try under an access list of its family.
+	const handedTry = (list: FilterList): SampleTry[] =>
+		handed && list.kind === 'acl' && list.family === tryPacketFamily(handed) ? [{ list: list.name, description: HANDED, packet: handed }] : [];
+
+	platform.addEventListener('change', run);
+	openLinked();
+</script>
+
+<style>
+	.compare {
+		margin-top: 1rem;
+	}
+	.compare > summary {
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.compare > p {
+		margin: 0.6rem 0 0.8rem;
+		color: var(--muted);
+	}
+	#new-version {
+		white-space: pre;
+		overflow: auto;
+	}
+	#new-version.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.compare :global(.compared) {
+		margin-top: 1.2rem;
+	}
+	.compare :global(.compared h3) {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: 1rem;
+	}
+	.compare :global(.changes) {
+		margin: 0.8rem 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.compare :global(.change) {
+		padding: 0.7rem 0;
+		border-top: 1px solid var(--rule);
+	}
+	.compare :global(.change p) {
+		margin: 0;
+	}
+	.compare :global(.traffic) {
+		margin: 0.4rem 0;
+		padding-left: 1.2rem;
+	}
+	.compare :global(.traffic code) {
+		overflow-wrap: anywhere;
+	}
+	.compare :global(.more summary) {
+		color: var(--muted);
+		font-size: 0.86rem;
+		cursor: pointer;
+	}
+	.compare :global(.by),
+	.compare :global(.left-out) {
+		color: var(--muted);
+		font-size: 0.86rem;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.summary) {
+		display: grid;
+		gap: 1rem;
+	}
+	/* The row holds two to seven tiles, as only findings that occur are counted: auto-fill keeps
+	   two from stretching across the page. */
+	.results :global(.summary .stats) {
+		grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+	}
+	.results :global(.summary .clean) {
+		margin: 0;
+	}
+	.results :global(.jump .chip) {
+		text-decoration: none;
+	}
+	.results :global(.list-report) {
+		scroll-margin-top: 1rem;
+	}
+	.results :global(.list-head) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.4rem 0.8rem;
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.list-head h2) {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: 1.05rem;
+	}
+	.results :global(.list-head .muted) {
+		font-size: 0.85rem;
+	}
+	.results :global(.list-tools) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		margin-left: auto;
+	}
+	.results :global(.entries td.mono) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.entries td.num) {
+		width: 3.5rem;
+	}
+	.results :global(.entries td.what) {
+		width: 45%;
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.results :global(.entries td.what .badge) {
+		margin-right: 0.2rem;
+	}
+	.results :global(.line-note) {
+		display: block;
+		margin-top: 0.3rem;
+	}
+	.results :global(.line-note.warning) {
+		color: var(--warn);
+	}
+	.results :global(.line-note.bad) {
+		color: var(--bad);
+	}
+	.results :global(tr.remark td) {
+		padding-top: 0.6rem;
+		padding-bottom: 0;
+		border-bottom: none;
+		color: var(--faint);
+	}
+	.results :global(tr.implicit td) {
+		color: var(--faint);
+		font-style: italic;
+	}
+	/* A line that never matches is struck through; its badge says why. No stripe down the side. */
+	.results :global(tr.shadowed td.mono) {
+		color: var(--muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--mark-bad);
+	}
+	.results :global(.clean-area:not(:empty)) {
+		margin-top: 1rem;
+	}
+	.results :global(.cleaned .head-row p) {
+		margin: 0;
+		font-size: 0.88rem;
+	}
+	.results :global(.tester) {
+		margin-top: 1rem;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+	.results :global(.tester summary) {
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.results :global(.tester[open] summary) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.tester .fields) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.tester .fields[hidden]),
+	.results :global(.tester .field[hidden]) {
+		display: none;
+	}
+	.results :global(.tester .field input:not(.narrow)) {
+		width: 16rem;
+	}
+	.results :global(.tries) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.test-result p) {
+		margin: 0.3rem 0 0;
+	}
+	.results :global(.test-result code) {
+		font-size: 0.85rem;
+	}
+
+	/* On a phone each row stacks: the sequence number and line, then the finding at full width. */
+	@media (max-width: 700px) {
+		.results :global(.entries thead) {
+			display: none;
+		}
+		.results :global(.entries tr) {
+			display: grid;
+			grid-template-columns: 2.6rem 1fr;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.entries tr.remark) {
+			border-bottom: none;
+		}
+		.results :global(.entries td) {
+			padding-left: 0.5rem;
+			border-bottom: none;
+		}
+		.results :global(.entries td.num) {
+			width: auto;
+			padding-right: 0.4rem;
+			text-align: left;
+		}
+		.results :global(.entries td.what) {
+			grid-column: 1 / -1;
+			width: auto;
+			padding-top: 0;
+		}
+		.results :global(.entries td.what:empty),
+		.results :global(.entries tr.remark td:not(.mono)) {
+			display: none;
+		}
+		.results :global(.entries tr.remark td.mono) {
+			grid-column: 1 / -1;
+		}
+		.results :global(.tester .field input:not(.narrow)) {
+			width: 100%;
+		}
+	}
+</style>

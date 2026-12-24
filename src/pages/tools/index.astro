@@ -1,0 +1,627 @@
+---
+import { FEATURED } from '../../data/featured';
+import { toolGroups } from '../../data/tools';
+import AdvisoryLine from '../../components/AdvisoryLine.astro';
+import Base from '../../layouts/Base.astro';
+import { CVE_FEED_CSP } from '../../lib/csp';
+import { toolsIndexData } from '../../lib/structured';
+import { OTHER_VENDOR_NOTE, searchFields } from '../../lib/tool-search';
+import { FINDING_WORD } from '../../lib/acl/words';
+import '../../styles/tools.css';
+
+// The ACL analyzer's finding words, the badge a marked line carries on its page.
+const FINDINGS = new Set<string>(Object.values(FINDING_WORD));
+
+// How many tools send a query to an outside service; the paragraph under the categories names them.
+const lookups = toolGroups.flatMap((group) => group.tools).filter((tool) => tool.lookup).length;
+// The tools the home page shows with their output (src/data/featured.ts) carry a link to that
+// example here as well, so the directory keeps a way into a real result.
+// The featured tools show one line of what they print for their example, linking to it.
+// A line of config the tool marks (the ACL analyzer's) is shown with the finding's word it
+// carries on the tool's page, the first word of the note under it: the note alone, without its
+// line, would say "its traffic" of nothing.
+const listed = (href: string) => {
+	const item = FEATURED.find((entry) => entry.href === href);
+	if (!item) return undefined;
+	const row = item.rows[item.listed];
+	const next = item.rows[item.listed + 1];
+	const word = next?.note?.split('.')[0];
+	const mark = row.code && word && FINDINGS.has(word) ? word : undefined;
+	return { href: href + item.example, text: (row.code ?? row.note)!.trim(), mark };
+};
+
+// Every tool, by group, with its one-line description. A search or a category shows the matching
+// tools alone, with their full descriptions.
+---
+
+<Base
+	title="Tools | Network Bench"
+	description="Every Network Bench tool: ACL and route-map checks, config audit and remediation, Ansible templates, calculators, decoders and lookups, each naming its sources."
+	csp={CVE_FEED_CSP}
+	structured={toolsIndexData(Astro.site!)}
+>
+	<div class="wrap tool">
+		<h1>Tools</h1>
+		<p class="lead">
+			I develop these tools as my own project, for problems I have encountered on data center, WAN
+			and cloud networks. Each names its sources, and where it cannot prove an answer, it says so.
+			<a href="/changes/">What changed</a> lists new tools and changes, with dates.
+		</p>
+		<AdvisoryLine />
+
+		<div class="search-row">
+			<label class="search">
+				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+					<circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path>
+				</svg>
+				<span class="sr-only">Search tools</span>
+				<input id="search" type="search" placeholder="Search, e.g. vxlan, dmarc" autocomplete="off" spellcheck="false" />
+				<kbd aria-hidden="true">/</kbd>
+			</label>
+		</div>
+
+		<!-- For screen readers and the #all link: the chips and the list name themselves on screen.
+		     It says "Matching tools" while a search or a category is on. -->
+		<h2 class="sr-only" id="all"><span id="all-label">All tools</span></h2>
+		<div class="chips" id="groups" role="group" aria-label="Category">
+			<button type="button" class="chip" data-group="" aria-pressed="true">All{' '}<span class="count" hidden></span></button>
+			{
+				toolGroups.map((group) => (
+					<button type="button" class="chip" data-group={group.title} aria-pressed="false">
+						{group.label !== group.title ? (
+							<>
+								<span class="brief">{group.label}</span>
+								<span class="full">{group.title}</span>
+							</>
+						) : (
+							group.title
+						)}
+						{' '}<span class="count" hidden></span>
+					</button>
+				))
+			}
+		</div>
+		<!-- Next to the labels it explains, rather than between the lead and the search. -->
+		<p class="privacy muted" id="privacy">
+			The {lookups} with a “queries” line send only your query; the rest run only in your browser (<a
+				href="/privacy/#in-your-browser">how to check</a>).
+		</p>
+		<p class="sr-only" id="status" aria-live="polite"></p>
+		<p class="shown" id="shown" hidden>
+			<span id="shown-count" aria-hidden="true"></span>
+			<button type="button" class="link-btn" id="show-all">Show all tools</button>
+		</p>
+		<p class="vendor" id="vendor" hidden>{OTHER_VENDOR_NOTE}</p>
+		<p class="none" id="none" hidden>
+			<span id="none-text"></span>
+			<button type="button" class="link-btn" id="none-all" hidden>Search every category</button>
+			{' '}<span id="none-ask">If it is a tool you would use, <a href="/contact/">tell me what you looked for</a>.</span>
+			<button type="button" class="link-btn" id="none-clear" hidden>Clear the search</button>
+		</p>
+		<div class="index" id="index">
+			{
+				toolGroups.map((group) => (
+					<section class="group" data-group={group.title}>
+						<h3>{group.title}</h3>
+						<ul class="rows">
+							{group.tools.map((tool) => (
+								<li data-fields={JSON.stringify(searchFields({ ...tool, group: group.title }))}>
+									<a class="line" href={tool.href}>
+										<span class="name">
+											<span class="title">{tool.title}</span>
+											<span class="in">{group.title}</span>
+											<span class="short">{tool.short}</span>
+											<span class="text">{tool.text}</span>
+											<span class="io"><span class="key">takes</span><span>{tool.takes}</span></span>
+											{tool.lookup && <span class="io"><span class="key">queries</span><span>{tool.lookup}</span></span>}
+										</span>
+									</a>
+									{listed(tool.href) && (
+										<a class="io printed" href={listed(tool.href)!.href}>
+											<span class="key">prints</span>
+											<span class="out">{listed(tool.href)!.text}{listed(tool.href)!.mark && <span class="mark">{listed(tool.href)!.mark}</span>}<span class="sr-only"> (open this example in the {tool.title})</span></span>
+										</a>
+									)}
+								</li>
+							))}
+						</ul>
+					</section>
+				))
+			}
+			<!-- While a search is typed: every match in one list, the best first, as Enter opens it. -->
+			<ol class="rows ranked" id="ranked" hidden></ol>
+		</div>
+	</div>
+</Base>
+
+<script>
+	import { $, link, params, setParams } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { foldText, matches, namesOtherVendor, nearest, score, searchWords } from '../../lib/tool-search';
+
+	const search = $<HTMLInputElement>('#search');
+	const chips = $('#groups');
+	const none = $('#none');
+	const status = $('#status');
+	const shown = $('#shown');
+	const shownCount = $('#shown-count');
+	const noneText = $('#none-text');
+	const noneAll = $<HTMLButtonElement>('#none-all');
+	const noneClear = $<HTMLButtonElement>('#none-clear');
+	const noneAsk = $('#none-ask');
+	const vendor = $('#vendor');
+	const privacy = $('#privacy');
+	const allLabel = $('#all-label');
+	const index = $('#index');
+	const ranked = $('#ranked');
+	const sections = [...document.querySelectorAll<HTMLElement>('.group')];
+	const items = [...document.querySelectorAll<HTMLElement>('.group li')];
+	// Each tool's texts, folded once, and where its row belongs when no search is typed.
+	const rows = items.map((item) => {
+		const fields = (JSON.parse(item.dataset.fields!) as string[]).map(foldText);
+		return { item, fields, all: fields.join(''), home: item.parentElement!, group: item.closest<HTMLElement>('.group')!.dataset.group! };
+	});
+	let group = '';
+	// The tool Enter opens: the best match while a search is typed.
+	let first: HTMLElement | null = null;
+
+	// Every word typed has to appear somewhere in a tool's name, description or keywords
+	// (src/lib/tool-search.ts: "nxos", "vlans" and "subnetting" find what they mean). While a
+	// search is typed the matches are one list, the best first; otherwise they stay in their groups.
+	function update() {
+		const words = searchWords(search.value);
+		const query = search.value.trim();
+		setParams({ q: query, c: group });
+
+		// Matches per category, whichever is chosen, for the counts on the chips.
+		const perGroup = new Map<string, number>(sections.map((section) => [section.dataset.group!, 0]));
+		const hits: { row: (typeof rows)[number]; score: number; at: number }[] = [];
+		rows.forEach((row, at) => {
+			const hit = matches(row.all, words);
+			if (hit) perGroup.set(row.group, perGroup.get(row.group)! + 1);
+			const match = hit && (!group || row.group === group);
+			row.item.hidden = !match;
+			if (match) hits.push({ row, score: words.length ? score(row.fields, words)! : 0, at });
+		});
+		const total = hits.length;
+		const ranking = words.length > 0;
+		if (ranking) {
+			hits.sort((a, b) => b.score - a.score || a.at - b.at);
+			ranked.replaceChildren(...hits.map((h) => h.row.item));
+		} else {
+			// Back in their groups, in the page's own order.
+			for (const row of rows) row.home.append(row.item);
+		}
+		ranked.hidden = !ranking || total === 0;
+		for (const section of sections) section.hidden = ranking || ![...section.querySelectorAll('li')].some((li) => !li.hidden);
+		index.classList.toggle('ranking', ranking);
+		index.classList.toggle('in-group', group !== '');
+
+		// The counts take their room from the chips' own padding, so the row keeps its height.
+		chips.classList.toggle('counting', ranking);
+		// While searching, each category says how many of its tools match, so none is an unseen
+		// dead end.
+		for (const chip of chips.querySelectorAll<HTMLElement>('.chip')) {
+			const count = chip.querySelector<HTMLElement>('.count')!;
+			const n = chip.dataset.group ? (perGroup.get(chip.dataset.group) ?? 0) : [...perGroup.values()].reduce((a, b) => a + b, 0);
+			count.hidden = !ranking;
+			count.textContent = String(n);
+			chip.classList.toggle('empty', ranking && n === 0);
+		}
+		// Enter opens the best match: while a search is typed, it is marked, and said.
+		first = ranking ? (hits[0]?.row.item ?? null) : null;
+		for (const row of rows) row.item.classList.toggle('first', row.item === first);
+		const filtering = ranking || group !== '';
+		// The heading says what the list holds: every tool, or the ones that match.
+		allLabel.textContent = filtering ? 'Matching tools' : 'All tools';
+		// The note on what queries goes too, so the matches come right under the search; each row
+		// that queries still says so.
+		privacy.hidden = filtering;
+		// With a search or a category the list is short, so each tool shows its description.
+		index.classList.toggle('detailed', filtering);
+		none.hidden = total > 0;
+		// A search for another vendor says what the tools follow, whether or not something matched
+		// ("asa" finds the packet decoder, which reads an ASA's dump but not its configuration).
+		const otherVendor = namesOtherVendor(search.value);
+		vendor.hidden = !(otherVendor && total > 0);
+		// With no match in the chosen category, say so and offer the others.
+		const inGroup = group !== '' && ranking;
+		noneText.textContent = inGroup
+			? `No tools in ${group} match “${query}”.`
+			: otherVendor
+				? `No tools match. ${vendor.textContent}`
+				: 'No tools match. Try a protocol or task, like “mss” or “summarize”.';
+		// A slip of the keys gets the tool it was near, as a link: "Nearest: Subnet calculator".
+		const near = total || inGroup || otherVendor ? -1 : nearest(rows.map((row) => row.fields), words);
+		if (near >= 0) {
+			const { item } = rows[near];
+			noneText.replaceChildren('No tools match. Nearest: ', link(item.querySelector('.title')!.textContent!, item.querySelector<HTMLAnchorElement>('a.line')!.pathname), '.');
+		}
+		noneAll.hidden = !inGroup;
+		// A way out on a touch screen too, which has no Escape key.
+		noneClear.hidden = !ranking;
+		noneAsk.hidden = inGroup || near >= 0;
+		shown.hidden = !filtering || total === 0;
+		shownCount.textContent = `${plural(total, 'tool')} shown.`;
+		const opens = first ? `. Enter opens ${first.querySelector('.title')!.textContent}` : '';
+		status.textContent = !filtering ? '' : total === 0 ? noneText.textContent : `${plural(total, 'tool')} shown${opens}${otherVendor ? `. ${vendor.textContent}` : ''}`;
+	}
+
+	function setGroup(next: string) {
+		// A name no chip has (an old link, from before a group was renamed) shows every tool.
+		const known = [...chips.querySelectorAll<HTMLElement>('.chip')].some((chip) => chip.dataset.group === next);
+		group = known ? next : '';
+		for (const chip of chips.querySelectorAll<HTMLElement>('.chip')) chip.setAttribute('aria-pressed', String(chip.dataset.group === group));
+	}
+	function clearSearch() {
+		search.value = '';
+		update();
+		search.focus();
+	}
+	chips.addEventListener('click', (event) => {
+		const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-group]');
+		if (!chip) return;
+		setGroup(chip.dataset.group!);
+		update();
+	});
+	$('#show-all').addEventListener('click', () => {
+		setGroup('');
+		clearSearch();
+	});
+	noneAll.addEventListener('click', () => {
+		setGroup('');
+		update();
+	});
+	noneClear.addEventListener('click', clearSearch);
+
+	// The rows' links in the order they are shown, for the arrow keys.
+	const lines = () => [...index.querySelectorAll<HTMLAnchorElement>('a.line')].filter((a) => a.offsetParent !== null);
+
+	search.addEventListener('input', update);
+	search.addEventListener('keydown', (event) => {
+		// Enter opens the best match, only once a word is typed and finished (not while an input
+		// method is still composing it); with Ctrl, Cmd or Shift, in a new tab. Escape clears the
+		// search, and the down arrow goes to the list.
+		if (event.key === 'Enter') {
+			if (event.isComposing || !first) return;
+			const href = first.querySelector<HTMLAnchorElement>('a.line')!.href;
+			event.preventDefault();
+			if (event.ctrlKey || event.metaKey || event.shiftKey) window.open(href, '_blank', 'noopener');
+			else location.href = href;
+		} else if (event.key === 'Escape' && search.value) {
+			search.value = '';
+			update();
+		} else if (event.key === 'ArrowDown') {
+			const top = lines()[0];
+			if (!top) return;
+			event.preventDefault();
+			top.focus();
+		}
+	});
+	// Up and down move between the tools; up from the first goes back to the search.
+	index.addEventListener('keydown', (event) => {
+		if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+		const row = (event.target as HTMLElement).closest('li');
+		const all = lines();
+		const at = all.findIndex((a) => a.closest('li') === row);
+		if (at < 0) return;
+		event.preventDefault();
+		const next = at + (event.key === 'ArrowDown' ? 1 : -1);
+		if (next < 0) search.focus();
+		else all[Math.min(next, all.length - 1)].focus();
+	});
+	// "/" jumps to the search box, as on many sites.
+	document.addEventListener('keydown', (event) => {
+		const target = event.target as HTMLElement;
+		if (event.key !== '/' || target.closest('input, textarea, select, [contenteditable]')) return;
+		event.preventDefault();
+		search.focus();
+	});
+
+	const p = params();
+	search.value = p.get('q') ?? '';
+	setGroup(p.get('c') ?? '');
+	update();
+</script>
+
+<style>
+	.privacy {
+		margin: 1rem 0 0;
+		font-size: 0.9rem;
+	}
+	/* Padding brings the inline link to 24px to tap without moving the line. */
+	.privacy a {
+		padding: 0.25rem 0;
+	}
+	.search-row {
+		margin-top: 1rem;
+	}
+	/* The categories filter the list, so they sit above it, under its label. */
+	.chips {
+		margin-top: 1.5rem;
+	}
+	.search {
+		position: relative;
+		display: flex;
+		align-items: center;
+	}
+	.search svg {
+		position: absolute;
+		left: 0.85rem;
+		color: var(--faint);
+		pointer-events: none;
+	}
+	.search input {
+		padding: 0.7rem 2.75rem 0.7rem 2.6rem;
+		font-size: 1.02rem;
+	}
+	.search input::-webkit-search-cancel-button {
+		display: none;
+	}
+	kbd {
+		position: absolute;
+		right: 0.8rem;
+		padding: 0.05rem 0.45rem;
+		border: 1px solid var(--rule);
+		border-radius: 3px;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.78rem;
+		pointer-events: none;
+	}
+	.search:focus-within kbd,
+	.search:has(input:not(:placeholder-shown)) kbd {
+		display: none;
+	}
+	/* The "/" shortcut needs a keyboard, which a touch screen seldom has. */
+	@media (hover: none) {
+		kbd {
+			display: none;
+		}
+		.search input {
+			padding-right: 0.8rem;
+		}
+	}
+	.none,
+	.shown,
+	.vendor {
+		margin: 1.25rem 0 0;
+		color: var(--muted);
+		font-size: 0.92rem;
+	}
+	.link-btn {
+		margin-left: 0.4rem;
+		padding: 0.2rem 0;
+		border: 0;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.2em;
+		cursor: pointer;
+	}
+	.link-btn:hover {
+		color: var(--accent);
+	}
+
+	/* Each group's short name at every width, so the categories keep to one row on a wide screen;
+	   the button's name is the short one on screen, then the full one. */
+	.chip:has(.brief) {
+		position: relative;
+	}
+	.chip .full {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.counting .chip {
+		padding-inline: 0.3rem;
+	}
+	.chip .count {
+		margin-left: 0;
+		line-height: 1;
+		color: var(--faint);
+		font-variant-numeric: tabular-nums;
+	}
+	/* The chosen chip's count takes its accent: --faint on the tint was 4.2:1. */
+	.chip[aria-pressed='true'] .count {
+		color: inherit;
+	}
+	/* A category with no match for the search stays a button (it says so when chosen), but reads
+	   as spent: faint text and a dashed edge, so it differs by more than colour. */
+	.chip.empty:not([aria-pressed='true']) {
+		position: relative;
+		border-style: dashed;
+		color: var(--faint);
+	}
+	/* On screen the dashed edge says "0"; screen readers still hear it in the button's name. */
+	.chip.empty:not([aria-pressed='true']) .count {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	@media (hover: hover) {
+		.chip.empty:not([aria-pressed='true']):hover {
+			color: var(--text);
+		}
+	}
+	/* The tool Enter opens, while a search is typed: a key label level with its name, out of the
+	   row's flow so the text keeps its width, and out of the link's name (the status says it). */
+	.first .line {
+		position: relative;
+		padding-right: 4.5rem;
+	}
+	.first .line::after {
+		content: 'Enter' / '';
+		position: absolute;
+		top: 0.45rem;
+		right: 0.5rem;
+		padding: 0.05rem 0.45rem;
+		border: 1px solid var(--rule);
+		border-radius: 3px;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+	}
+	/* A touch screen seldom has an Enter key to press here. */
+	@media (hover: none) {
+		.first .line::after {
+			display: none;
+		}
+		.first .line {
+			padding-right: 0.5rem;
+		}
+	}
+	.index {
+		columns: 2;
+		column-gap: 2rem;
+		margin-top: 1.1rem;
+	}
+	.index.detailed {
+		columns: 1;
+		margin-top: 2rem;
+	}
+	.index.ranking,
+	.index.in-group {
+		margin-top: 1.25rem;
+	}
+	.group {
+		break-inside: avoid;
+		padding-bottom: 1.75rem;
+	}
+	/* A config comment, as above the home page's code: the "!" is drawn, not read. In --muted,
+	   a step above the rows' "takes" lines, as the groups are the list's only structure. */
+	.group h3 {
+		margin: 0;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		font-weight: 400;
+	}
+	.group h3::before,
+	.ranking:not(.in-group) .in::before {
+		content: '! ';
+		content: '! ' / '';
+	}
+	/* One category chosen: its chip says which, so its heading would only repeat it. */
+	.in-group .group h3 {
+		display: none;
+	}
+	/* While searching, the matches are one list, best first; each names its group, unless a
+	   category is chosen. */
+	.ranked {
+		margin-top: 0;
+	}
+	.line .in {
+		display: none;
+	}
+	.ranking:not(.in-group) .line .in {
+		display: block;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.76rem;
+		line-height: 1.5;
+	}
+	.rows {
+		margin: 0.3rem 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.line {
+		display: flex;
+		gap: 0.7rem;
+		align-items: start;
+		margin: 0 -0.5rem;
+		padding: 0.4rem 0.5rem;
+		border-radius: 6px;
+		color: var(--text);
+		text-decoration: none;
+	}
+	@media (hover: hover) {
+		.line:hover {
+			background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+			color: var(--text);
+		}
+		.line:hover .title {
+			color: var(--accent);
+		}
+	}
+	.name {
+		display: grid;
+	}
+	.title {
+		font-size: 0.95rem;
+		font-weight: 600;
+		line-height: 1.35;
+	}
+	/* The full description, while searching: a step under the name, so the name still leads. */
+	.line .text {
+		display: none;
+		margin: 0.1rem 0 0.2rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+		line-height: 1.55;
+	}
+	.short {
+		color: var(--muted);
+		font-size: 0.84rem;
+		line-height: 1.45;
+	}
+	/* What the visitor gives the tool and, for the featured ones, one line it prints for its
+	   example, in the code's type, each after its word; a long line wraps under its own start. */
+	.io {
+		display: grid;
+		grid-template-columns: 8.5ch minmax(0, 1fr);
+		margin-top: 0.05rem;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.76rem;
+		line-height: 1.5;
+	}
+	.io .key {
+		color: var(--faint);
+	}
+	/* The printed line is the link to the example: under the row's own link, so it is a second,
+	   separate target, 24px tall to tap. */
+	.line:has(+ .printed) {
+		padding-bottom: 0.05rem;
+	}
+	.printed {
+		padding-block: 0.15rem 0.3rem;
+		color: var(--text);
+		text-decoration: none;
+	}
+	.printed .out {
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.2em;
+	}
+	.printed:hover .out {
+		color: var(--accent);
+	}
+	/* The finding the tool gives the line, as on its page; inline-block, so the link's underline
+	   stops at the line. */
+	.printed .mark {
+		display: inline-block;
+		margin-left: 1ch;
+		color: var(--warn);
+		font-family: var(--font-sans);
+	}
+	.detailed .short {
+		display: none;
+	}
+	.detailed .line .text {
+		display: block;
+	}
+	@media (max-width: 34rem) {
+		.index {
+			columns: 1;
+		}
+	}
+</style>

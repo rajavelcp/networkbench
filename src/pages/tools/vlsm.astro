@@ -1,0 +1,242 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="VLSM planner"
+	description="Plan an IPv4 addressing scheme: allocate right-sized subnets from a block for a list of sites or segments, with growth headroom, and export it as CSV."
+>
+	<p class="lead">
+		Give it an IPv4 block and what each site or segment needs. It allocates right-sized subnets from the
+		block, largest first so nothing is wasted on alignment, and shows what is left. List what the
+		block already holds, and it plans around it.
+	</p>
+
+	<div class="form">
+		<div class="fields">
+			<label class="field">
+				<span>Block</span>
+				<input id="block" class="mono-input" aria-describedby="hint" autocomplete="off" spellcheck="false" />
+			</label>
+			<label class="field">
+				<span>Growth headroom</span>
+				<select id="growth">
+					<option value="0">None</option>
+					<option value="10">10%</option>
+					<option value="25">25%</option>
+					<option value="50">50%</option>
+					<option value="100">100%</option>
+				</select>
+			</label>
+			<label class="field">
+				<span>Subnet rules</span>
+				<select id="cloud">
+					<option value="">Standard</option>
+					<option value="azure">Azure</option>
+					<option value="aws">AWS</option>
+				</select>
+			</label>
+			<label class="check" id="p2p-label"><input type="checkbox" id="p2p" /> Use /31 for 2-host links</label>
+		</div>
+		<p class="hint" id="rules-note" hidden></p>
+		<div class="field">
+			<span class="side-head">
+				<label for="needs">Subnets needed <small>one per line: a name, then the number of hosts. Pasting two columns from a spreadsheet works. The CSV export adds netmasks and broadcasts.</small></label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+			<textarea id="needs" rows="9" spellcheck="false"></textarea>
+		</div>
+		<label class="field">
+			<span>Already in use <small>optional: prefixes, addresses or ranges in the block, one per line. Lines copied from a config or a route table work if they hold a prefix.</small></span>
+			<textarea id="taken" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="10.20.0.0/24&#10;10.20.4.1 - 10.20.4.50"></textarea>
+		</label>
+		<p class="hint" id="hint"></p>
+	</div>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+</Tool>
+
+<script>
+	import { RESERVED, cloudName, cloudSizes, readCloud } from '../../lib/cloud';
+	import { cidr, formatAddress, parseSubnet } from '../../lib/ip';
+	import { csvQuoted, plural } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { statusLine } from '../../lib/outcome';
+	import { readEntries } from '../../lib/prefix-entries';
+	import { describeAllocation, planSubnets, readNeeds } from '../../lib/vlsm';
+	import { $, copyButton, link, make, params, setParams, stat, table, toolHref } from '../../lib/dom';
+
+	const block = $<HTMLInputElement>('#block');
+	const growth = $<HTMLSelectElement>('#growth');
+	const p2p = $<HTMLInputElement>('#p2p');
+	const rules = $<HTMLSelectElement>('#cloud');
+	const rulesNote = $('#rules-note');
+	const needs = $<HTMLTextAreaElement>('#needs');
+	const inUse = $<HTMLTextAreaElement>('#taken');
+	const hint = $('#hint');
+	const results = $('#results');
+	const say = statusLine();
+
+	const EXAMPLE = `HQ users	500
+HQ voice	250
+Servers	120
+Branch A	60
+Branch B	25
+Management	30
+WAN link 1	2
+WAN link 2	2`;
+
+	const fmt = (value: bigint) => formatAddress(value, 4);
+
+	function update() {
+		const cloud = readCloud(rules.value);
+		// A cloud subnet has no /31, so the choice goes; it is kept for when the rules change back.
+		$('#p2p-label').hidden = !!cloud;
+		rulesNote.hidden = !cloud;
+		rulesNote.textContent = cloud ? `${cloudName(cloud)} keeps ${RESERVED} addresses in every subnet, the first four and the last, and its smallest subnet is a /${cloudSizes(cloud).smallest}.` : '';
+		setParams({ b: block.value.trim(), c: cloud ?? '', g: growth.value === '0' ? '' : growth.value, p: p2p.checked ? '1' : '', r: needs.value.trim(), u: inUse.value.trim() });
+
+		const root = parseSubnet(block.value);
+		if (!root || root.family !== 4) {
+			hint.textContent = block.value.trim() ? 'The block needs to be an IPv4 prefix, like 10.20.0.0/21.' : '';
+			hint.classList.add('error');
+			results.replaceChildren();
+			say(hint.textContent);
+			return;
+		}
+		hint.classList.remove('error');
+		hint.textContent = root.address !== root.network ? `Using ${fmt(root.network)}/${root.prefix}.` : '';
+
+		const { needs: wanted, skipped, oversized } = readNeeds(needs.value, { growth: Number(growth.value), p2p: p2p.checked, cloud });
+		const asked = wanted.length + oversized.length;
+		const missed = asked - wanted.length;
+		const listed = readEntries(inUse.value);
+		const { placed, failed, free, used, taken, takenSize } = planSubnets(root, wanted, listed.entries);
+		// Entries that touch no address of the block: a typo, or another block's subnets.
+		const outside = listed.entries.filter((e) => e.family !== 4 || e.start > root.last || e.end < root.network);
+		const share = Number((used * 1000n) / root.total) / 10;
+		const rows = placed.map((n) => describeAllocation(n, cloud));
+		const csv = () =>
+			[
+				'Name,Hosts needed,Subnet,Netmask,First usable,Last usable,Broadcast,Usable hosts',
+				...rows.map((r) => [csvQuoted(r.name), r.hosts, r.subnet, r.mask, r.first, r.last, r.broadcast, r.usable].join(',')),
+			].join('\n');
+
+		// Address order, allocated and free, for the bar.
+		const segments = [
+			...placed.map((n) => ({ prefix: n.subnet, name: n.name, kind: '' })),
+			...taken.map((prefix) => ({ prefix, name: 'Already in use', kind: 'taken' })),
+			...free.map((prefix) => ({ prefix, name: 'Free', kind: 'free' })),
+		].sort((a, b) => (a.prefix.network < b.prefix.network ? -1 : 1));
+
+		results.replaceChildren(
+			make(
+				'div',
+				'stats',
+				stat('Subnets', `${placed.length} of ${asked}`, failed.length + missed ? `${failed.length + missed} did not fit` : undefined, true),
+				taken.length ? stat('Already in use', takenSize.toLocaleString('en'), 'addresses the plan keeps clear of') : null,
+				stat(taken.length ? 'Planned' : 'Used', `${share}%`, `${used.toLocaleString('en')} of ${root.total.toLocaleString('en')} addresses`),
+				stat('Free', (root.total - used - takenSize).toLocaleString('en'), 'addresses left in the block'),
+			),
+			make(
+				'section',
+				'',
+				make(
+					'div',
+					'bar',
+					...segments.map((s, i) => {
+						const seg = make('span', s.kind || (i % 2 ? 'alt' : ''));
+						seg.style.flexGrow = String(2 ** (root.prefix - s.prefix.prefix));
+						seg.title = `${s.name}: ${cidr(s.prefix)}`;
+						return seg;
+					}),
+				),
+				make('div', 'bar-ends', make('span', '', fmt(root.network)), make('span', '', fmt(root.last))),
+			),
+			...[
+				...skipped,
+				...oversized,
+				...listed.bad.map((b) => `Already in use, line ${b.line}: could not read “${b.text}”.`),
+				...(outside.length ? [`${plural(outside.length, 'entry', 'entries')} already in use ${outside.length === 1 ? 'is' : 'are'} outside the block: ${outside.slice(0, 5).map((e) => e.text).join(', ')}${outside.length > 5 ? ' and more' : ''}.`] : []),
+				...failed.map((n) => `“${n.name}” (${n.hosts} hosts, a /${n.prefix}) did not fit in ${taken.length ? 'the space left' : 'the block'}.`),
+			].map(
+				(text) => make('p', 'note warn', text),
+			),
+			placed.length
+				? make(
+						'section',
+						'',
+						make('div', 'head-row', make('h2', '', 'Allocations'), copyButton(csv, 'Copy as CSV')),
+						table(
+							['Name', 'Needed', 'Usable', 'Subnet', 'Usable range'],
+							rows.map((r) => [
+								r.name,
+								[String(r.hosts), 'num'],
+								[r.usable.toLocaleString('en'), 'num'],
+								[link(r.subnet, toolHref('subnet', r.subnet, cloud ? `&c=${cloud}` : '')), 'mono'],
+								[`${r.first} – ${r.last}`, 'mono'],
+							]),
+							['', 'num', 'num'],
+							{ stack: true },
+						),
+					)
+				: make('p', 'note', 'Add the subnets you need to see the plan.'),
+			free.length
+				? make(
+						'section',
+						'',
+						make('div', 'head-row', make('h2', '', 'Free'), copyButton(() => free.map(cidr).join('\n'))),
+						make('pre', 'output', make('code', '', free.map(cidr).join('\n'))),
+					)
+				: make('p', 'note ok', 'The block is fully used.'),
+		);
+		say(`${placed.length} of ${plural(asked, 'subnet')} placed${failed.length + missed ? `, ${failed.length + missed} did not fit` : ''}.`);
+	}
+
+	const p = params();
+	block.value = p.get('b') ?? '10.20.0.0/21';
+	growth.value = p.get('g') ?? '0';
+	rules.value = readCloud(p.get('c')) ?? '';
+	p2p.checked = p.get('p') === '1';
+	needs.value = p.get('r') ?? EXAMPLE;
+	inUse.value = p.get('u') ?? '';
+	const kept = keepText({
+		fields: [needs, inUse],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(needs.value + inUse.value).trim() && needs.value !== EXAMPLE,
+		restored: update,
+	});
+	for (const el of [needs, inUse]) el.addEventListener('input', kept.edited);
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		needs.value = inUse.value = '';
+		update();
+		needs.focus();
+	});
+	for (const el of [block, growth, rules, p2p, needs, inUse]) el.addEventListener('input', update);
+	update();
+</script>
+
+<style>
+	#block {
+		width: 13rem;
+	}
+	.fields .check[hidden] {
+		display: none;
+	}
+	.fields .check {
+		padding-bottom: 0.55rem;
+	}
+	/* Hatched, so it is told from planned and free subnets without color alone. */
+	:global(.tool .bar > span.taken) {
+		background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 6px);
+	}
+	textarea {
+		font-variant-ligatures: none;
+	}
+</style>

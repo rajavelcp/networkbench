@@ -1,0 +1,531 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="BGP route policy simulator"
+	tabTitle="Cisco BGP route policy simulator"
+	description="Paste Cisco IOS-XE or NX-OS route-maps and their lists to see which sequence a BGP route meets, why, and the attributes it leaves with."
+>
+	<p class="lead">
+		Paste route-maps from a Cisco IOS-XE or NX-OS configuration, with the prefix-lists, AS-path
+		lists and community lists they use. Then give a BGP route and see which sequence decides it,
+		why each match line matches or not, and what the route looks like when it leaves.
+	</p>
+
+	<ConfigInput placeholder="Paste route-maps and the lists they use, or a whole configuration, or drop a file here">
+		<label class="field">
+			<span>Route-map</span>
+			<select id="map" disabled><option value="">None found yet</option></select>
+		</label>
+	</ConfigInput>
+
+	<div id="outcome-from"></div>
+	<section class="breakout findings" id="findings"></section>
+
+	<section class="breakout route-section">
+		<h2>Route</h2>
+		<div class="tries" id="tries" hidden></div>
+		<div class="route-grid">
+			<label class="field prefix"><span>Prefix</span><input id="r-prefix" class="mono-input" value="198.51.100.0/24" autocomplete="off" spellcheck="false" /></label>
+			<label class="field path"><span>AS path <small>empty for a local route</small></span><input id="r-path" class="mono-input" value="65010" autocomplete="off" spellcheck="false" /></label>
+			<label class="field comms"><span>Communities</span><input id="r-communities" class="mono-input" placeholder="65000:100 no-export" autocomplete="off" spellcheck="false" /></label>
+			<label class="field"><span>Local preference</span><input id="r-lp" class="mono-input" placeholder="100" inputmode="numeric" autocomplete="off" /></label>
+			<label class="field"><span>MED</span><input id="r-med" class="mono-input" placeholder="0" inputmode="numeric" autocomplete="off" /></label>
+			<label class="field"><span>Weight</span><input id="r-weight" class="mono-input" placeholder="0" inputmode="numeric" autocomplete="off" /></label>
+			<label class="field">
+				<span>Origin</span>
+				<select id="r-origin">
+					<option value="igp">igp</option>
+					<option value="egp">egp</option>
+					<option value="incomplete">incomplete</option>
+				</select>
+			</label>
+			<label class="field"><span>Tag</span><input id="r-tag" class="mono-input" placeholder="0" inputmode="numeric" autocomplete="off" /></label>
+			<label class="field hop"><span>Next hop</span><input id="r-nh" class="mono-input" autocomplete="off" spellcheck="false" /></label>
+			<label class="field hop"><span>Neighbor address <small>for peer-address</small></span><input id="r-peer" class="mono-input" autocomplete="off" spellcheck="false" /></label>
+		</div>
+		<div class="results" id="result"></div>
+	</section>
+
+	<details class="breakout batch" id="batch">
+		<summary>Test several routes</summary>
+		<div class="batch-body">
+			<div class="field">
+				<span class="side-head">
+					<label for="routes">One route per line</label>
+					<span class="actions">
+						<button class="link-btn" type="button" id="add-route">Add the route above</button>
+					</span>
+				</span>
+				<textarea id="routes" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="198.51.100.0/24 path 65010 65020 community 65010:1 med 10&#10;2001:db8:100::/48 path 65010 nh 2001:db8:1::10"></textarea>
+				<p class="hint">
+					The prefix, then any of <code>path</code>, <code>community</code>, <code>lp</code>,
+					<code>med</code>, <code>weight</code>, <code>origin</code>, <code>tag</code>, <code>nh</code> and
+					<code>peer</code>, each followed by its value.
+				</p>
+			</div>
+			<div class="results" id="batch-result"></div>
+		</div>
+	</details>
+
+	<details class="reference">
+		<summary>What it reads, and what it follows</summary>
+		<div class="ref-body">
+			<h3>Findings</h3>
+			<p>
+				<strong>Never matches</strong>: no route can meet the sequence’s match lines.
+				<strong>Shadowed</strong>: earlier sequences take every route it matches first, with a
+				different action or different set lines, so its own never apply.
+				<strong>Redundant</strong>: earlier sequences already do exactly what it would. A finding is
+				shown only when it is proven. Prefixes and their lengths, tags, local preference and MED are
+				compared exactly; AS-path, community and next-hop matches, and lists that are missing, only
+				count as covered by an earlier sequence with the same lists or more. A finding marked “IPv4”
+				comes from a sequence that matches only on IPv4 prefix-lists, because what it does with IPv6
+				routes is not documented.
+			</p>
+			<p>
+				After a sequence with <code>continue</code>, a route can arrive having skipped earlier
+				sequences and with its attributes changed, so the sequences after it are not analyzed. Lists
+				that nothing in the paste uses are listed too; they may be used elsewhere in the full
+				configuration, for example by a neighbor statement that was not pasted.
+			</p>
+			<h3 id="based-on">Based on Cisco’s documentation</h3>
+			<p>
+				The simulator follows Cisco’s configuration guides for IOS-XE and NX-OS, not a test on a
+				router. Where the documentation does not say what the router does, the answer is “cannot
+				tell”, with the reason, and never a guess. If your router does something different from what
+				is shown here, I would like to hear about it.
+			</p>
+			<h3>How a route-map is read</h3>
+			<p>
+				Sequences run in order of their number, and a sequence entered without one is 10. In a
+				sequence, every kind of match must agree; several names or values of one kind, on one line or
+				on several, need only one to match. A sequence with no match lines matches every route. The
+				first sequence that matches decides: deny drops the route, permit applies its set lines. A
+				route that matches no sequence is denied.
+			</p>
+			<p>
+				On IOS-XE, <code>continue</code> takes a route that matched a permit sequence on to the named
+				sequence, or to the next one, skipping those in between. If that sequence does not match,
+				the route falls through to the ones after it. Prepends and <code>additive</code> communities
+				build up along the way, and other set lines keep the last value. A route permitted on the way
+				is not dropped by the implicit deny at the end, but a deny sequence it reaches still drops it.
+				Cisco does not document how NX-OS evaluates <code>continue</code>, so there it is not modelled.
+			</p>
+			<h3>What it reads</h3>
+			<p>
+				Matches: <code>ip address prefix-list</code>, <code>ipv6 address prefix-list</code>,
+				<code>ip next-hop prefix-list</code>, <code>ipv6 next-hop prefix-list</code>,
+				<code>as-path</code>, <code>community</code> (with <code>exact-match</code> for a list of one
+				line), <code>local-preference</code>, <code>metric</code> and <code>tag</code>. Sets:
+				<code>local-preference</code>, <code>weight</code>, <code>metric</code> (with + and −),
+				<code>origin</code>, <code>as-path prepend</code> (with <code>last-as</code>),
+				<code>community</code> (with <code>additive</code> or <code>none</code>), <code>comm-list
+				delete</code>, <code>tag</code>, <code>ip next-hop</code> and <code>ipv6 next-hop</code> (an
+				address, <code>peer-address</code> or <code>unchanged</code>).
+			</p>
+			<p>
+				AS-path lists use Cisco’s regular expressions, in which <code>_</code> matches a space, a
+				comma, a brace, a parenthesis or either end of the path. Syntax that is not in Cisco’s
+				documentation, such as <code>\d</code> or counts in braces, is refused. Community lists may
+				use aa:nn, decimal or hexadecimal numbers and the names <code>no-export</code>, <code>no-advertise</code>,
+				<code>local-AS</code>, <code>gshut</code> and, on IOS-XE, <code>internet</code>, which is every route.
+			</p>
+			<h3>Cannot tell</h3>
+			<p>
+				A decision that depends on any of these is shown as “cannot tell”: a list that is not in the
+				paste; an expanded community list; extended or large communities; a match on an attribute
+				that an earlier sequence changed through <code>continue</code>; <code>exact-match</code> with
+				a list of more than one line; and an IPv4 match on an IPv6 route or the other way round. Cisco
+				recommends a separate sequence for each address family but does not document what the other
+				family’s match does, so a route-map that mixes them is often clearer split into one for IPv4
+				and one for IPv6.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The configuration and routes are read in your browser, in a separate worker. They are not sent
+		anywhere, kept on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { configBox, tryList } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, make } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { detectedText, readPlatform } from '../../lib/platform';
+	import { simulator } from '../../lib/policy/client';
+	import type { RouteInput } from '../../lib/policy/evaluate';
+	import { POLICY_SAMPLES, type PolicyTry } from '../../lib/policy/examples';
+	import type { PolicyResult } from '../../lib/policy/report';
+	import { parseRouteLine, routeLine } from '../../lib/policy/routes';
+	import { resultOf } from '../../lib/worker-client';
+	import { batchOf, evaluationOf } from '../../ui/policy/evaluation';
+	import { findingsOf } from '../../ui/policy/findings';
+
+	const mapSelect = $<HTMLSelectElement>('#map');
+	const result = $('#result');
+	const findings = $('#findings');
+	const batchResult = $('#batch-result');
+	const routes = $<HTMLTextAreaElement>('#routes');
+	const triesBox = $('#tries');
+	const {
+		box: config,
+		platform,
+		choice,
+		detected,
+		outcome,
+		openLinked,
+	} = configBox({
+		tool: 'route-policy',
+		samples: POLICY_SAMPLES,
+		result: '#outcome-from',
+		filled: document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('.route-grid input, .route-grid select, #routes'),
+		replaced: (sample) => {
+			if (sample) sampleRoutes(sample);
+			else showTries([]);
+			run();
+		},
+		typed: () => {
+			showTries(currentTries());
+			runLater();
+		},
+		refused: (message) => fail(message),
+	});
+	const sim = simulator();
+	const runLater = debounce(run, 250);
+
+	const field = (id: string) => $<HTMLInputElement | HTMLSelectElement>(`#r-${id}`);
+	const FIELDS: [keyof RouteInput, string][] = [
+		['prefix', 'prefix'],
+		['asPath', 'path'],
+		['communities', 'communities'],
+		['localPref', 'lp'],
+		['med', 'med'],
+		['weight', 'weight'],
+		['origin', 'origin'],
+		['tag', 'tag'],
+		['nextHop', 'nh'],
+		['peer', 'peer'],
+	];
+
+	function formRoute(): RouteInput {
+		const input: RouteInput = { prefix: '' };
+		for (const [key, id] of FIELDS) input[key] = field(id).value;
+		return input;
+	}
+
+	function fillForm(input: RouteInput) {
+		for (const [key, id] of FIELDS) field(id).value = input[key] ?? (key === 'origin' ? 'igp' : '');
+	}
+
+	// --- Running
+
+	function fail(message: string) {
+		detected.textContent = '';
+		findings.replaceChildren();
+		batchResult.replaceChildren();
+		result.replaceChildren(make('p', 'note bad', message));
+		outcome.say('Not analyzed.');
+	}
+
+	async function run() {
+		const text = config.value;
+		if (!text.trim()) {
+			detected.textContent = '';
+			mapSelect.replaceChildren(make('option', '', 'None found yet'));
+			mapSelect.disabled = true;
+			findings.replaceChildren();
+			result.replaceChildren(make('p', 'muted', 'Paste a configuration with a route-map, or load an example.'));
+			outcome.say('');
+			batchResult.replaceChildren();
+			return;
+		}
+		const lines = routes.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+		const parsedLines = lines.map(parseRouteLine);
+		const batchInputs = parsedLines.filter((p): p is RouteInput => typeof p !== 'string');
+		const answer = await sim.run({ text, platform: choice(), map: mapSelect.value, routes: [formRoute(), ...batchInputs] });
+		const res = resultOf(answer, 'evaluated', {
+			timeout: 'The simulation took too long and was stopped. An AS-path expression may be too costly to run.',
+			failed: 'The simulation failed.',
+		});
+		if (res === undefined) return;
+		if (typeof res === 'string') return fail(res);
+		showMaps(res);
+		findings.replaceChildren(...findingsOf(res.analysis, res.maps.map((m) => m.name)));
+		detected.textContent = detectedText(platform.value, res.platform, readPlatform(text));
+		if (!res.map) {
+			result.replaceChildren(make('p', 'note', 'No route-map found. The tool reads lines such as "route-map NAME permit 10", followed by its match and set lines.'));
+			outcome.say('No route-map found.');
+			batchResult.replaceChildren();
+			return;
+		}
+		const [single, ...rest] = res.results;
+		result.replaceChildren(typeof single === 'string' ? make('p', 'hint error', `Check the route: ${single}`) : evaluationOf(single, res.platform, res.map, res.analysis));
+		// A line that could not be read has its reason in place of its result.
+		batchResult.replaceChildren(...batchOf(lines.map((line, i) => ({ line, outcome: typeof parsedLines[i] === 'string' ? parsedLines[i] : rest.shift()! }))));
+		outcome.say(typeof single === 'string' ? 'The route could not be read.' : single.reason);
+	}
+
+	function showMaps(res: Extract<PolicyResult, { kind: 'evaluated' }>) {
+		const chosen = res.map ?? '';
+		mapSelect.replaceChildren(
+			...(res.maps.length
+				? res.maps.map((m) => {
+						const o = make('option', '', `${m.name} (${plural(m.sequences, 'sequence')})`);
+						o.value = m.name;
+						return o;
+					})
+				: [make('option', '', 'None found')]),
+		);
+		mapSelect.value = chosen;
+		mapSelect.disabled = res.maps.length < 2;
+	}
+
+	// --- Samples and input
+
+	// Each try names its route-map when the sample's tries are for more than one.
+	function showTries(tries: PolicyTry[]) {
+		const several = new Set(tries.map((t) => t.map)).size > 1;
+		triesBox.hidden = !tries.length;
+		triesBox.replaceChildren(
+			...tryList(
+				tries.map((t) => ({
+					label: t.description,
+					note: several ? `(${t.map})` : undefined,
+					run: () => {
+						const input = parseRouteLine(t.route);
+						if (typeof input === 'string') return;
+						fillForm(input);
+						if ([...mapSelect.options].some((o) => o.value === t.map)) mapSelect.value = t.map;
+						run();
+					},
+				})),
+			),
+		);
+	}
+
+	function currentTries() {
+		return POLICY_SAMPLES.find((s) => s.config === config.value)?.tries ?? [];
+	}
+
+	// A sample comes with routes to try: its first one goes in the form, and those for the same
+	// route-map in the box for several routes.
+	function sampleRoutes(sample: (typeof POLICY_SAMPLES)[number]) {
+		mapSelect.replaceChildren();
+		const first = parseRouteLine(sample.tries[0].route);
+		if (typeof first !== 'string') fillForm(first);
+		routes.value = sample.tries.filter((t) => t.map === sample.tries[0].map).map((t) => t.route).join('\n');
+		showTries(sample.tries);
+	}
+
+	platform.addEventListener('change', run);
+	mapSelect.addEventListener('change', run);
+	routes.addEventListener('input', runLater);
+	for (const [, id] of FIELDS) field(id).addEventListener('input', runLater);
+	$('#add-route').addEventListener('click', () => {
+		const line = routeLine(formRoute());
+		routes.value = routes.value.trim() ? `${routes.value.trimEnd()}\n${line}` : line;
+		$<HTMLDetailsElement>('#batch').open = true;
+		run();
+	});
+
+	if (!openLinked()) run();
+</script>
+
+<style>
+	#map {
+		min-width: 14rem;
+	}
+
+	.findings {
+		margin-top: 2.5rem;
+	}
+	.findings:empty {
+		display: none;
+	}
+	.findings :global(h2) {
+		margin: 0 0 0.8rem;
+		font-size: 1.05rem;
+	}
+	.findings :global(h3) {
+		margin: 1.4rem 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.findings :global(h3 code) {
+		font-size: 0.9rem;
+	}
+	.findings :global(.finding-table td.num) {
+		width: 4.5rem;
+	}
+	.findings :global(.finding-table td.what) {
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.findings :global(.finding-table td.mono) {
+		width: 45%;
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		overflow-wrap: anywhere;
+	}
+	.findings :global(.finding-table td.mono .muted) {
+		display: block;
+		font-family: var(--font-sans);
+		font-size: 0.8rem;
+	}
+	.findings :global(.note) {
+		margin-top: 1rem;
+	}
+	.route-section {
+		margin-top: 2.5rem;
+	}
+	.route-section h2 {
+		margin: 0 0 0.8rem;
+		font-size: 1.05rem;
+	}
+	.route-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+		gap: 0.9rem 1.1rem;
+		margin-bottom: 1.25rem;
+	}
+	.route-grid .prefix,
+	.route-grid .hop {
+		grid-column: span 2;
+	}
+	.route-grid .path,
+	.route-grid .comms {
+		grid-column: span 3;
+	}
+	.tries {
+		margin-bottom: 1rem;
+	}
+
+	.results :global(.verdict) {
+		font-size: 0.98rem;
+	}
+	.results :global(.verdict .badge) {
+		font-size: 0.85rem;
+	}
+	.results :global(h3) {
+		margin: 1.4rem 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.results :global(td.mono) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.results :global(td.num) {
+		width: 3.5rem;
+	}
+	.results :global(td.what) {
+		width: 50%;
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.results :global(.trace tr.seq-row td) {
+		padding-top: 0.7rem;
+		font-weight: 500;
+	}
+	.results :global(.trace tr.seq-row td.what) {
+		font-weight: 400;
+	}
+	.results :global(.trace tr.not-reached td),
+	.results :global(.trace tr.skipped td) {
+		color: var(--faint);
+	}
+	.results :global(.trace tr.line-row td.mono) {
+		padding-left: 1.4rem;
+	}
+	.results :global(.trace td.mark) {
+		text-align: center;
+		font-family: var(--font-mono);
+	}
+	.results :global(.trace tr.yes td.mark) {
+		color: var(--accent);
+	}
+	.results :global(.trace tr.no td.mark) {
+		color: var(--bad);
+	}
+	.results :global(.trace tr.unsure td.mark) {
+		color: var(--warn);
+	}
+	.results :global(.trace tr.current td:first-child) {
+		box-shadow: inset 2px 0 0 var(--accent);
+	}
+	.results :global(.attrs tr.changed td) {
+		background: var(--code-bg);
+	}
+	.results :global(.attrs td .badge) {
+		margin-left: 0.5rem;
+	}
+	.results :global(.line-note) {
+		display: block;
+		margin-top: 0.25rem;
+	}
+	.results :global(.batch-table td.mono) {
+		width: 40%;
+	}
+
+	.batch {
+		margin-top: 2rem;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+	.batch summary {
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.batch-body {
+		display: grid;
+		gap: 1rem;
+		margin-top: 0.8rem;
+	}
+	.batch-body .hint code {
+		font-size: 0.82rem;
+	}
+
+	@media (max-width: 700px) {
+		.route-grid {
+			grid-template-columns: 1fr 1fr;
+		}
+		.route-grid .prefix,
+		.route-grid .hop,
+		.route-grid .path,
+		.route-grid .comms {
+			grid-column: 1 / -1;
+		}
+		.results :global(.trace thead) {
+			display: none;
+		}
+		.results :global(.trace tr) {
+			display: grid;
+			grid-template-columns: 2.6rem 1fr;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.trace td) {
+			padding-left: 0.5rem;
+			border-bottom: none;
+		}
+		.results :global(.trace td.what) {
+			grid-column: 1 / -1;
+			width: auto;
+			padding-top: 0;
+		}
+		.results :global(.trace tr.line-row td.mono) {
+			padding-left: 0.5rem;
+		}
+		.results :global(td.num) {
+			width: auto;
+		}
+	}
+</style>

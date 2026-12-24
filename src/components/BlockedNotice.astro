@@ -1,0 +1,127 @@
+---
+// Shown when the page's security policy stops a request to a host the tool does not list in
+// `connect` (src/data/tools.ts). That happens when a service moves or starts redirecting to a new
+// host, so the visitor is told what was blocked and asked to report it, instead of seeing only
+// that the service did not answer. For a blocked redirect the browser reports only the original
+// URL, which is allowed, so that case is described as a redirect from that host. When more than
+// one service redirects, the notice suggests an extension or the network instead of a move.
+
+interface Props {
+	connect: readonly string[];
+}
+
+const { connect } = Astro.props;
+---
+
+<div class="blocked" id="blocked" role="alert" data-connect={JSON.stringify(connect)} hidden>
+	<p>
+		Your browser blocked <span id="blocked-what"></span>, because this page may contact only the
+		services named under its title. Some results may be missing. <span id="blocked-why">The service
+		has probably moved;</span> please <a href="/contact/" id="blocked-report">let me know</a> so I
+		can fix it.
+	</p>
+	<button type="button" id="blocked-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
+</div>
+
+<script>
+	import { allows } from '../lib/csp';
+
+	const notice = document.getElementById('blocked')!;
+	const what = document.getElementById('blocked-what')!;
+	const why = document.getElementById('blocked-why')!;
+	const connect: string[] = JSON.parse(notice.dataset.connect ?? '[]');
+	const report = document.getElementById('blocked-report') as HTMLAnchorElement;
+	const blocked = new Set<string>();
+	// The link opens the contact form with this page and the hosts filled in
+	// (blockedMessage in src/lib/contact.ts): only the page's path and host names, never the
+	// visitor's input.
+	const hosts = { blocked: new Set<string>(), redirect: new Set<string>() };
+	const reportLink = () => {
+		const query = new URLSearchParams({ tool: location.pathname });
+		for (const [key, set] of Object.entries(hosts)) if (set.size) query.set(key, [...set].join(','));
+		report.href = `/contact/?${query}`;
+	};
+
+	document.addEventListener('securitypolicyviolation', (event) => {
+		// Only this site's own policy blocks. A report-only policy (Cloudflare adds one to some
+		// responses, reporting to csp-reporting.cloudflare.com) blocks nothing, yet fires the same
+		// event: its reports for allowed hosts had read as blocked redirects.
+		if (event.disposition !== 'enforce' || event.effectiveDirective !== 'connect-src') return;
+		let description: string;
+		try {
+			const url = new URL(event.blockedURI);
+			if (url.origin === location.origin) return;
+			const redirect = allows(connect, url.href);
+			description = redirect ? `a redirect from ${url.host} to another site` : `a request to ${url.host}`;
+			hosts[redirect ? 'redirect' : 'blocked'].add(url.hostname);
+			reportLink();
+		} catch {
+			description = 'a request to another site';
+		}
+		blocked.add(description);
+		what.textContent = [...blocked].join(' and ');
+		// Several services redirecting at once is rarely the services moving together: more
+		// often an extension or the network (a VPN's filter, a captive portal) rewrote the
+		// requests, so the visitor is pointed there first.
+		if (hosts.redirect.size > 1)
+			why.textContent =
+				'Several services redirecting at once usually means a browser extension or the network is changing the requests; try a private window without extensions. If it still happens,';
+		notice.hidden = false;
+	});
+
+	document.getElementById('blocked-close')!.addEventListener('click', () => {
+		notice.hidden = true;
+	});
+</script>
+
+<style>
+	.blocked {
+		position: fixed;
+		right: 1rem;
+		bottom: 1rem;
+		left: 1rem;
+		z-index: 10;
+		display: flex;
+		gap: 0.75rem;
+		align-items: start;
+		max-width: 36rem;
+		margin: 0 auto;
+		padding: 0.85rem 1rem;
+		border: 1px solid var(--mark-bad);
+		border-radius: 6px;
+		background: var(--bg);
+		box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+		font-size: 0.9rem;
+	}
+	.blocked[hidden] {
+		display: none;
+	}
+	.blocked p {
+		margin: 0;
+	}
+	.blocked button {
+		flex: none;
+		/* 28px square, above the 24px touch target minimum. */
+		display: grid;
+		place-items: center;
+		width: 1.75rem;
+		height: 1.75rem;
+		margin: -0.25rem -0.4rem 0 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.blocked svg {
+		width: 0.9rem;
+		height: 0.9rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+	}
+	.blocked button:hover {
+		color: var(--text);
+	}
+</style>

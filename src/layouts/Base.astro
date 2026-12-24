@@ -1,0 +1,35 @@
+---
+import BaseHead from '../components/BaseHead.astro';
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import { cspFor } from '../lib/csp';
+
+interface Props {
+	title: string;
+	description: string;
+	// The page's Content-Security-Policy; without one it may contact only this site (src/lib/csp.ts).
+	csp?: string;
+	structured?: Record<string, unknown>;
+	image?: { path: string; alt: string };
+	// Keeps the page out of search results; leave it out of the sitemap too (astro.config.mjs).
+	noindex?: boolean;
+}
+
+const { title, description, structured, image, noindex } = Astro.props;
+const csp = Astro.props.csp ?? cspFor();
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<BaseHead title={title} description={description} csp={csp} structured={structured} image={image} noindex={noindex} />
+	</head>
+	<body>
+		<a class="skip-link" href="#main">Skip to content</a>
+		<Header />
+		<main id="main">
+			<slot />
+		</main>
+		<Footer />
+	</body>
+</html>

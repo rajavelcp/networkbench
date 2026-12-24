@@ -1,0 +1,228 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="MAC address lookup"
+	description="Find the vendor behind a MAC address, decode multicast, VRRP and HSRP addresses, convert formats and get the EUI-64 link-local address."
+>
+	<p class="lead">
+		Find the vendor behind a MAC address, see what multicast and virtual router addresses are for,
+		and convert between formats. Paste one address, or a MAC or ARP table from any device.
+	</p>
+
+	<div class="form">
+		<div class="field">
+			<span class="side-head">
+				<label for="input">MAC addresses <small>any format, or command output with MACs in it</small></label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+			<textarea id="input" rows="6" spellcheck="false" autocapitalize="off"></textarea>
+		</div>
+		<div class="fields">
+			<label class="field">
+				<span>Show as</span>
+				<select id="style">
+					<option value="colon">aa:bb:cc:dd:ee:ff</option>
+					<option value="hyphen">aa-bb-cc-dd-ee-ff</option>
+					<option value="dot">aabb.ccdd.eeff</option>
+					<option value="bare">aabbccddeeff</option>
+				</select>
+			</label>
+			<label class="check"><input type="checkbox" id="upper" /> Uppercase</label>
+		</div>
+	</div>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		Vendor names come from the IEEE MA-L, MA-M and MA-S registries, through Wireshark’s copy of them, which this site checks for changes once a month. <span id="refreshed"></span>The list loads from this site; nothing you enter is sent anywhere.
+	</p>
+</Tool>
+
+<script>
+	import { $, copyButton, facts, filterChips, make, params, setParams, showOnly, table } from '../../lib/dom';
+	import { csvQuoted } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { statusLine } from '../../lib/outcome';
+	import {
+		type MacStyle,
+		type Vendors,
+		describeMac,
+		findMacs,
+		formatMac,
+		isLocal,
+		isMulticast,
+		linkLocal,
+		listDate,
+		lookupVendor,
+		parseVendors,
+	} from '../../lib/mac';
+
+	const input = $<HTMLTextAreaElement>('#input');
+	const style = $<HTMLSelectElement>('#style');
+	const upper = $<HTMLInputElement>('#upper');
+	const results = $('#results');
+	const say = statusLine();
+
+	const EXAMPLE = `0000.0c07.ac0a
+00:00:5e:00:01:14
+3c:22:fb:12:34:56
+01-00-5E-01-02-03
+da:a1:19:7c:2b:4e`;
+
+	// null while loading, false if it failed.
+	let vendors: Vendors | null | false = null;
+
+	const vendorOf = (hex: string) => {
+		if (vendors === null) return { name: 'Loading…', block: '' };
+		if (vendors === false) return { name: 'Vendor list unavailable', block: '' };
+		return lookupVendor(vendors, hex);
+	};
+
+	// The vendor chosen in the table filter, kept while the table still has that vendor.
+	let vendorFilter = '';
+
+	function update() {
+		const macStyle = style.value as MacStyle;
+		const show = (hex: string) => formatMac(hex, macStyle, upper.checked);
+		setParams({
+			// The linked address stays only while the box still holds it; typed or pasted text
+			// never goes in the address bar.
+			q: linked !== null && input.value === linked ? linked : '',
+			m: '',
+			f: macStyle === 'colon' ? '' : macStyle,
+			u: upper.checked ? '1' : '',
+		});
+
+		const macs = [...new Set(findMacs(input.value))];
+		if (!macs.length) {
+			say(input.value.trim() ? 'No MAC addresses found.' : '');
+			results.replaceChildren(input.value.trim() ? make('p', 'note warn', 'No MAC addresses found.') : '');
+			return;
+		}
+		const rows = macs.map((hex) => describeMac(hex, vendorOf(hex)));
+		const out: Node[] = [];
+
+		if (rows.length === 1) {
+			const [r] = rows;
+			const detail: [string, string | Node, string?][] = [
+				['Address', show(r.hex)],
+				['Vendor', r.vendor, 'plain'],
+			];
+			if (r.block) detail.push(['Registered block', r.block]);
+			detail.push(
+				['Type', r.kind, 'plain'],
+				['Administered', isLocal(r.hex) ? 'Locally (U/L bit set)' : 'Universally (IEEE-assigned)', 'plain'],
+			);
+			if (r.note) detail.push(['What it is', r.note, 'plain']);
+			if (!isMulticast(r.hex)) detail.push(['IPv6 link-local', make('span', '', linkLocal(r.hex), make('small', 'muted', '  from EUI-64'))]);
+			detail.push([
+				'Formats',
+				(['colon', 'hyphen', 'dot', 'bare'] as MacStyle[]).map((s) => formatMac(r.hex, s, upper.checked)).join('\n'),
+			]);
+			out.push(facts(detail));
+		} else {
+			const view = table(
+				['MAC', 'Vendor', 'Notes'],
+				rows.map((r) => [[show(r.hex), 'mono'], r.vendor, make('span', 'muted', r.note || (r.kind === 'Unicast' ? '' : r.kind))]),
+				[],
+				{ stack: true },
+			);
+			const tableRows = [...view.querySelectorAll<HTMLElement>('tbody tr')];
+			tableRows.forEach((row, i) => (row.dataset.filter = rows[i].vendor));
+
+			// Vendors with the most addresses first.
+			const counts = new Map<string, number>();
+			for (const r of rows) counts.set(r.vendor, (counts.get(r.vendor) ?? 0) + 1);
+			const byVendor = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+			if (!vendors || !counts.has(vendorFilter)) vendorFilter = '';
+			const chips =
+				vendors && counts.size > 1
+					? filterChips('Vendor', byVendor.map(([vendor, n]): [string, string, number] => [vendor, vendor, n]), vendorFilter, (value) => showOnly(tableRows, (vendorFilter = value)))
+					: null;
+			showOnly(tableRows, vendorFilter);
+
+			const csv = () =>
+				['MAC,Vendor,Type,Notes', ...rows.map((r) => [show(r.hex), r.vendor, r.kind, r.note].map(csvQuoted).join(','))].join('\n');
+			out.push(
+				make(
+					'section',
+					'',
+					make(
+						'div',
+						'head-row',
+						make('h2', '', `${rows.length} addresses`),
+						make('span', 'actions', copyButton(() => rows.map((r) => show(r.hex)).join('\n'), 'Copy MACs'), ' ', copyButton(csv, 'Copy as CSV')),
+					),
+					chips,
+					view,
+				),
+			);
+		}
+		results.replaceChildren(...out);
+		say(rows.length === 1 ? `${show(rows[0].hex)}: ${rows[0].vendor}` : `${rows.length} addresses found.`);
+	}
+
+	// Another tool links here with one address, ?q= (the packet decoder does); older links used ?m=.
+	// What is pasted into the box is often command output that names devices and ports, so it is
+	// kept out of the address bar, as pasted configs are.
+	const p = params();
+	const linked = p.get('q') ?? p.get('m');
+	input.value = linked ?? EXAMPLE;
+	style.value = p.get('f') ?? 'colon';
+	upper.checked = p.get('u') === '1';
+	const kept = keepText({
+		fields: [input],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(input.value).trim() && input.value !== EXAMPLE,
+		restored: update,
+	});
+	for (const el of [input]) el.addEventListener('input', kept.edited);
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		input.value = '';
+		update();
+		input.focus();
+	});
+	for (const el of [input, style, upper]) el.addEventListener('input', update);
+	update();
+
+	fetch('/data/oui.txt')
+		.then((response) => {
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			return response.text();
+		})
+		.then((text) => {
+			vendors = parseVendors(text);
+			const updated = listDate(text);
+			if (updated) $('#refreshed').textContent = `The copy here was last updated on ${updated}. `;
+		})
+		.catch((error) => {
+			console.error('Vendor list failed to load', error);
+			vendors = false;
+		})
+		.finally(update);
+</script>
+
+<style>
+	.fields .check {
+		padding-bottom: 0.55rem;
+	}
+	@media (min-width: 24rem) {
+		.results :global(.actions) {
+			white-space: nowrap;
+		}
+	}
+	.results :global(.filter) {
+		margin-bottom: 1rem;
+	}
+	.results :global(.data td:first-child) {
+		width: 12rem;
+	}
+</style>

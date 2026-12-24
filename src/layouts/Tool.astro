@@ -1,0 +1,194 @@
+---
+import BlockedNotice from '../components/BlockedNotice.astro';
+import ToolWhere from '../components/ToolWhere.astro';
+import { SITE_NAME } from '../consts';
+import { SOURCES } from '../data/sources';
+import { findTool, toolCsp, toolGroups } from '../data/tools';
+import { ogAlt, ogPath } from '../lib/og';
+import { toolData } from '../lib/structured';
+import '../styles/tools.css';
+import Base from './Base.astro';
+
+interface Props {
+	title: string;
+	description: string;
+	// The title of the tab and in search results, where it says more than the heading.
+	tabTitle?: string;
+}
+
+const { title, description, tabTitle = title } = Astro.props;
+const here = Astro.url.pathname.replace(/\/?$/, '/');
+const tool = findTool(here);
+if (!tool) throw new Error(`${here} uses the Tool layout but is not listed in src/data/tools.ts.`);
+// A tool that queries outside services must list their hosts, or its page would block them all.
+const connect = tool.connect ?? [];
+if (Boolean(tool.lookup) !== connect.length > 0)
+	throw new Error(`${here}: in src/data/tools.ts, a tool with a lookup needs connect hosts, and only such a tool.`);
+// The home page, the tools index and About promise that every tool names its sources on its page.
+if (!tool.source) throw new Error(`${here}: in src/data/tools.ts, every tool needs a source.`);
+const docs = SOURCES[here];
+if (!docs) throw new Error(`${here}: src/data/sources.ts needs an entry for every tool, empty when it follows no document.`);
+// The sentence under the title leads to the page's own section on its sources, or to the list below.
+const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
+---
+
+<Base
+	title={`${tabTitle} | ${SITE_NAME}`}
+	description={description}
+	csp={toolCsp(tool)}
+	structured={toolData(Astro.site!, tool)}
+	image={{ path: ogPath(tool), alt: ogAlt(tool) }}
+>
+	<div class="wrap tool">
+		<p class="crumb"><a href="/tools/">Tools</a></p>
+		<h1>{title.split(/(\S+-\S+)/).map((part) => (part.includes('-') ? <span class="whole">{part}</span> : part))}</h1>
+		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} long>
+			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source>{tool.source}</a> : tool.source}
+		</ToolWhere>
+		<slot />
+		{connect.length > 0 && <BlockedNotice connect={connect} />}
+
+		<section class="answers" id="sources" aria-label="Sources and corrections">
+			{
+				docs.length > 0 && (
+					<>
+						<h2>Sources</h2>
+						<ul>
+							{docs.map((doc) => (
+								<li>
+									<a href={doc.href} rel="noopener">{doc.name}</a>{doc.use && <span class="use">, for {doc.use}</span>}
+								</li>
+							))}
+						</ul>
+					</>
+				)
+			}
+			<p>
+				<a href={`/contact/?${new URLSearchParams({ wrong: here })}`}>Report a wrong answer</a>. The link
+				tells the form which tool it was, and nothing you entered here.
+			</p>
+		</section>
+
+		<nav class="more-tools" aria-label="More tools">
+			<div class="section-head">
+				<h2>More tools</h2>
+				<a href="/tools/">All tools</a>
+			</div>
+			<div class="more-grid">
+				{
+					toolGroups.map((group) => (
+						<div>
+							<h3>{group.title}</h3>
+							<ul>
+								{group.tools.map((tool) => (
+									<li>
+										<a href={tool.href} aria-current={tool.href === here ? 'page' : undefined}>
+											{tool.title}
+										</a>
+									</li>
+								))}
+							</ul>
+						</div>
+					))
+				}
+			</div>
+		</nav>
+	</div>
+</Base>
+
+<script>
+	// The sources link to the page's own section on them, often in the closed reference: open it,
+	// on the click and when the page is opened at that address.
+	function reveal(id: string) {
+		const target = document.getElementById(id);
+		const fold = target?.closest('details');
+		if (!target || !fold) return false;
+		fold.open = true;
+		target.scrollIntoView();
+		return true;
+	}
+	const link = document.querySelector<HTMLAnchorElement>('a[data-source]');
+	const id = link?.hash.slice(1);
+	if (id && location.hash === `#${id}`) reveal(id);
+	link?.addEventListener('click', (event) => {
+		if (id && reveal(id)) {
+			event.preventDefault();
+			history.replaceState(null, '', `#${id}`);
+		}
+	});
+</script>
+
+<style>
+	/* A hyphenated word in a title ("best-path", "prefix-list") never breaks at its hyphen. */
+	.whole {
+		white-space: nowrap;
+	}
+	/* A tool's title has no break of its own to keep (the home headline does), so its lines are
+	   evened: "IP WHOIS, ASN and prefix lookup" had left "lookup" alone on a phone. */
+	h1 {
+		text-wrap: balance;
+	}
+	.answers {
+		margin-top: 3rem;
+		font-size: 0.92rem;
+	}
+	.answers h2 {
+		margin: 0 0 0.5rem;
+		font-size: 1.1rem;
+	}
+	.answers ul {
+		margin-bottom: 1rem;
+	}
+	.answers li {
+		padding: 0.2rem 0;
+		line-height: 1.4;
+	}
+	/* 24px tall to tap (WCAG 2.5.8). */
+	.answers a {
+		padding: 0.2rem 0;
+	}
+	.answers p,
+	.answers .use {
+		color: var(--muted);
+	}
+	.answers p {
+		margin: 0;
+	}
+	.more-tools {
+		margin-top: 4rem;
+	}
+	.more-grid {
+		display: grid;
+		/* min() keeps one column within a narrow screen with large browser text (WCAG 1.4.10). */
+		grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+		gap: 1.25rem 2rem;
+		margin-top: 1rem;
+	}
+	h3 {
+		margin: 0 0 0.4rem;
+		font-size: 0.85rem;
+		font-weight: 600;
+		line-height: 1.4;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	/* Each link is at least 24px tall (WCAG 2.5.8): the padding is on the link, not the item. */
+	.more-tools li a {
+		display: inline-block;
+		padding: 0.2rem 0;
+		line-height: 1.4;
+		color: var(--muted);
+		font-size: 0.9rem;
+		text-decoration: none;
+	}
+	.more-tools li a:hover {
+		color: var(--accent);
+	}
+	.more-tools li a[aria-current='page'] {
+		color: var(--text);
+		font-weight: 500;
+	}
+</style>

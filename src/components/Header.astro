@@ -1,0 +1,116 @@
+---
+import { NAV } from '../consts';
+import HeaderLink from './HeaderLink.astro';
+import ThemeToggle from './ThemeToggle.astro';
+---
+
+<header>
+	<nav class="wrap" aria-label="Main">
+		<!-- The name as a router's privileged-mode prompt, "networkbench#", and a block cursor: a
+		     prompt waiting, and the square that ends a proof. The "#" is fainter, so the name stays
+		     the name, and hidden from screen readers, like the block. On a phone the name folds to
+		     "nb", the favicon's. The link's name follows what is on screen (WCAG 2.5.3): "networkbench"
+		     on a wide screen, "nb (networkbench)" on a phone, so voice control finds it by "nb" and
+		     screen readers still hear the whole name, as one word. -->
+		<a class="brand" href="/"
+			><span class="full">networkbench</span><span class="short">nb<span class="sr-only"> (networkbench)</span></span><span
+				class="prompt"
+				aria-hidden="true">#</span><span class="cursor" aria-hidden="true"></span></a
+		>
+		<div class="links">
+			{NAV.map((item) => <HeaderLink href={item.href}>{item.label}</HeaderLink>)}
+			<ThemeToggle />
+		</div>
+	</nav>
+</header>
+
+<style>
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem 1.5rem;
+		padding-top: 1.75rem;
+	}
+	.brand {
+		/* At least 24px tall to tap (WCAG 2.5.8), and room at the sides so the focus ring clears the
+		   "n" and the block, without moving the text. */
+		padding: 0.2rem 0.3rem;
+		margin-inline: -0.3rem;
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 1.15rem;
+		font-weight: 500;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.prompt {
+		color: var(--faint);
+	}
+	/* Under the pointer or the keyboard the "#" takes the text colour, so the logo answers like
+	   every other link, with reduced motion too, where the block does not blink. */
+	.brand:hover .prompt,
+	.brand:focus-visible .prompt {
+		color: var(--text);
+	}
+	/* One character cell, drawn, from the descender to the ascender as a terminal draws it. */
+	.cursor {
+		display: inline-block;
+		width: 0.6em;
+		height: 1.1em;
+		margin-left: 0.12em;
+		vertical-align: -0.2em;
+		background: var(--led);
+	}
+	/* Solid at rest. It blinks only while the visitor points at it or focuses it: nothing on
+	   the page blinks on its own (WCAG 2.2.2). */
+	@media (prefers-reduced-motion: no-preference) {
+		.brand:hover .cursor,
+		.brand:focus-visible .cursor {
+			animation: blink 1.06s step-end infinite;
+		}
+	}
+	/* With reduced motion the block does not blink, so it takes the accent instead, a clear step
+	   from --led in both themes (darker in the light one, lighter in the dark one). */
+	@media (prefers-reduced-motion: reduce) {
+		.brand:hover .cursor,
+		.brand:focus-visible .cursor {
+			background: var(--accent);
+		}
+	}
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+	/* The links wrap when they run out of room (large browser text on a phone), rather than
+	   push the page sideways (WCAG 1.4.10). At the default size they keep one row. */
+	.links {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 1.5rem;
+	}
+	/* On a phone the links keep one row: "networkbench" folds to "nb". display: none takes the
+	   hidden form out of the link's name as well, so the name is always the one on screen. */
+	.short {
+		display: none;
+	}
+	@media (max-width: 30rem) {
+		.full {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
+	}
+	@media (max-width: 26rem) {
+		nav {
+			column-gap: 1rem;
+		}
+		.links {
+			column-gap: 1rem;
+		}
+	}
+</style>

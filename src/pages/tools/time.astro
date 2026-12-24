@@ -1,0 +1,1702 @@
+---
+import Tool from '../../layouts/Tool.astro';
+import { ABBREVIATIONS, AMBIGUOUS, formatOffset } from '../../lib/time';
+
+// The abbreviations the box reads, with the offset each is taken as, for the reference.
+const abbreviations = Object.entries(ABBREVIATIONS)
+	.filter(([name]) => name !== 'Z')
+	.map(([name, offset]) => `${name} ${offset ? formatOffset(offset).replace('UTC', '') : ''}`.trim());
+// Those used for more than one zone, with every meaning, for the reference.
+const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: list.map((meaning) => `${meaning.name} (${formatOffset(meaning.offset)})`) }));
+---
+
+<Tool
+	title="Time zone converter"
+	description="Convert a log timestamp or Unix time between time zones, and plan a change window across sites on a 24-hour strip with working hours marked."
+>
+	<p class="lead">
+		See one moment in every time zone you work with: paste a timestamp from a log, or click and
+		drag on the strip to plan a change window.
+	</p>
+
+	<!-- One band, as wide as the strip: the moment on the first line, how it is shown on the second. -->
+	<div class="bench">
+		<div class="stamp">
+			<label class="sr-only" for="input">Timestamp: a log line, a date and time, or Unix time. Empty means now.</label>
+			<input id="input" class="mono-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Timestamp, e.g. Nov 13 16:40:51 or 1794603600. Empty means now." />
+			<button class="btn-quiet" type="button" id="now">Now</button>
+			<span id="share"></span>
+		</div>
+		<p class="hint" id="hint" aria-live="polite"></p>
+		<div class="controls">
+			<span id="days"></span>
+			<span class="view">
+				<label class="length">
+					<span>Window</span>
+					<select id="duration">
+						<option value="0">Single moment</option>
+						<option value="30">30 minutes</option>
+						<option value="60">1 hour</option>
+						<option value="90">1 hour 30 minutes</option>
+						<option value="120">2 hours</option>
+						<option value="180">3 hours</option>
+						<option value="240">4 hours</option>
+						<option value="360">6 hours</option>
+						<option value="480">8 hours</option>
+						<option value="other">Other length…</option>
+					</select>
+				</label>
+				<span class="other" id="other" hidden>
+					<label class="sr-only" for="length">Window length, such as 2:30</label>
+					<input id="length" class="mono-input" autocomplete="off" spellcheck="false" placeholder="2:30" size="7" aria-describedby="length-help" />
+					<span class="hint" id="length-help">Enter to set, Escape to cancel</span>
+				</span>
+				<span class="chips" id="clock" role="group" aria-label="Clock">
+					<button type="button" class="chip" data-hours="24" aria-pressed="true">24 h</button>
+					<button type="button" class="chip" data-hours="12" aria-pressed="false">12 h</button>
+				</span>
+			</span>
+		</div>
+	</div>
+
+	<ul class="changes" id="changes" aria-label="Clock changes" hidden></ul>
+
+	<section class="strip">
+		<h2 class="sr-only" id="strip-title">Each zone</h2>
+		<p class="sr-only" id="reorder-help">Drag to reorder, or press the up and down arrow keys.</p>
+		<p class="sr-only" id="moved" aria-live="polite"></p>
+		<p class="sr-only" id="changes-said" aria-live="polite"></p>
+		<div class="frame">
+			<div class="scroll-x" id="strip" tabindex="0" aria-label="The strip. Left and right arrow keys move the moment or window by half an hour; with Shift they change the window's length." aria-describedby="strip-title"></div>
+			<div class="addrow">
+				<span class="combo">
+					<label class="sr-only" for="add">Add a time zone: city, zone name or abbreviation</label>
+					<input id="add" role="combobox" aria-expanded="false" aria-controls="matches" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="+ Add a city or time zone, e.g. Chennai, IST" />
+					<ul id="matches" role="listbox" aria-label="Matching time zones" hidden></ul>
+					<p id="nomatch" role="status" hidden></p>
+				</span>
+				<span class="undo" id="undo" hidden></span>
+			</div>
+		</div>
+		<p class="tips">
+			<span class="tip fine">Click an hour to move the moment there, to the nearest half hour. Drag across the hours to mark a window, an end to resize it, its middle to move it.</span>
+			<span class="tip keys">The left and right arrow keys move the moment by half an hour; with Shift they change the window's length.</span>
+			<span class="tip coarse">Tap an hour to move the moment there, and choose the window's length above.</span>
+		</p>
+		<p class="legend">
+			<span class="pair"><span class="key work" aria-hidden="true"></span>Working hours, 08–17</span>
+			<span class="pair"><span class="key edge" aria-hidden="true"></span>Early and late, 06–08 and 17–22</span>
+			<span class="pair"><span class="key night" aria-hidden="true"></span>Night, 22–06</span>
+			<span class="pair"><span class="key weekend" aria-hidden="true"></span>Weekend</span>
+		</p>
+	</section>
+
+	<div class="results" id="results"></div>
+
+	<details class="reference">
+		<summary>Formats it reads, and how the strip is drawn</summary>
+		<div class="ref-body">
+			<h3>Timestamps</h3>
+			<p>The box reads the first timestamp in what you paste, so a whole log line works.</p>
+			<ul>
+				<li>ISO 8601: <code>2026-11-13T16:40:51+01:00</code>, <code>2026-11-13 16:40</code>.</li>
+				<li>
+					Syslog and Cisco lines, which leave the year out: <code>Nov 13 16:40:51</code>,
+					<code>*Nov 13 16:40:51.123: %LINK-3-UPDOWN</code>. The year is this one, or last year when
+					the date would be more than a day ahead; the hint says which.
+				</li>
+				<li>
+					Dates with the month as a word: <code>13 Nov 2026 16:40</code>,
+					<code>Fri, 13 Nov 2026 16:40:51 GMT</code>, <code>13/Nov/2026:16:40:51 +0100</code>.
+				</li>
+				<li>
+					Numeric dates: <code>2026/11/13</code>, <code>13.11.2026</code>, and <code>13/11/2026</code>,
+					read day first unless the second number can only be a day. The hint says when a date
+					could be read either way.
+				</li>
+				<li>A time alone, such as <code>16:40</code> or <code>4:40 pm</code>, is today.</li>
+				<li>
+					A range, such as <code>2026-11-13 22:00–02:00</code> or <code>22:00 to 02:00 CET</code>,
+					sets the window too: from the start to the next time the clock shows the end, counted in
+					real time across a clock change. A zone after the end holds for both. The strip works in
+					half hours, so a range that is not is read as its start only, and the hint says so.
+				</li>
+				<li>
+					Unix time in seconds, milliseconds, microseconds or nanoseconds, told apart by length:
+					<code>1794603600</code>, <code>1794603600000</code>.
+				</li>
+			</ul>
+			<h3>Zones</h3>
+			<p>
+				A zone straight after the time is used: <code>Z</code>, an offset such as <code>+0100</code>,
+				<code>+01:00</code> or <code>UTC+1</code>, or one of these abbreviations: {abbreviations.map((abbreviation, i) => <Fragment>{i ? ', ' : ''}<span class="abbr">{abbreviation}</span></Fragment>)}. Further along a log line only an offset that
+				cannot be anything else counts. A timestamp with no zone is read as the first zone's
+				time; the hint offers the other listed zones instead.
+			</p>
+			<p>
+				A few abbreviations are used for more than one zone. The first meaning below is taken, and
+				the hint says so and offers the others:
+			</p>
+			<ul>
+				{meanings.map(({ name, list }) => <li><code>{name}</code>: {list.join(', ')}.</li>)}
+			</ul>
+			<h3>The strip</h3>
+			<p>
+				Working hours are 08:00 to 17:00 in every zone, Monday to Friday. That is a convention to
+				plan by, not each site's own hours or public holidays. Early and late are 06:00 to 08:00 and
+				17:00 to 22:00, and night is 22:00 to 06:00. Saturday and Sunday are the weekend everywhere.
+			</p>
+			<p>
+				The first zone is the reference: the strip shows its day, from midnight, or from noon when
+				the moment or window would end in its last hour, and every other zone says how far it is
+				from it. A zone whose hours turn half way through the first zone's, such as India's
+				beside Paris, has the minute on its row's first hour ("12:30"), and the rest of its row
+				turns at that minute too. Offsets and clock changes come from your browser's time zone
+				database.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		Time zone rules come from your browser's own database, so nothing is sent anywhere. Your list
+		of zones is remembered in this browser.
+	</p>
+</Tool>
+
+<script>
+	import { debounce } from '../../lib/debounce';
+	import { $, copyButton, facts, make, makeButton, params, setParams, table } from '../../lib/dom';
+	import { lineIcon } from '../../lib/svg';
+	import { formatClock, formatDay, formatSpan, homeZone, isoDay, isoIn, longName, partsIn, relativeTo } from '../../lib/time';
+	import {
+		HOUR,
+		type Place,
+		clockNotices,
+		durationLabel,
+		encodePlaces,
+		endTags,
+		linkedMinutes,
+		marked,
+		meaningLabel,
+		offsetWords,
+		onDate,
+		pageParams,
+		parseLength,
+		pickedHint,
+		readMoment,
+		readingPlace,
+		shareParams,
+		shiftDays,
+		startingPlaces,
+		stepHalfHour,
+		stripStart,
+		wall,
+		windowLine,
+		windowText,
+	} from '../../lib/time-plan';
+	import { drawStrip, spaceLabels } from '../../ui/time/strip';
+	import { zoneSearch } from '../../ui/time/zone-search';
+
+	const input = $<HTMLInputElement>('#input');
+	const hint = $('#hint');
+	const duration = $<HTMLSelectElement>('#duration');
+	const lengthBox = $<HTMLInputElement>('#length');
+	// The window length in use; the list shows "Other length…" while one is being typed.
+	let length = 0;
+	const results = $('#results');
+
+	const CLOCK = 'time-clock';
+	const STORE = 'time-zones';
+	const read = (key: string) => {
+		try {
+			return localStorage.getItem(key);
+		} catch {
+			return null;
+		}
+	};
+	const write = (key: string, value: string) => {
+		try {
+			localStorage.setItem(key, value);
+		} catch {}
+	};
+	const p = params();
+	// 24-hour times unless 12-hour was chosen, in the link or on an earlier visit.
+	let twelve = (p.get('h') ?? read(CLOCK)) === '12';
+
+	// ---- The list of zones: from the link, else the last one used here, else local and UTC ----
+
+	// The browser gives a zone, not a place: on Windows, Denmark comes out as Paris. Its
+	// languages usually say which country it is.
+	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+	const local = homeZone(browserZone, navigator.languages?.length ? navigator.languages : [navigator.language]);
+	const places: Place[] = startingPlaces(p.get('z'), read(STORE), browserZone, local);
+
+	// ---- The moment being shown ----
+
+	let at = new Date();
+	// Whether the moment is "now" rather than something typed or picked.
+	let live = true;
+	// Whether the text in the box names no zone, so it is read as the first zone's time, or
+	// another listed zone's when the visitor picks one under the box (`readIn`).
+	let assumed = false;
+	let readIn: string | null = p.get('in');
+	// The offset an abbreviation used for more than one zone (CST, IST) is taken as, when the
+	// visitor picks a meaning other than the first under the box.
+	const linkedAs = Number(p.get('as'));
+	let readAs: number | null = p.get('as') && Number.isInteger(linkedAs) ? linkedAs : null;
+	const reading = () => readingPlace(places, readIn);
+
+	const home = () => places[0].zone;
+	// Whether the text in the box could not be read, so the strip and results still show the
+	// moment before it, dimmed.
+	let stale = false;
+	const showHint = (text: string, error = false) => {
+		hint.textContent = text;
+		hint.classList.toggle('error', error);
+	};
+
+	function readInput() {
+		const place = reading();
+		const result = readMoment(input.value, place, new Date(), readAs);
+		stale = 'error' in result;
+		if ('error' in result) {
+			const shown = live ? 'the time now' : `${wall(at, home())}, ${places[0].name} time`;
+			return showHint(`${result.error} Still showing ${shown}.`, true);
+		}
+		({ at, live, assumed } = result);
+		// A range typed in the box sets the window's length too.
+		if (result.minutes) setDuration(result.minutes);
+		showHint(result.hint);
+		// Now moves on its own; this keeps the minute shown, in the box, the link and the copies.
+		if (live) {
+			const keep = makeButton('readin', 'Keep this time', () => {
+				pick(new Date(Math.floor(Date.now() / 60000) * 60000));
+				input.focus();
+			});
+			return hint.append(' ', keep);
+		}
+		// An abbreviation used for more than one zone: the hint has said which meaning is taken,
+		// and each other one is offered.
+		if (result.others) {
+			const links = result.others.map((meaning, i, all) => {
+				const button = makeButton('readin', meaningLabel(meaning), () => {
+					readAs = meaning.offset;
+					readInput();
+					update();
+					hint.querySelector<HTMLElement>('.readin')?.focus();
+				});
+				return [i ? (i === all.length - 1 ? ' or ' : ', ') : '', button];
+			});
+			return hint.append(' Read it as ', ...links.flat(), ' instead.');
+		}
+		// A log line from another site names no zone either: it can be read in any listed zone.
+		const others = assumed ? places.filter((other) => other !== place) : [];
+		if (!others.length) return;
+		const links = others.map((other, i) => {
+			const button = makeButton('readin', other.name, () => {
+				readIn = other.zone;
+				readInput();
+				update();
+				hint.querySelector<HTMLElement>('.readin')?.focus();
+			});
+			button.setAttribute('aria-label', `Read it as ${other.name} time`);
+			return [i ? (i === others.length - 1 ? ' or ' : ', ') : '', button];
+		});
+		hint.append(' Read it as ', ...links.flat(), ' time instead.');
+	}
+
+	// A change made on the strip (a drag, a click or its keys) can be undone until the next
+	// change of the moment, window or zones: a drag that slips is easy to make.
+	type Before = { value: string; length: number; readIn: string | null; readAs: number | null };
+	const before = (): Before => ({ value: input.value, length, readIn, readAs });
+	function dropMomentUndo() {
+		const undo = $('#undo');
+		if (undo.dataset.kind === 'moment') undo.hidden = true;
+	}
+	function offerUndo(was: Before) {
+		const what = length ? 'Window' : 'Moment';
+		const undo = $('#undo');
+		const button = makeButton('readin', 'Undo', () => {
+			input.value = was.value;
+			readIn = was.readIn;
+			readAs = was.readAs;
+			setDuration(was.length);
+			readInput();
+			update();
+			undo.hidden = true;
+			$('#moved').textContent = `${what} put back.`;
+		});
+		button.setAttribute('aria-label', `Undo: put the ${what.toLowerCase()} back`);
+		undo.dataset.kind = 'moment';
+		undo.replaceChildren(`${what} moved. `, button);
+		undo.hidden = false;
+	}
+
+	// Sets the moment from the strip or the date controls, and writes it back as text.
+	function pick(date: Date) {
+		dropMomentUndo();
+		at = date;
+		live = false;
+		stale = false;
+		assumed = true;
+		readIn = null;
+		readAs = null;
+		input.value = wall(date, home());
+		showHint(pickedHint(places[0]));
+		update();
+	}
+
+	// A moment, and maybe a window's length, picked on the strip with the pointer.
+	function pickOnStrip(date: Date, minutes?: number) {
+		const was = before();
+		if (minutes !== undefined) setDuration(minutes);
+		pick(date);
+		offerUndo(was);
+	}
+
+	// Changes the list of zones. Text with no zone is the first zone's time, so when another
+	// zone comes first, the text is rewritten in that zone to keep the same moment, in the
+	// page and in the link.
+	function changePlaces(change: () => void) {
+		$('#undo').hidden = true;
+		const homeBefore = home();
+		const readBefore = reading().zone;
+		change();
+		// A new first zone has its own midnight and noon.
+		if (home() !== homeBefore) shownFrom = null;
+		if (readIn !== null && (readIn === home() || !places.some((place) => place.zone === readIn))) readIn = null;
+		// Text that could not be read stays as typed; its message names the new first zone.
+		if (stale) readInput();
+		else if (!live && assumed && reading().zone !== readBefore) {
+			input.value = wall(at, home());
+			readIn = null;
+			showHint(pickedHint(places[0]));
+		} else if (!live && assumed) readInput();
+		update();
+	}
+
+	// Moves a zone to another place in the list. The control used keeps the focus in the
+	// zone's new row: its handle or the arrow pressed, or the handle once that arrow is gone (at
+	// the top or the bottom).
+	let refocus: string | null = null;
+	// Where the strip starts now, kept while the window fits in it (see stripStart).
+	let shownFrom: number | null = null;
+	// Whether a new clock change note is announced: not on the first drawing.
+	let announceChanges = false;
+	function moveZone(from: number, to: number) {
+		if (to < 0 || to >= places.length || to === from) return;
+		const name = places[from].name;
+		const used = document.activeElement?.classList;
+		const control = ['grip', 'up', 'down'].find((name) => used?.contains(name));
+		refocus = control ? `[data-index="${to}"].${control}` : null;
+		changePlaces(() => places.splice(to, 0, ...places.splice(from, 1)));
+		$('#moved').textContent = `${name} moved to ${to + 1} of ${places.length}${to === 0 ? `; times are now laid out on ${name}'s day` : ''}.`;
+	}
+
+	// Removes a zone. When its button had the focus, the focus goes to the handle of the zone that
+	// takes its place (or the one above, for the last), or to the box that adds a zone once a
+	// single zone is left, as that one has no handle.
+	function removeZone(index: number) {
+		const place = places[index];
+		const left = places.length - 1;
+		if (document.activeElement?.classList.contains('remove')) refocus = left > 1 ? `[data-index="${Math.min(index, left - 1)}"].grip` : '#add';
+		changePlaces(() => places.splice(index, 1));
+		$('#moved').textContent = `${place.name} removed${index === 0 ? `; times are now laid out on ${places[0].name}'s day` : ''}. Undo is under the strip.`;
+		// Until the list changes again, the zone can be put back where it was.
+		const undo = $('#undo');
+		const button = makeButton('readin', 'Undo', () => {
+			refocus = `[data-index="${index}"].grip`;
+			changePlaces(() => places.splice(index, 0, place));
+			$('#moved').textContent = `${place.name} put back, ${index + 1} of ${places.length}.`;
+		});
+		button.setAttribute('aria-label', `Undo: put ${place.name} back`);
+		undo.dataset.kind = 'zone';
+		undo.replaceChildren(`${place.name} removed. `, button);
+		undo.hidden = false;
+	}
+
+	// ---- Drawing ----
+
+	// Sets the window length, adding it to the list when it is not one of the usual choices.
+	function setDuration(minutes: number) {
+		if (![...duration.options].some((option) => Number(option.value) === minutes)) {
+			const option = make('option', '', durationLabel(minutes));
+			option.value = String(minutes);
+			duration.insertBefore(option, [...duration.options].find((other) => other.value === 'other' || Number(other.value) > minutes) ?? null);
+		}
+		duration.value = String(minutes);
+		length = minutes;
+		$('#other').hidden = true;
+	}
+
+	// A small clock face, drawn, at the start of each clock change note.
+	function clockIcon() {
+		const icon = lineIcon('M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11M8 5v3l2 1.5');
+		icon.classList.add('clock-icon');
+		return icon;
+	}
+
+	// Two links of a chain, drawn, before each Copy link to this view.
+	const linkIcon = () => lineIcon('M7.3 4.8l1.4-1.4a2.6 2.6 0 0 1 3.7 3.7l-1.4 1.4M8.7 11.2l-1.4 1.4a2.6 2.6 0 0 1-3.7-3.7l1.4-1.4M6.6 9.4l2.8-2.8');
+
+	// Whether the strip is laid out for a phone.
+	const narrow = matchMedia('(max-width: 560px)');
+
+	// Buttons to step half an hour or a day at a time, with a date picker between them. Built
+	// once, so a button keeps the focus when pressed; update() only sets the date shown.
+	const date = make('input');
+	// The day written out beside the picker, whose numbers follow the browser's locale.
+	const dayName = make('span', 'dayname');
+	dayName.setAttribute('aria-hidden', 'true');
+	// With a window shown, a step button moves the whole window, and its name says so.
+	const button = (label: string | Node, name: string, to: () => Date, moves: string) => {
+		const el = makeButton(label instanceof SVGElement ? 'btn-quiet step' : 'btn-quiet', label, () => pick(to()));
+		el.setAttribute('aria-label', name);
+		el.title = name;
+		el.dataset.name = name;
+		el.dataset.moves = `Move the window ${moves}`;
+		return el;
+	};
+	// The half-hour steps. On a phone they join the Window row and the clock choice joins Now,
+	// which saves a row above the strip; the unit is dropped where even that is too narrow.
+	const minLabel = (sign: string) => make('span', '', `${sign}30`, make('span', 'unit', ' min'));
+	const halfHours = make(
+		'span',
+		'group halves',
+		button(minLabel('−'), '30 minutes earlier', () => stepHalfHour(at, -1), '30 minutes earlier'),
+		button(minLabel('+'), '30 minutes later', () => stepHalfHour(at, 1), '30 minutes later'),
+	);
+	function dayControls() {
+		date.type = 'date';
+		date.addEventListener('change', () => {
+			const [y, m, d] = date.value.split('-').map(Number);
+			if (y && m && d) pick(onDate(at, home(), y, m, d));
+		});
+		return make(
+			'div',
+			'days',
+			make(
+				'span',
+				'group',
+				button(lineIcon('M10 3.5L5.5 8l4.5 4.5'), 'Previous day', () => shiftDays(at, home(), -1), 'a day earlier'),
+				date,
+				button(lineIcon('M6 3.5L10.5 8 6 12.5'), 'Next day', () => shiftDays(at, home(), 1), 'a day later'),
+				dayName,
+			),
+			halfHours,
+		);
+	}
+	$('#days').replaceChildren(dayControls());
+	const clockChips = $('#clock');
+	function arrange() {
+		if (narrow.matches) {
+			$('.view').append(halfHours);
+			$('.stamp').append(clockChips);
+		} else {
+			$('#days .days').append(halfHours);
+			$('.view').append(clockChips);
+		}
+	}
+	narrow.addEventListener('change', arrange);
+	arrange();
+
+	// The strip's box keeps its place between drawings, so it stays scrolled where the visitor
+	// left it; when the moment or window is out of view (on a phone, say), it is brought in.
+	const stripBox = $('#strip');
+	function showWindow(grid: HTMLElement, from: number, to: number, dayStart: number) {
+		const names = grid.querySelector<HTMLElement>('.place');
+		if (!names || stripBox.scrollWidth <= stripBox.clientWidth) return;
+		// On a phone the names sit on their own lines, so the hours start at the left edge.
+		const left = grid.classList.contains('stacked') ? 0 : names.offsetWidth;
+		const hour = (grid.scrollWidth - left) / 24;
+		const x = (time: number) => left + Math.min(24, Math.max(0, (time - dayStart) / HOUR)) * hour;
+		const [start, stop] = [x(from), x(to)];
+		const view = [stripBox.scrollLeft + left, stripBox.scrollLeft + stripBox.clientWidth];
+		if (start >= view[0] && stop <= view[1]) return;
+		stripBox.scrollLeft = Math.max(0, start - left - hour);
+	}
+
+	// When the strip fits its frame (on a wide screen), it is clipped rather than scrolled, so its
+	// first row, with the window's letters and length, can stay in view while the page scrolls:
+	// a scrolling box would hold it in place.
+	function fit() {
+		const grid = stripBox.firstElementChild as HTMLElement | null;
+		stripBox.classList.toggle('fits', !!grid && !grid.classList.contains('stacked') && grid.offsetWidth <= stripBox.clientWidth);
+	}
+	new ResizeObserver(() => {
+		fit();
+		const grid = stripBox.firstElementChild as HTMLElement | null;
+		if (grid) spaceLabels(grid);
+	}).observe(stripBox);
+
+	function update() {
+		const minutes = length;
+		const end = new Date(at.getTime() + minutes * 60000);
+
+		setParams(pageParams(input.value, minutes, twelve, places, local, live || !assumed ? null : readIn, live || assumed ? null : readAs));
+		write(STORE, encodePlaces(places));
+
+		date.value = isoDay(partsIn(at, home()));
+		for (const step of document.querySelectorAll<HTMLElement>('.controls [data-moves]')) {
+			const name = minutes ? step.dataset.moves! : step.dataset.name!;
+			step.setAttribute('aria-label', name);
+			step.title = name;
+		}
+		dayName.textContent = formatDay(partsIn(at, home())).replace(/ \d{4}$/, '');
+		date.setAttribute('aria-label', `Date in ${places[0].name}`);
+
+		const dayStart = stripStart(at, minutes, home(), shownFrom);
+		shownFrom = dayStart.getTime();
+		const grid = drawStrip(
+			{ places, at, live, minutes, twelve, dayStart, stackedWidth: narrow.matches ? stripBox.clientWidth : null },
+			{ moveZone, removeZone, pick: pickOnStrip },
+		);
+		$('#strip-title').textContent = `${minutes ? `A ${formatSpan(minutes)} window` : live ? 'Now' : 'That moment'} in each zone`;
+		// A zone's button that has the focus keeps it when the strip is drawn again (each minute
+		// while it shows now).
+		const held = document.activeElement;
+		if (refocus === null && held instanceof HTMLElement && stripBox.contains(held) && held.dataset.index !== undefined) {
+			const kind = ['grip', 'up', 'down', 'remove'].find((name) => held.classList.contains(name));
+			if (kind) refocus = `[data-index="${held.dataset.index}"].${kind}`;
+		}
+		stripBox.replaceChildren(grid);
+		fit();
+		spaceLabels(grid);
+		stripBox.classList.toggle('stale', stale);
+		results.classList.toggle('stale', stale);
+		if (stale) input.setAttribute('aria-invalid', 'true');
+		else input.removeAttribute('aria-invalid');
+		if (refocus !== null) {
+			const control = document.querySelector<HTMLElement>(refocus);
+			(control && !control.hidden ? control : document.querySelector<HTMLElement>(refocus.replace(/.(up|down)$/, '.grip')))?.focus();
+		}
+		refocus = null;
+
+		// Clock changes near the moment, said above the strip; the list is replaced only when its
+		// words change, so a screen reader is not told the same thing on every update.
+		const notices = clockNotices(places, at, minutes, twelve, dayStart);
+		const changes = $('#changes');
+		const said = notices.map((notice) => notice.text).join('\n');
+		if (changes.dataset.said !== said) {
+			changes.dataset.said = said;
+			changes.replaceChildren(...notices.map((notice) => make('li', notice.during ? 'during' : '', clockIcon(), make('span', '', notice.text))));
+			changes.hidden = !notices.length;
+			// A note that comes with the page is read with it; one that appears later, as the
+			// moment or window moves, is announced.
+			if (announceChanges && notices.length) $('#changes-said').textContent = `Clock change: ${notices.map((notice) => notice.text).join(' ')}`;
+		}
+		announceChanges = true;
+		showWindow(grid, ...marked(at, end), dayStart.getTime());
+
+		results.replaceChildren(
+			make(
+				'section',
+				'',
+				make(
+					'div',
+					'head-row',
+					make('h2', '', minutes ? 'Window' : 'Time', ' as text'),
+					// Both copies of the result together, where the visitor finishes: the text, and a link
+					// that opens this view.
+					make('span', 'copies', copyButton(() => windowText(places, at, minutes, twelve)), shareButton('Copy link')),
+				),
+				table(
+					['Zone', minutes ? 'From – to' : 'Date and time', 'Offset'],
+					places.map((place) => {
+						// The zone's long name, which the strip gives only on hover, where there is room.
+						const long = longName(at, place.zone);
+						// Across a clock change, each end has its own offset: in full in the last
+						// column, and its abbreviation after each time.
+						const ends = endTags(place.zone, at, minutes);
+						// Each end's offset stays on one line ("CET, UTC+01:00 →", then "CEST, UTC+02:00").
+						const said = offsetWords(place.zone, at, minutes).split(' → ');
+						const parts = said.flatMap((words, i) => [i ? ' → ' : '', make('span', 'end', words)]);
+						const offset = make('span', '', ...parts, long ? make('small', 'long', long) : null);
+						const line = windowLine(place.zone, at, minutes, twelve, ends && [[ends[0][0]], [ends[1][0]]]);
+						// Each end on one line, so a long window breaks at the dash, not inside a time.
+						const halves = line.split(' – ');
+						const span = make('span', '', ...halves.flatMap((part, i) => [i ? ' ' : '', make('span', 'end', i < halves.length - 1 ? `${part} –` : part)]));
+						return [[place.name, 'zone-name'], [span, 'mono'], offset];
+					}),
+					[],
+					{ stack: true },
+				),
+			),
+			make(
+				'section',
+				'',
+				make('h2', '', 'Other forms'),
+				facts([
+					['Unix time', String(Math.floor(at.getTime() / 1000))],
+					['In milliseconds', String(at.getTime())],
+					['ISO 8601, UTC', isoIn(at, 'UTC')],
+					[`ISO 8601, ${places[0].name}`, isoIn(at, home())],
+					...(live ? [] : [['From now', relativeTo(at, new Date()), 'plain'] as [string, string, string]]),
+				]),
+			),
+		);
+	}
+
+	// ---- Wiring ----
+
+	zoneSearch({
+		at: () => at,
+		timeIn: (zone) => formatClock(partsIn(at, zone), twelve),
+		onChoose(entry) {
+			if (!places.some((existing) => existing.zone === entry.zone && existing.name === entry.name)) places.push({ name: entry.name, zone: entry.zone });
+			update();
+		},
+	});
+
+	const showClock = () => {
+		for (const chip of clockChips.querySelectorAll<HTMLElement>('.chip')) chip.setAttribute('aria-pressed', String((chip.dataset.hours === '12') === twelve));
+	};
+	clockChips.addEventListener('click', (event) => {
+		const chip = (event.target as HTMLElement).closest<HTMLElement>('[data-hours]');
+		if (!chip) return;
+		twelve = chip.dataset.hours === '12';
+		write(CLOCK, twelve ? '12' : '24');
+		showClock();
+		update();
+	});
+	showClock();
+
+	const readLater = debounce(() => {
+		readInput();
+		update();
+	}, 200);
+	input.addEventListener('input', () => {
+		dropMomentUndo();
+		readLater();
+	});
+	$('#now').addEventListener('click', () => {
+		dropMomentUndo();
+		input.value = '';
+		readIn = null;
+		readAs = null;
+		readInput();
+		update();
+	});
+	// A length not in the list is typed in the box that "Other length…" shows.
+	duration.addEventListener('change', () => {
+		dropMomentUndo();
+		if (duration.value !== 'other') {
+			length = Number(duration.value);
+			$('#other').hidden = true;
+			return update();
+		}
+		const other = $('#other');
+		other.hidden = false;
+		lengthBox.value = length ? `${Math.floor(length / 60)}:${String(length % 60).padStart(2, '0')}` : '';
+		lengthBox.select();
+		lengthBox.focus();
+	});
+	const lengthHelp = $('#length-help');
+	const settle = (apply: boolean) => {
+		if (apply) {
+			const typed = parseLength(lengthBox.value);
+			if (typeof typed === 'string') {
+				lengthHelp.textContent = typed;
+				lengthHelp.classList.add('error');
+				lengthBox.setAttribute('aria-invalid', 'true');
+				return;
+			}
+			setDuration(typed);
+			update();
+		} else {
+			duration.value = String(length);
+			$('#other').hidden = true;
+		}
+		lengthHelp.textContent = 'Enter to set, Escape to cancel';
+		lengthHelp.classList.remove('error');
+		lengthBox.removeAttribute('aria-invalid');
+		duration.focus();
+	};
+	lengthBox.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter') settle(true);
+		else if (event.key === 'Escape') settle(false);
+	});
+	// Leaving the box empty puts the list back as it was.
+	lengthBox.addEventListener('blur', () => {
+		if (!$('#other').hidden && !lengthBox.value.trim()) {
+			duration.value = String(length);
+			$('#other').hidden = true;
+		}
+	});
+	// A link to this view that anyone can open later (see shareParams), so the address bar, which
+	// leaves defaults out and keeps now as now, need not be relied on.
+	const shareLink = () => {
+		const url = new URL(location.pathname, location.origin);
+		for (const [key, value] of Object.entries(shareParams(at, live, length, twelve, places))) if (value) url.searchParams.set(key, value);
+		return url.href;
+	};
+	// Says what it copies, as the address bar does not do the same (see shareParams).
+	function shareButton(label: string | Node) {
+		const button = copyButton(shareLink, label, 'Link copied', linkIcon());
+		button.classList.add('share');
+		button.title = 'A link that opens this time or window in these zones, for anyone and at any time. The address bar keeps only what you typed, so now stays now.';
+		return button;
+	}
+	// Below 420px, "Copy link": with the icon, the full words would push the clock choice off the row.
+	$('#share').replaceChildren(shareButton(make('span', '', 'Copy link', make('span', 'unit', ' to this view'))));
+	// While it shows now, the moment follows the clock: on each new minute, and when the tab is
+	// shown again. Not while a drag is under way or text in the results is selected.
+	const follow = () => {
+		if (!live || stale || document.hidden || stripBox.querySelector('.dragging, .reordering')) return;
+		const selection = getSelection();
+		if (selection && !selection.isCollapsed && results.contains(selection.anchorNode)) return;
+		at = new Date();
+		update();
+	};
+	const tick = () => {
+		follow();
+		setTimeout(tick, 60000 - (Date.now() % 60000) + 50);
+	};
+	setTimeout(tick, 60000 - (Date.now() % 60000) + 50);
+	document.addEventListener('visibilitychange', follow);
+	// From the keyboard: the arrow keys move the moment or window by half an hour, as a drag
+	// does, and with Shift change the window's length. Keys on a zone's buttons are their own.
+	stripBox.addEventListener('keydown', (event) => {
+		if (event.target !== stripBox || !['ArrowLeft', 'ArrowRight'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+		event.preventDefault();
+		const step = event.key === 'ArrowRight' ? 1 : -1;
+		const was = before();
+		if (event.shiftKey) {
+			const next = Math.min(24 * 60, Math.max(0, length + step * 30));
+			if (next === length) return;
+			dropMomentUndo();
+			setDuration(next);
+			update();
+		} else pick(stepHalfHour(at, step));
+		offerUndo(was);
+		$('#moved').textContent = `${length ? 'Window' : 'Moment'}: ${windowLine(home(), at, length, twelve)}, ${places[0].name} time.`;
+	});
+
+	// Turning a phone or resizing the window across 560px changes how the strip is laid out.
+	narrow.addEventListener('change', update);
+	// The full placeholder does not fit a phone's box; the label still says it all.
+	const placeholder = () => (input.placeholder = narrow.matches ? 'Log line, date or Unix time' : 'Timestamp, e.g. Nov 13 16:40:51 or 1794603600. Empty means now.');
+	placeholder();
+	narrow.addEventListener('change', placeholder);
+
+	if (p.get('t')) input.value = p.get('t')!;
+	const linked = linkedMinutes(p.get('d'));
+	if (linked) setDuration(linked);
+	readInput();
+	update();
+</script>
+
+<style>
+	/* The controls and the strip share one band, wider than the text column on a large screen. */
+	.bench,
+	.changes,
+	.strip {
+		--wide: min(100vw - 2.5rem, 68rem);
+		width: var(--wide);
+		max-width: none;
+		margin-left: calc(50% - var(--wide) / 2);
+	}
+	.bench {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: 1.5rem;
+	}
+	.stamp {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	/* Set a little apart from Now, which fills the box: this one acts on the whole view. */
+	#share {
+		flex: none;
+		margin-left: 0.65rem;
+	}
+	:global(.share) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	:global(.share svg) {
+		width: 1rem;
+		height: 1rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	:global(.copies) {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0.5rem;
+	}
+	/* On a phone the box takes the whole line, so a pasted log line and the placeholder show;
+	   Now and Copy link sit under it. */
+	@media (max-width: 560px) {
+		.stamp {
+			flex-wrap: wrap;
+		}
+		.stamp #input {
+			flex: 1 1 100%;
+		}
+		/* Under the box, Now no longer belongs to it, and the clock choice needs the room. */
+		#share {
+			margin-left: 0;
+		}
+	}
+	.stamp .btn-quiet,
+	.stamp :global(.btn-quiet) {
+		white-space: nowrap;
+		flex: none;
+		padding: 0.5rem 0.8rem;
+	}
+	#hint:empty {
+		display: none;
+	}
+	/* The hint, an error above all, runs the width of the bench, under the box it is about. */
+	#hint {
+		max-width: 60em;
+	}
+	/* The other listed zones a timestamp can be read in, as links inside the hint. */
+	#hint :global(.readin),
+	.undo :global(.readin) {
+		padding: 0.2rem 0;
+		border: none;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+		text-underline-offset: 0.15em;
+		cursor: pointer;
+	}
+	#hint :global(.readin:hover),
+	.undo :global(.readin:hover) {
+		text-decoration-color: currentColor;
+	}
+	.controls :global(.dayname) {
+		margin-left: 0.25rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+		white-space: nowrap;
+	}
+	.abbr {
+		white-space: nowrap;
+	}
+	.strip :global(.ahead.first) {
+		color: var(--faint);
+	}
+	/* In the results, a zone's name stays on one line, and its long name sits quietly under
+	   the abbreviation and offset. */
+	#results :global(.zone-name) {
+		white-space: nowrap;
+	}
+	#results :global(td.mono) {
+		white-space: normal;
+	}
+	#results :global(.end) {
+		white-space: nowrap;
+	}
+	@media (max-width: 560px) {
+		#results :global(.end) {
+			white-space: normal;
+		}
+	}
+	#results :global(.long) {
+		display: block;
+		color: var(--muted);
+		font-size: 0.85em;
+	}
+	/* After text that could not be read, what is still shown is dimmed, not hidden. */
+	#strip.stale,
+	#results.stale {
+		opacity: 0.45;
+	}
+	.controls,
+	.view,
+	.controls :global(.days),
+	.controls :global(.group) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	.controls {
+		justify-content: space-between;
+		gap: 0.5rem 1.25rem;
+	}
+	.view,
+	.controls :global(.days) {
+		gap: 0.5rem 1.25rem;
+	}
+	.controls :global(.group) {
+		gap: 0.35rem;
+	}
+	.controls select,
+	.controls :global(input) {
+		width: auto;
+		padding: 0.3rem 0.6rem;
+		font-size: 0.88rem;
+	}
+	.controls :global(input) {
+		padding: 0.25rem 0.5rem;
+		font-family: inherit;
+	}
+	.controls :global(.btn-quiet) {
+		min-height: 2rem;
+		white-space: nowrap;
+	}
+	.controls :global(.step) {
+		display: inline-grid;
+		place-items: center;
+		width: 2rem;
+		padding: 0;
+	}
+	.controls :global(.step svg) {
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.length {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+	}
+	.controls .chip,
+	.stamp .chip {
+		padding: 0.2rem 0.6rem;
+	}
+	/* On a phone the clock choice ends the Now row, and the half-hour steps end the Window row. */
+	.stamp #clock {
+		margin-left: auto;
+	}
+	@media (max-width: 420px) {
+		.controls :global(.unit),
+		.stamp :global(.unit) {
+			display: none;
+		}
+	}
+
+	/* ---- The strip: one bordered frame holding the zones and, last, the row that adds one ---- */
+
+	.strip {
+		margin-top: 1.25rem;
+	}
+	.frame {
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+	}
+	.strip :global(.scroll-x) {
+		overflow-x: auto;
+	}
+	/* See fit(): clipped, not scrolled, so the window's row stays at the top while the zones
+	   scroll under it. */
+	.strip :global(.scroll-x.fits) {
+		overflow-x: clip;
+	}
+	.strip :global(.fits .head) {
+		position: sticky;
+		top: 0;
+		z-index: 3;
+		background-color: var(--bg);
+		box-shadow: 0 1px var(--rule);
+	}
+	.strip :global(.fits .place.head) {
+		z-index: 4;
+	}
+	.strip :global(.planner) {
+		display: grid;
+		grid-template-columns: minmax(10.5rem, 15.5rem) repeat(24, minmax(1.85rem, 1fr));
+		min-width: max-content;
+	}
+	/* Every zone's row as tall as the tallest, so the traces sit at even spacing when a long
+	   "from" line wraps; the cursors' row keeps its own height. */
+	.strip :global(.planner:not(.stacked)) {
+		grid-template-rows: auto;
+		grid-auto-rows: 1fr;
+	}
+	/* The name with its buttons on the first line, the clock on the second, the zone's offsets
+	   and how far it is from the first zone on the third. */
+	.strip :global(.pin) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-content: start;
+		column-gap: 0.25rem;
+	}
+	.strip :global(.place) {
+		position: sticky;
+		left: 0;
+		z-index: 2;
+		padding: 0.55rem 0.75rem 0.6rem;
+		border-right: 1px solid var(--rule);
+		border-top: 1px solid var(--rule);
+		background: var(--bg);
+	}
+	.strip :global(.place.head) {
+		display: flex;
+		align-items: center;
+		padding-block: 0;
+		border-top: none;
+		color: var(--muted);
+		font-size: 0.78rem;
+		white-space: nowrap;
+	}
+	.strip :global(.name) {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-size: 0.95rem;
+	}
+	/* A long name wraps rather than running under the buttons. */
+	.strip :global(.name b) {
+		min-width: 0;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+	.strip :global(.pin .zone),
+	.strip :global(.pin .clock) {
+		grid-column: 1 / -1;
+	}
+	.strip :global(.pin .clock) {
+		white-space: nowrap;
+	}
+	.strip :global(.actions) {
+		display: grid;
+		grid-template-columns: repeat(3, 1.5rem);
+		grid-template-rows: 1.5rem;
+		grid-column: 2;
+		grid-row: 1;
+		align-self: start;
+		margin-top: -0.1rem;
+	}
+	.strip :global(.actions .up) {
+		grid-area: 1 / 1;
+	}
+	.strip :global(.actions .down) {
+		grid-area: 1 / 2;
+	}
+	/* Remove stands apart from the arrows, so it is not pressed for one. */
+	.strip :global(.actions .x:not(.up, .down)) {
+		grid-area: 1 / 3;
+		margin-left: 0.4rem;
+	}
+	/* 24px square, the touch target minimum; the two sit side by side, so neither may be smaller. */
+	.strip :global(.x) {
+		display: inline-grid;
+		place-items: center;
+		width: 1.5rem;
+		height: 1.5rem;
+		padding: 0;
+		border: none;
+		border-radius: 4px;
+		background: none;
+		color: var(--faint);
+		cursor: pointer;
+	}
+	.strip :global(.x svg) {
+		width: 0.85rem;
+		height: 0.85rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.strip :global(.x:hover) {
+		color: var(--accent);
+	}
+	.strip :global(.clock) {
+		font-family: var(--font-mono);
+		font-size: 0.95rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.strip :global(.clock span) {
+		white-space: nowrap;
+		color: var(--muted);
+		font-family: var(--font-sans);
+		font-size: 0.8rem;
+	}
+	/* The abbreviation with its offset in parentheses, then the distance from the first zone, set
+	   apart by a gap and its own weight: the closing parenthesis ends the first, and no
+	   separator is left at a line's end when it wraps. */
+	.strip :global(.zone) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: 0.6rem;
+		color: var(--faint);
+		font-size: 0.76rem;
+	}
+
+	/* Each hour: a day name where a day starts, the hour, and room below for the trace. */
+	.strip :global(.hour) {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		min-height: 4.4rem;
+		padding-top: 1.05rem;
+		border-top: 1px solid var(--rule);
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		line-height: 1.15;
+		cursor: pointer;
+		user-select: none;
+	}
+	.strip :global(.hour.head) {
+		min-height: 1.5rem;
+		padding: 0;
+		border-top: none;
+	}
+	/* A new day: a hairline through the row, its name hung to the right at the top. */
+	.strip :global(.hour.newday) {
+		box-shadow: inset 1px 0 var(--muted);
+	}
+	.strip :global(.hour .day) {
+		position: absolute;
+		top: 0.3rem;
+		left: 0.3rem;
+		color: var(--text);
+		font-family: var(--font-sans);
+		font-size: 0.75rem;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	/* The minute an hour turns at, kept low so it clears the date above the row's first hour. */
+	.strip :global(.hour sup) {
+		font-size: 0.75rem;
+		line-height: 0;
+		vertical-align: 0.15em;
+	}
+	.strip :global(.hour .ampm) {
+		color: var(--faint);
+		font-family: var(--font-sans);
+		font-size: 0.75rem;
+	}
+	/* In the window, with the hour it belongs to. */
+	.strip :global(.hour.sel .ampm) {
+		color: inherit;
+	}
+	.strip :global(.trace) {
+		z-index: 1;
+		align-self: end;
+		height: 1.15rem;
+		margin-bottom: 0.5rem;
+		pointer-events: none;
+	}
+	.strip :global(.trace) {
+		position: relative;
+	}
+	.strip :global(.trace svg) {
+		position: absolute;
+		inset: 0;
+		display: block;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+	}
+	/* Working hours: the area under the high step, solid on weekdays, hatched at weekends. */
+	.strip :global(.trace .block),
+	.key.work::after,
+	.key.weekend::after {
+		background: color-mix(in srgb, var(--text) 15%, transparent);
+	}
+	.strip :global(.trace .block) {
+		position: absolute;
+		top: 10%;
+		bottom: 0;
+	}
+	.strip :global(.trace .block.weekend),
+	.key.weekend::after {
+		background: repeating-linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--text) 32%, transparent) 0 1.5px,
+			transparent 1.5px 5px
+		);
+	}
+	/* The time keeps its am or pm; the day wraps under it when the column is narrow. */
+	.strip :global(.clock .now) {
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: inherit;
+		white-space: nowrap;
+	}
+	.strip :global(.trace .change) {
+		position: absolute;
+		top: -0.35rem;
+		bottom: -0.2rem;
+		border-left: 1.5px solid var(--mark-warn);
+	}
+	/* On the page's background, so a day's hairline or a cursor passing it goes behind the text. */
+	.strip :global(.trace .change small) {
+		position: absolute;
+		bottom: 100%;
+		left: 1.5px;
+		padding: 0 2px;
+		background: var(--bg);
+		color: var(--warn);
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+		line-height: 1;
+		white-space: nowrap;
+	}
+	.strip :global(.trace .change.inband small) {
+		background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+	}
+	.strip :global(.trace .change.flip small) {
+		right: 3px;
+		left: auto;
+	}
+	.strip :global(.trace path) {
+		fill: none;
+		stroke: color-mix(in srgb, var(--text) 62%, transparent);
+		stroke-width: 1.5;
+		stroke-linejoin: miter;
+	}
+	.strip :global(.hour.hover) {
+		background-color: color-mix(in srgb, var(--accent) 7%, transparent);
+	}
+
+	/* The marked stretch can start and end part-way through an hour, so it is painted as a band
+	   from --from to --to, with a cursor line at each end of the whole stretch. A single moment
+	   has its cursor at the start only. The band fills every row; the lines run through the
+	   cursors' row and each row's trace but stop short of its date and hour labels
+	   (--labels high), so a line at the half hour never runs through a number. */
+	.strip :global(.hour.sel) {
+		/* 10%: grey text on it keeps 4.5:1 (--muted 4.6:1 in the light theme). */
+		--band: color-mix(in srgb, var(--accent) 10%, transparent);
+		--first: transparent;
+		--last: transparent;
+		background-image:
+			linear-gradient(
+				to right,
+				transparent var(--from),
+				var(--first) var(--from),
+				var(--first) calc(var(--from) + 2px),
+				transparent calc(var(--from) + 2px),
+				transparent calc(var(--to) - 2px),
+				var(--last) calc(var(--to) - 2px),
+				var(--last) var(--to),
+				transparent var(--to)
+			),
+			linear-gradient(to right, transparent var(--from), var(--band) var(--from), var(--band) var(--to), transparent var(--to));
+		background-position: bottom, 0 0;
+		background-size:
+			100% calc(100% - var(--labels)),
+			100% 100%;
+		background-repeat: no-repeat;
+		color: var(--text);
+		font-weight: 600;
+	}
+	.strip :global(.hour) {
+		--labels: 2.3rem;
+	}
+	.strip :global(.twelve .hour) {
+		--labels: 3rem;
+	}
+	.strip :global(.hour.head) {
+		--labels: 0rem;
+	}
+	.strip :global(.single .hour.sel) {
+		--band: color-mix(in srgb, var(--accent) 7%, transparent);
+	}
+	.strip :global(.hour.sel.start) {
+		--first: var(--accent);
+	}
+	.strip :global(.hour.sel.end) {
+		--last: var(--accent);
+	}
+	.strip :global(.single .hour.sel.end) {
+		--last: transparent;
+	}
+	/* The cursors' letters, inside the window: A after its line, B before its own. */
+	.strip :global(.hour.head.sel.start::before),
+	.strip :global(.hour.head.sel.end::after) {
+		position: absolute;
+		top: 0.2rem;
+		color: var(--accent);
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+		font-weight: 600;
+	}
+	.strip :global(.hour.head.sel.start::before) {
+		content: 'A';
+		left: calc(var(--from) + 5px);
+	}
+	.strip :global(.hour.head.sel.end::after) {
+		content: 'B';
+		right: calc(100% - var(--to) + 5px);
+	}
+	.strip :global(.single .hour.head.sel.start::before) {
+		content: none;
+	}
+	.strip :global(.short .hour.head.sel.end::after),
+	.strip :global(.single .hour.head.sel.end::after) {
+		content: none;
+	}
+	.strip :global(.planner[data-grip='start'] .hour),
+	.strip :global(.planner[data-grip='end'] .hour) {
+		cursor: ew-resize;
+	}
+	.strip :global(.planner[data-grip='move'] .hour) {
+		cursor: grab;
+	}
+	.strip :global(.planner.dragging[data-grip='move'] .hour) {
+		cursor: grabbing;
+	}
+
+	/* Clock changes near the moment: amber, with a full border; one inside the window first,
+	   in a heavier border, as it changes how long the window is by the clock. */
+	.changes {
+		display: grid;
+		gap: 0.4rem;
+		margin-top: 1rem;
+		margin-bottom: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.changes :global(li) {
+		display: flex;
+		align-items: baseline;
+		gap: 0.55rem;
+		max-width: none;
+		margin: 0;
+		padding: 0.45rem 0.75rem;
+		border: 1px solid color-mix(in srgb, var(--mark-warn) 55%, transparent);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--tint-warn) 12%, var(--bg));
+		color: var(--text);
+		font-size: 0.86rem;
+		line-height: 1.5;
+	}
+	.changes :global(li.during) {
+		border-color: var(--mark-warn);
+		border-width: 1.5px;
+	}
+	.changes :global(.clock-icon) {
+		flex: none;
+		width: 0.95rem;
+		height: 0.95rem;
+		transform: translateY(0.15rem);
+		fill: none;
+		stroke: var(--warn);
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	/* Reordering: the handle, the row being moved and the line where it will go. */
+	.strip :global(.planner) {
+		position: relative;
+	}
+	.strip :global(.name b) {
+		margin-right: auto;
+	}
+	.strip :global(.grip) {
+		margin-left: -0.35rem;
+		touch-action: none;
+		cursor: grab;
+	}
+	.strip :global(.grip svg) {
+		stroke-width: 2.4;
+	}
+	.strip :global(.reordering),
+	.strip :global(.reordering .grip) {
+		cursor: grabbing;
+	}
+	.strip :global(.lifted) {
+		background-color: color-mix(in srgb, var(--accent) 8%, var(--bg));
+	}
+	.strip :global(.dropline) {
+		position: absolute;
+		z-index: 3;
+		left: 0;
+		right: 0;
+		height: 2px;
+		margin-top: -1px;
+		background: var(--accent);
+		pointer-events: none;
+	}
+	/* The distance from the first zone wraps as one phrase. */
+	.strip :global(.ahead) {
+		white-space: nowrap;
+		color: var(--muted);
+		font-size: 0.78rem;
+		font-weight: 500;
+	}
+	.strip :global(.zone[title]) {
+		cursor: help;
+	}
+
+	/* The last row of the frame: where a new zone comes in. */
+	.addrow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		padding: 0.5rem 0.75rem;
+		border-top: 1px solid var(--rule);
+	}
+	.combo {
+		position: relative;
+		display: block;
+		flex: 1 1 14rem;
+		max-width: 22rem;
+	}
+	.undo {
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.other {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.other[hidden] {
+		display: none;
+	}
+	.other input {
+		width: 5.5rem;
+		padding: 0.3rem 0.5rem;
+	}
+	.other .hint {
+		min-height: 0;
+		font-size: 0.8rem;
+	}
+	.combo input {
+		padding: 0.3rem 0.6rem;
+		font-size: 0.88rem;
+	}
+	#matches,
+	#nomatch {
+		position: absolute;
+		z-index: 5;
+		top: calc(100% + 4px);
+		left: 0;
+		width: max(100%, 22rem);
+		max-width: calc(100vw - 2.5rem);
+		max-height: 22rem;
+		margin: 0;
+		padding: 0.25rem;
+		overflow-y: auto;
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		background: var(--bg);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+		list-style: none;
+	}
+	#matches :global(li) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.4rem 0.6rem;
+		border-radius: 4px;
+		cursor: pointer;
+	}
+	#matches :global(li.active),
+	#matches :global(li[data-index]:hover) {
+		background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+	}
+	#matches :global(.who) {
+		display: grid;
+		min-width: 0;
+	}
+	#matches :global(.who b) {
+		font-size: 0.95rem;
+		font-weight: 500;
+	}
+	#matches :global(.who small) {
+		color: var(--faint);
+		font-size: 0.78rem;
+	}
+	#matches :global(.when) {
+		flex: none;
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.9rem;
+	}
+	#nomatch {
+		display: grid;
+		gap: 0.15rem;
+		padding: 0.5rem 0.75rem;
+	}
+	#nomatch[hidden] {
+		display: none;
+	}
+	#nomatch :global(b) {
+		font-size: 0.9rem;
+		font-weight: 500;
+	}
+	#nomatch :global(small) {
+		color: var(--muted);
+		font-size: 0.82rem;
+		line-height: 1.45;
+	}
+
+	/* The key draws each level of the trace as it appears on the strip. */
+	.legend {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem 1rem;
+		max-width: none;
+		margin: 0.6rem 0 0;
+		color: var(--faint);
+		font-size: 0.8rem;
+	}
+	/* A sample and its words wrap together. */
+	.legend .pair {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		white-space: nowrap;
+	}
+	.key {
+		position: relative;
+		width: 1.4rem;
+		height: 0.7rem;
+		margin-left: 0.75rem;
+	}
+	.key:first-child {
+		margin-left: 0;
+	}
+	.key::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		border-top: 1.5px solid color-mix(in srgb, var(--text) 62%, transparent);
+	}
+	/* A faint frame the full height of the trace, so each sample's level reads as high, half way
+	   or low: a lone line could be any of them. */
+	.key::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+		border-radius: 1px;
+	}
+	.key.work::after,
+	.key.weekend::after {
+		height: 0.7rem;
+	}
+	.key.edge::after {
+		height: 0.35rem;
+	}
+	.key.night::after {
+		height: 0;
+	}
+	/* The keys are named while the strip has the keyboard focus, in the place of the pointer's tip,
+	   so nothing under it moves. */
+	.tip.keys {
+		visibility: hidden;
+	}
+	.strip:has(#strip:focus-visible) .tip.keys {
+		visibility: visible;
+	}
+	.strip:has(#strip:focus-visible) .tip:not(.keys) {
+		visibility: hidden;
+	}
+	#strip:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	/* How to use the strip, right under it, where the eye is after looking at it. */
+	.tips {
+		display: grid;
+		max-width: none;
+		margin: 0.6rem 0 0;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	/* A phone: each zone's name, clock and buttons on a line across the strip, pinned while the
+	   hours scroll under it; its abbreviation, offset and distance from the first zone on the
+	   next line; then its row of hours, which now has the whole width. The window's band crosses
+	   the name lines too, so it stays one piece. */
+	.strip :global(.planner) {
+		--band-all: color-mix(in srgb, var(--accent) 10%, transparent);
+	}
+	.strip :global(.planner.single) {
+		--band-all: color-mix(in srgb, var(--accent) 7%, transparent);
+	}
+	.strip :global(.planner.stacked) {
+		grid-template-columns: repeat(24, 1.85rem);
+	}
+	.strip :global(.stacked .place) {
+		position: static;
+		padding: 0.5rem 0 0.15rem;
+		border-right: none;
+		background: linear-gradient(to right, transparent var(--wfrom), var(--band-all) var(--wfrom), var(--band-all) var(--wto), transparent var(--wto));
+	}
+	.strip :global(.stacked .pin) {
+		position: sticky;
+		left: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: 0.6rem;
+		row-gap: 0.1rem;
+		box-sizing: border-box;
+		width: var(--view);
+		padding-inline: 0.6rem 0.35rem;
+	}
+	.strip :global(.stacked .name) {
+		flex: 0 1 auto;
+		min-width: 0;
+	}
+	.strip :global(.stacked .clock) {
+		flex: 1 1 auto;
+	}
+	/* The time comes straight after the name; the buttons end the line. */
+	.strip :global(.stacked .actions) {
+		order: 3;
+		margin: 0 0 0 auto;
+	}
+	/* On a phone the hours sit close over the trace: the clock change keeps its line, and the note
+	   above the strip says it in words. */
+	.strip :global(.stacked .trace .change small) {
+		display: none;
+	}
+	/* On a phone the band crosses this line, so it takes --muted, which keeps 4.5:1 on it. */
+	.strip :global(.stacked .zone),
+	.strip :global(.stacked .ahead.first) {
+		color: var(--muted);
+	}
+	.strip :global(.stacked .zone) {
+		flex-basis: 100%;
+		order: 4;
+	}
+	.strip :global(.stacked .hour:not(.head)) {
+		min-height: 3.9rem;
+		border-top: none;
+	}
+	/* am and pm under the hour need room above the trace. */
+	.strip :global(.stacked.twelve .hour:not(.head)) {
+		min-height: 4.5rem;
+	}
+
+	/* The tip says what the pointer in use can do: a drag on a touch screen scrolls the strip. */
+	.tip {
+		grid-area: 1 / 1;
+	}
+	.tip.coarse {
+		display: none;
+	}
+	@media (pointer: coarse) {
+		.tip.fine {
+			display: none;
+		}
+		.tip.coarse {
+			display: inline;
+		}
+	}
+</style>

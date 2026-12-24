@@ -1,0 +1,676 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Subnet calculator"
+	description="IPv4 and IPv6 subnet calculator: network, broadcast, netmask and host range for any prefix, and a visual divider to split a block into smaller subnets."
+>
+	<p class="lead">
+		Enter an IPv4 or IPv6 network, like <code>10.20.0.0/22</code>,
+		<code>192.168.1.10 255.255.255.0</code> or <code>2001:db8::/48</code>,
+		then <a href="#divide">divide it into smaller subnets</a> below.
+	</p>
+
+	<div class="fields query">
+		<label class="field">
+			<span>Network</span>
+			<input id="query" class="mono-input" aria-describedby="hint" value="10.20.0.0/22" autocomplete="off" autocapitalize="off" spellcheck="false" />
+		</label>
+		<label class="field">
+			<span>Subnet rules</span>
+			<select id="cloud">
+				<option value="">Standard</option>
+				<option value="azure">Azure</option>
+				<option value="aws">AWS</option>
+			</select>
+		</label>
+	</div>
+	<p class="hint" id="hint"></p>
+	<p class="sr-only" id="status" role="status"></p>
+
+	<dl id="result" class="facts"></dl>
+
+	<section class="section" id="divide">
+		<div class="section-head">
+			<h2>Divide <span class="muted" id="count"></span></h2>
+			<button type="button" class="link-btn" id="reset">Reset</button>
+		</div>
+		<p class="muted intro">
+			Split into cuts the whole block into equal subnets, up to 256 of them. Divide splits one
+			subnet into two halves, down to single addresses, and clicking a prefix in the Join
+			columns merges everything under it back together. The link in your address bar keeps
+			the layout, so you can bookmark or share it.
+		</p>
+
+		<div class="split-bar" id="split-bar">
+			<label class="field">
+				<span>Split into</span>
+				<select id="split"></select>
+			</label>
+			<span id="copy"></span>
+		</div>
+
+		<div class="map" id="map" aria-hidden="true"></div>
+		<div class="map-ends mono" aria-hidden="true"><span id="map-start"></span><span id="map-end"></span></div>
+
+		<div class="scroll">
+			<div class="table" id="table">
+				<div class="th" style="grid-column: 1">Subnet</div>
+				<div class="th" style="grid-column: 2" id="hosts-head">Hosts</div>
+				<div class="th" style="grid-column: 3"></div>
+				<div class="th join-head" style="grid-column: 4 / -1">Join</div>
+			</div>
+		</div>
+	</section>
+</Tool>
+
+<script>
+	import { type Block, type Subnet, bitGroups, bitsOf, divide, formatAddress, join, leaves, readSubnet, splitTo, subnetOf } from '../../lib/ip';
+	import { cloudName, hostsIn, readCloud, sizeFault, sizeWarning } from '../../lib/cloud';
+	import { $, copyButton, formatCount as amount, iconCopier, link, make, makeButton, setParams, toolHref } from '../../lib/dom';
+	import { statusLine } from '../../lib/outcome';
+	import { type FactValue, type Tree, joinLayout, share, splitChoices, subnetFacts, subnetList, subnetParams, treeFor } from '../../lib/subnet-view';
+
+	const input = $<HTMLInputElement>('#query');
+	const rules = $<HTMLSelectElement>('#cloud');
+	const cloud = () => readCloud(rules.value);
+	const hint = $('#hint');
+	const result = $('#result');
+	const say = statusLine();
+	const section = $('#divide');
+	const count = $('#count');
+	const reset = $<HTMLButtonElement>('#reset');
+	const map = $('#map');
+	const mapStart = $('#map-start');
+	const mapEnd = $('#map-end');
+	const table = $('#table');
+	const hostsHead = $('#hosts-head');
+	const header = [...table.children];
+	const splitBar = $('#split-bar');
+	const split = $<HTMLSelectElement>('#split');
+
+	// Address bits by octet (IPv4) or 16-bit group (IPv6), with the network part marked. IPv6
+	// groups go in pairs that do not break, so the lines wrap at four groups or at two.
+	const binary = (s: Subnet) => {
+		const groups = bitGroups(s.address, s.prefix, s.family).map(({ net, host }, i, all) =>
+			make('span', 'group', make('span', 'net', net), host, i < all.length - 1 ? (s.family === 4 ? '.' : ':') : ''),
+		);
+		if (s.family === 4) return make('span', '', ...groups);
+		const pairs = [];
+		for (let i = 0; i < groups.length; i += 2) pairs.push(make('span', 'pair', groups[i], groups[i + 1]));
+		return make('span', 'bits6', ...pairs);
+	};
+
+	// An IPv6 address that wraps breaks only after a colon, never inside a group of digits.
+	const afterColons = (text: string): string | Node =>
+		text.includes(':') ? make('span', '', ...text.split(/(?<=:)/).flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part]))) : text;
+
+	// `copy`, the fact's Copy button, goes after the value, before a zone's note.
+	const factValue = (value: FactValue, s: Subnet, copy: Node | null): string | Node => {
+		if (typeof value === 'string') return make('span', '', afterColons(value), copy);
+		if ('count' in value) return value.after ? make('span', '', amount(value.count), value.after) : amount(value.count);
+		if ('note' in value) return make('span', 'with-note', value.text, copy, make('span', 'zone-note', value.note));
+		if ('whois' in value) {
+			return make('span', 'lookups', link('Who announces it →', toolHref('ip-whois', value.whois)), value.dns ? link('Reverse DNS →', toolHref('dns', value.dns)) : null);
+		}
+		if ('reserved' in value) {
+			return make('span', 'reserved', ...value.reserved.map(({ address, use }) => make('span', '', afterColons(address), ' ', make('span', 'use', use))));
+		}
+		return binary(s);
+	};
+
+	const showResult = (s: Subnet) => {
+		result.replaceChildren(
+			...subnetFacts(s, cloud()).flatMap(({ label, value, cls, copy }) => [
+				make('dt', cls?.includes('wide') ? 'wide' : '', label),
+				make('dd', cls, factValue(value, s, copy ? iconCopier(() => copy, `${label}, ${copy}`) : null)),
+			]),
+		);
+	};
+
+	// The block being divided. It survives typos, so fixing the input brings the layout back.
+	let tree: Tree | null = null;
+	let rows: HTMLElement[] = [];
+
+	const setActive = (from = -1, to = from) => {
+		rows.forEach((row, i) => row.classList.toggle('active', i >= from && i <= to));
+		[...map.children].forEach((seg, i) => seg.classList.toggle('active', i >= from && i <= to));
+	};
+
+	const renderSplit = () => {
+		const prompt = make('option', '', 'Choose a size');
+		prompt.value = '';
+		const options = splitChoices(tree!, cloud()).map(({ prefix, label, selected }) => {
+			const option = make('option', '', label);
+			option.value = String(prefix);
+			option.selected = selected;
+			return option;
+		});
+		split.replaceChildren(prompt, ...options);
+		splitBar.hidden = tree!.root.prefix === bitsOf(tree!.family);
+	};
+
+	const renderTree = () => {
+		const { family, root } = tree!;
+		const bits = bitsOf(family);
+		const fmt = (value: bigint) => formatAddress(value, family);
+		const cidr = (block: Block) => `${fmt(block.network)}/${block.prefix}`;
+		const list = leaves(root);
+		const { depth, cells: layout } = joinLayout(root);
+		renderSplit();
+
+		table.style.setProperty('--depth', String(depth));
+		hostsHead.textContent = family === 4 ? 'Hosts' : 'Addresses';
+		count.textContent = list.length > 1 ? `(${list.length} subnets)` : '';
+		reset.hidden = list.length === 1;
+		mapStart.textContent = fmt(root.network);
+		mapEnd.textContent = fmt(subnetOf(root.network, root.prefix, family).last);
+
+		map.replaceChildren(
+			...list.map((block, i) => {
+				const seg = make('span', i % 2 ? 'alt' : '');
+				seg.style.flexGrow = String(share(root, block));
+				seg.title = cidr(block);
+				return seg;
+			}),
+		);
+
+		// A size the cloud does not take says so in place of its hosts.
+		const hostsCell = (s: Subnet) => {
+			const hosts = hostsIn(s, cloud());
+			return make('span', hosts ? 'hosts' : 'hosts fault', hosts ? amount(hosts.usable) : sizeFault(s.prefix, family, cloud())!);
+		};
+		const labelled = (el: HTMLElement, label: string) => ((el.dataset.label = label), el);
+		rows = list.map((block, i) => {
+			const s = subnetOf(block.network, block.prefix, family);
+			const button = makeButton('divide', 'Divide');
+			button.dataset.row = String(i);
+			button.disabled = block.prefix === bits;
+			button.setAttribute('aria-label', `Divide ${cidr(block)} into two /${block.prefix + 1}s`);
+
+			const row = make(
+				'div',
+				i % 2 ? 'row alt' : 'row',
+				make(
+					'span',
+					'',
+					make('span', 'cidr', fmt(block.network), make('span', 'len', `/${block.prefix}`)),
+					make('span', 'range', make('span', '', fmt(block.network)), ' – ', make('span', '', fmt(s.last))),
+				),
+				labelled(hostsCell(s), family === 4 ? 'Hosts' : 'Addresses'),
+				make('span', '', button),
+			);
+			row.style.gridRow = String(i + 2);
+			return row;
+		});
+
+		// The Join columns follow the table's three: subnet, size and the Divide button.
+		const nodes: Block[] = [];
+		const cells = layout.map(({ block, first, last, column, leaf }) => {
+			const label = `/${block.prefix}`;
+			let cell: HTMLElement;
+			if (leaf) {
+				cell = make('span', 'join leaf', label);
+				cell.style.gridColumn = `4 / ${column + 5}`;
+			} else {
+				cell = make('button', 'join', label);
+				cell.dataset.node = String(nodes.push(block) - 1);
+				cell.dataset.first = String(first);
+				cell.dataset.last = String(last);
+				cell.setAttribute('aria-label', `Join ${last - first + 1} subnets back into ${cidr(block)}`);
+				cell.style.gridColumn = String(column + 4);
+			}
+			cell.style.gridRow = `${first + 2} / ${last + 3}`;
+			return cell;
+		});
+		table.replaceChildren(...header, ...rows, ...cells);
+
+		table.onclick = (event) => {
+			const button = (event.target as HTMLElement).closest('button');
+			if (!button) return;
+			let focusRow: number;
+			if (button.dataset.node) {
+				join(nodes[Number(button.dataset.node)]);
+				focusRow = Number(button.dataset.first);
+			} else {
+				focusRow = Number(button.dataset.row);
+				divide(list[focusRow], bits);
+			}
+			renderTree();
+			syncUrl();
+			rows[focusRow].querySelector('button')?.focus();
+		};
+	};
+
+	const syncUrl = () => setParams(subnetParams(input.value, tree, cloud()));
+
+	const update = (code?: string | null) => {
+		const query = input.value.trim();
+		const read = readSubnet(query);
+		const subnet = 'subnet' in read ? read.subnet : null;
+		result.hidden = section.hidden = !subnet;
+		const wildcard = 'wildcard' in read && read.wildcard ? `${read.wildcard} is read as a wildcard mask, the inverse of a netmask: /${read.subnet.prefix}.` : '';
+		const size = subnet ? sizeWarning(subnet.prefix, subnet.family, cloud()) : '';
+		hint.textContent = !query ? '' : 'fault' in read ? read.fault : [wildcard, size].filter(Boolean).join(' ');
+		if (query && !subnet) input.setAttribute('aria-invalid', 'true');
+		else input.removeAttribute('aria-invalid');
+		if (!subnet) say(hint.textContent);
+
+		if (subnet) {
+			showResult(subnet);
+			const hosts = hostsIn(subnet, cloud());
+			// The page writes a large count as 2 with a raised exponent, which read out as "264".
+			const spoken = (n: bigint) => (n <= 2n ** 32n ? n.toLocaleString('en') : `2 to the power ${n.toString(2).length - 1}`);
+			const holds = hosts ? `${spoken(hosts.usable)} ${subnet.family === 4 ? 'usable hosts' : 'addresses'}${cloud() ? ` in ${cloudName(cloud()!)}` : ''}.` : size;
+			say(`${formatAddress(subnet.network, subnet.family)}/${subnet.prefix}, ${formatAddress(subnet.network, subnet.family)} to ${formatAddress(subnet.last, subnet.family)}, ${holds}`);
+			tree = treeFor(subnet, tree, code);
+			renderTree();
+		}
+		syncUrl();
+	};
+
+	// Highlight what a row, a bar segment or a join column covers.
+	table.addEventListener('mouseover', (event) => {
+		const target = event.target as HTMLElement;
+		const join = target.closest<HTMLElement>('button.join');
+		if (join) return setActive(Number(join.dataset.first), Number(join.dataset.last));
+		const row = target.closest<HTMLElement>('.row');
+		setActive(row ? rows.indexOf(row) : -1);
+	});
+	map.addEventListener('mouseover', (event) => setActive([...map.children].indexOf(event.target as Element)));
+	table.addEventListener('mouseleave', () => setActive());
+	map.addEventListener('mouseleave', () => setActive());
+
+	split.addEventListener('change', () => {
+		if (!split.value) return;
+		const { family, root } = tree!;
+		splitTo(root, Number(split.value), bitsOf(family));
+		renderTree();
+		syncUrl();
+	});
+
+	$('#copy').replaceWith(copyButton(() => subnetList(tree!), 'Copy list'));
+
+	reset.addEventListener('click', () => {
+		join(tree!.root);
+		renderTree();
+		syncUrl();
+		input.focus();
+	});
+
+	const params = new URLSearchParams(location.search);
+	if (params.get('q')) input.value = params.get('q')!;
+	rules.value = readCloud(params.get('c')) ?? '';
+	input.addEventListener('input', () => update());
+	rules.addEventListener('change', () => update());
+	update(params.get('s'));
+</script>
+
+<style>
+	.query {
+		margin-top: 2.5rem;
+	}
+	.query .field:first-child {
+		flex: 0 1 26rem;
+	}
+	/* As tall as the box beside it, so the two labels line up. */
+	.query select {
+		height: 2.8rem;
+	}
+	#query {
+		height: 2.8rem;
+		font-size: 1.05rem;
+	}
+	#result {
+		margin-top: 1.25rem;
+	}
+	#result[hidden] {
+		display: none;
+	}
+	/* Two facts to a line on a wide screen; a wide fact starts a line and takes all of it. */
+	@media (min-width: 561px) {
+		#result {
+			grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
+		}
+		#result > :global(dt) {
+			padding-right: 1rem;
+		}
+		#result > :global(dd:not(.wide)) {
+			padding-right: 1.25rem;
+		}
+		#result > :global(dt.wide) {
+			grid-column: 1;
+		}
+		#result > :global(dd.wide) {
+			grid-column: 2 / -1;
+		}
+	}
+	#result :global(.binary) {
+		color: var(--faint);
+		font-size: 0.85rem;
+	}
+	#result :global(.net) {
+		color: var(--accent);
+	}
+	/* Small enough that four groups fit on a line of the wide layout. */
+	#result :global(.bits6) {
+		display: flex;
+		font-size: 0.8rem;
+		flex-wrap: wrap;
+		column-gap: 0.25ch;
+	}
+	#result :global(.pair) {
+		white-space: nowrap;
+	}
+	/* An IPv4 address's bits wrap only between octets, never inside one (at 320px they broke
+	   inside the last octet). */
+	#result :global(.binary .group) {
+		display: inline-block;
+	}
+	#result :global(.zone-note) {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--faint);
+		font-family: var(--font-sans);
+		font-size: 0.85rem;
+	}
+	/* Copy beside a value: a drawn icon on every fact with one value to paste, 24px tall to tap. With
+	   a pointer it shows while the value is pointed at or the button focused, so seven of them do
+	   not line the table; a touch screen has no pointer to show it, so there it stays. It is never
+	   selected with the value. */
+	#result :global(.copy) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.25rem;
+		height: 1.5rem;
+		margin-left: 0.15rem;
+		padding: 0;
+		vertical-align: middle;
+		user-select: none;
+	}
+	#result :global(.copy svg) {
+		width: 0.9rem;
+		height: 0.9rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.25;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	/* With a pointer, Copy is laid over the gap after the value and takes no room in the row, so
+	   a value never wraps for it and every row keeps its height. The gap before the next fact's
+	   label holds it after every IPv4 value with one (the hex, the widest, has none). */
+	@media (hover: hover) {
+		#result :global(dd > span) {
+			position: relative;
+		}
+		#result :global(.copy) {
+			position: absolute;
+			left: 100%;
+			top: 50%;
+			translate: 0 -50%;
+			opacity: 0;
+		}
+		/* A zone with its note under it: Copy follows the zone in the line, as centered on the
+		   zone and the note together it would sit on neither. */
+		#result :global(.with-note .copy) {
+			position: static;
+			translate: none;
+		}
+		#result :global(dd:hover .copy),
+		#result :global(.copy:focus-visible) {
+			opacity: 1;
+		}
+	}
+	#result :global(.lookups) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+	}
+
+	/* The addresses a cloud keeps, one to a line, each with its use. */
+	#result :global(.reserved) {
+		display: grid;
+		gap: 0.15rem;
+	}
+	#result :global(.use) {
+		margin-left: 0.5rem;
+		color: var(--muted);
+		font-family: var(--font-sans);
+		font-size: 0.85rem;
+	}
+
+	.section-head h2 .muted {
+		font-weight: 400;
+	}
+	.intro {
+		margin: 0.9rem 0 0;
+		font-size: 0.92rem;
+	}
+	.split-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 0.75rem 1.25rem;
+		margin-top: 1.25rem;
+	}
+	.split-bar[hidden] {
+		display: none;
+	}
+	.split-bar .field {
+		width: min(100%, 22rem);
+	}
+	.split-bar select {
+		font-family: var(--font-mono);
+		font-size: 0.88rem;
+	}
+
+	/* The whole block as a bar, each subnet sized by its share of it. */
+	.map {
+		display: flex;
+		gap: 2px;
+		height: 2rem;
+		margin-top: 1.5rem;
+		overflow: hidden;
+		border-radius: 4px;
+	}
+	.map :global(span) {
+		flex-basis: 0;
+		min-width: 3px;
+		background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+		transition: background 0.15s;
+	}
+	.map :global(span.alt) {
+		background: color-mix(in srgb, var(--accent) 40%, var(--bg));
+	}
+	.map :global(span.active) {
+		background: var(--accent);
+	}
+	.map-ends {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-top: 0.35rem;
+		color: var(--faint);
+		font-size: 0.75rem;
+	}
+
+	/* Subnet rows on the left, join columns on the right. Rows use subgrid so their cells line up
+	   while the join cells span several rows of the same grid. */
+	.scroll {
+		margin-top: 1.25rem;
+	}
+	.table {
+		display: grid;
+		grid-template-columns: minmax(min-content, 1fr) max-content max-content repeat(var(--depth, 1), 1.75rem);
+		grid-template-rows: auto;
+		grid-auto-rows: minmax(3.4rem, auto);
+		font-size: 0.9rem;
+	}
+	.th {
+		grid-row: 1;
+		padding: 0 0.9rem 0.4rem 0;
+		border-bottom: 1px solid var(--rule);
+		color: var(--faint);
+		font-size: 0.8rem;
+	}
+	.th:first-child {
+		padding-left: 0.6rem;
+	}
+	.join-head {
+		padding-right: 0;
+		text-align: center;
+	}
+	.table :global(.row) {
+		display: grid;
+		grid-column: 1 / 4;
+		grid-template-columns: subgrid;
+		align-items: center;
+		border-bottom: 1px solid var(--rule);
+		border-left: 3px solid color-mix(in srgb, var(--accent) 22%, var(--bg));
+		transition: background 0.15s;
+	}
+	.table :global(.row.alt) {
+		border-left-color: color-mix(in srgb, var(--accent) 40%, var(--bg));
+	}
+	.table :global(.row.active) {
+		border-left-color: var(--accent);
+		background: var(--code-bg);
+	}
+	.table :global(.row > span) {
+		padding: 0.4rem 0.9rem 0.4rem 0;
+	}
+	.table :global(.row > span:first-child) {
+		padding-left: 0.6rem;
+	}
+	.table :global(.cidr) {
+		display: block;
+		font-family: var(--font-mono);
+		white-space: nowrap;
+	}
+	.table :global(.len) {
+		color: var(--accent);
+	}
+	/* Each address stays whole; the range wraps at the dash when space runs out. */
+	.table :global(.range) {
+		display: block;
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+	}
+	.table :global(.range span) {
+		white-space: nowrap;
+	}
+	.table :global(.hosts) {
+		color: var(--muted);
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		white-space: nowrap;
+	}
+	.table :global(.hosts.fault) {
+		color: var(--warn);
+		font-family: var(--font-sans);
+	}
+	.table :global(.divide) {
+		padding: 0.2rem 0.65rem;
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+		background: var(--bg);
+		color: var(--text);
+		font: inherit;
+		font-size: 0.82rem;
+		cursor: pointer;
+	}
+	.table :global(.divide:hover:not(:disabled)) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.table :global(.divide:disabled) {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.table :global(.join) {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		margin: 2px 0 2px 2px;
+		padding: 0;
+		border: none;
+		border-radius: 3px;
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+	}
+	.table :global(.leaf) {
+		background: var(--code-bg);
+		color: var(--faint);
+	}
+	.table :global(button.join) {
+		background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+		color: var(--accent);
+		writing-mode: vertical-rl;
+		cursor: pointer;
+		transition: background 0.15s, color 0.15s;
+	}
+	.table :global(button.join:hover),
+	.table :global(button.join:focus-visible) {
+		background: var(--accent);
+		color: var(--bg);
+	}
+
+	@media (max-width: 560px) {
+		/* Long IPv6 ranges would otherwise push Divide and Join off screen. */
+		.table :global(.range span) {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		/* On a phone the Hosts and Divide columns fold into the subnet's own cell: the subnet on
+		   its first line, then the hosts and the Divide button, so Divide is always on screen.
+		   The columns stay in the grid, at no width, so the Join cells keep their places. */
+		.table {
+			grid-template-columns: minmax(0, 1fr) 0 0 repeat(var(--depth, 1), 1.75rem);
+		}
+		.th:nth-child(2),
+		.th:nth-child(3) {
+			display: none;
+		}
+		.table :global(.row) {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.3rem 0.75rem;
+			padding: 0.45rem 0.5rem 0.45rem 0.6rem;
+		}
+		.table :global(.row > span),
+		.table :global(.row > span:first-child) {
+			padding: 0;
+		}
+		.table :global(.row > span:first-child) {
+			flex: 1 0 100%;
+		}
+		.table :global(.cidr) {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		.table :global(.hosts)::before {
+			content: attr(data-label) ' ';
+			color: var(--faint);
+			font-family: var(--font-sans);
+			font-size: 0.78rem;
+		}
+		/* The two ends of the bar each take a line when they do not fit side by side. */
+		.map-ends {
+			flex-wrap: wrap;
+			gap: 0 1rem;
+		}
+		.map-ends span {
+			overflow-wrap: anywhere;
+		}
+		.map-ends span:last-child {
+			margin-left: auto;
+			text-align: right;
+		}
+	}
+</style>

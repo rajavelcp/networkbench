@@ -1,0 +1,326 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Config reference audit"
+	tabTitle="Cisco config reference audit"
+	description="Find references to undefined objects, names that differ only in case, unused objects and VXLAN EVPN mappings that do not line up in Cisco IOS-XE and NX-OS."
+>
+	<p class="lead">
+		Paste a full Cisco IOS-XE or NX-OS configuration. Every ACL, prefix-list, route-map, class-map,
+		VRF and other named object is matched with the lines that use it, so you can see what is
+		missing, what nothing uses and where an object is used before you change it.
+	</p>
+
+	<ConfigInput placeholder="Paste a running-config, or drop a file here" />
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>What it reads, and what the findings mean</summary>
+		<div class="ref-body">
+			<h2>Findings</h2>
+			<p>
+				<strong>Missing</strong>: a line uses an object the configuration does not define. What the
+				router does then depends on the command and the platform, so the tool only says that it is
+				missing. <strong>Different case</strong>: the object exists, but its name is spelled with
+				different capitals; names are case-sensitive, except interface names.
+				<strong>Wrong kind</strong>: the name exists as another kind of list, for example
+				<code>match ip address CUSTOMERS</code> where <code>CUSTOMERS</code> is a prefix-list
+				(that line needs <code>match ip address prefix-list CUSTOMERS</code>).
+				<strong>Unused</strong>: nothing in the paste uses the object. It may still be used by a
+				line that was not pasted.
+			</p>
+			<p>
+				<strong>VXLAN</strong> (NX-OS): each VLAN maps to its own VNI with <code>vn-segment</code>;
+				each L2 VNI is a member of the nve interface and has a <code>vni … l2</code> entry under
+				<code>evpn</code>; a VRF’s L3 VNI has a VLAN, an SVI, and an nve member line with
+				<code>associate-vrf</code>.
+			</p>
+			<h2>What it reads</h2>
+			<p>
+				IPv4 and IPv6 ACLs (named and numbered), prefix-lists, route-maps, AS-path and community lists,
+				object-groups, class-maps, policy-maps, VRFs, key chains, track objects, IP SLA operations,
+				interfaces, VLANs, VNIs, OSPF processes, BGP peer-groups and templates, AAA servers, server groups
+				and login method lists, IKE and IPsec objects, crypto maps, Flexible NetFlow objects, time ranges
+				and interface templates. They are matched
+				with the lines that use them: interface ACLs and policies, <code>access-class</code>, route-map
+				<code>match</code> and <code>set</code> lines, BGP neighbors and redistribution, PBR, NAT, SNMP
+				and NTP ACLs, <code>vrf member</code>, <code>vrf forwarding</code> and <code>use-vrf</code>,
+				source interfaces, switchport VLANs, <code>channel-group</code>, HSRP and static route tracking,
+				nve members, <code>evpn</code>, AAA method lists, <code>login authentication</code>,
+				<code>tunnel source</code> and <code>tunnel protection</code>, <code>flow monitor</code>,
+				<code>time-range</code> in ACLs, and <code>source template</code>. Other lines are not read.
+			</p>
+			<h2>Removing unused objects</h2>
+			<p>
+				The commands remove, in steps, the objects nothing uses and then the objects only those used:
+				a route-map first, then a prefix-list only that route-map used. An object is not offered when
+				its name appears on any other line, even a description, since that line may use it in a way
+				this tool does not read; when a line in it has a fault; or when a line refers to a missing
+				object of the same kind, which may be a misspelling of this one. Some objects are listed to be
+				removed by hand, where the tool has no command form it is sure of.
+			</p>
+			<p>
+				The commands are shown only when you confirm the paste is the whole running-config of one
+				device: in a partial paste, objects used outside it look unused. Each step comes with the
+				original lines, to put the objects back. Save a copy of the configuration before you change it.
+			</p>
+			<h2>Left out on purpose</h2>
+			<p>
+				Interfaces, VLANs and OSPF processes are never reported as unused: they work without any line
+				naming them. On NX-OS the <code>default</code> and <code>management</code> VRFs exist without
+				being defined, VLAN 1 always exists, and <code>channel-group</code> creates its port-channel.
+				A VLAN allowed on a trunk but not created is a warning, not a fault.
+			</p>
+			<p>
+				AAA servers, IKE profiles and keyrings, and interface templates are not reported as unused either:
+				<code>group radius</code> means every RADIUS server, the peer’s identity picks the IKE profile, and a
+				RADIUS server can send a template’s name.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
+		on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { auditor } from '../../lib/config/client';
+	import { AUDIT_SAMPLES } from '../../lib/config/examples';
+	import type { Audit } from '../../lib/config/references';
+	import type { RemovalPlan } from '../../lib/config/removal';
+	import { configBox } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, make, stat } from '../../lib/dom';
+	import { NO_FINDINGS } from '../../lib/config/words';
+	import { countsText, pluralCount } from '../../lib/format';
+	import { detectedText, readPlatform } from '../../lib/platform';
+	import { resultOf } from '../../lib/worker-client';
+	import { findingsSection } from '../../ui/references/findings';
+	import { objectsSection } from '../../ui/references/objects';
+	import { removalPanel } from '../../ui/references/removal';
+
+	const results = $('#results');
+	const {
+		box: config,
+		platform,
+		choice,
+		detected,
+		outcome,
+		openLinked,
+	} = configBox({
+		tool: 'config-references',
+		samples: AUDIT_SAMPLES,
+		result: '#results',
+		// A new configuration needs confirming again before removal commands are shown.
+		replaced: () => {
+			removal.reset();
+			update();
+		},
+		typed: () => updateLater(),
+		refused: (message) => fail(message),
+	});
+	const run = auditor();
+	const updateLater = debounce(update, 300);
+	const removal = removalPanel();
+
+	function fail(message: string) {
+		detected.textContent = '';
+		results.replaceChildren(make('p', 'note bad', message));
+		outcome.say('Not analyzed.');
+	}
+
+	async function update() {
+		const text = config.value;
+		if (!text.trim()) {
+			detected.textContent = '';
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const result = resultOf(await run.run({ text, platform: choice() }), 'audited', {
+			timeout: 'The audit took too long and was stopped.',
+			failed: 'The audit failed.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') return fail(result);
+		detected.textContent = detectedText(platform.value, result.audit.platform, readPlatform(text));
+		show(result.audit, text, result.removal);
+	}
+
+	function show(a: Audit, text: string, plan: RemovalPlan) {
+		const count = (test: (f: Audit['findings'][number]) => boolean) => a.findings.filter(test).length;
+		const counts: [string, number][] = [
+			['Faults', count((f) => f.level === 'bad')],
+			['Warnings', count((f) => f.level === 'warning')],
+			['Unused', count((f) => f.type === 'unused')],
+		];
+		const stats = make(
+			'div',
+			'stats',
+			stat('Lines read', a.lines.toLocaleString('en')),
+			stat('Objects', a.objects.length.toLocaleString('en')),
+			...counts.map(([label, n]) => stat(label, String(n))),
+		);
+		if (!a.objects.length) {
+			results.replaceChildren(stats, make('p', 'note', 'No named objects found. The tool reads lines such as "ip access-list extended NAME", "route-map NAME permit 10", "vrf context NAME" and "interface …".'));
+			outcome.say('No named objects found.');
+			return;
+		}
+		results.replaceChildren(make('div', 'summary', stats), findingsSection(a, text), removal.section(plan), objectsSection(a));
+		outcome.say(`${pluralCount(a.objects.length, 'object')}. ${a.findings.length ? countsText(counts) : NO_FINDINGS}`);
+	}
+
+	platform.addEventListener('change', update);
+	openLinked();
+</script>
+
+<style>
+	.results :global(.summary) {
+		margin-bottom: 2rem;
+	}
+	.results :global(.block) {
+		margin-top: 2rem;
+	}
+	.results :global(.block h2) {
+		margin: 0 0 0.8rem;
+		font-size: 1.05rem;
+	}
+	.results :global(.chips.filter) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.findings td.num) {
+		width: 3.5rem;
+	}
+	.results :global(.findings td.mono) {
+		width: 40%;
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.findings td.what) {
+		color: var(--muted);
+		font-size: 0.86rem;
+	}
+	.results :global(.findings .level) {
+		color: var(--text);
+		font-weight: 500;
+	}
+	.results :global(.object-filters) {
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.object-filters input) {
+		width: 16rem;
+	}
+	.results :global(.object-filters select) {
+		width: auto;
+	}
+	.results :global(.objects) {
+		border-top: 1px solid var(--rule);
+	}
+	.results :global(.object) {
+		border-bottom: 1px solid var(--rule);
+	}
+	.results :global(.object summary) {
+		padding: 0.45rem 0.2rem;
+		cursor: pointer;
+		font-size: 0.9rem;
+	}
+	.results :global(.object summary code) {
+		font-size: 0.86rem;
+	}
+	.results :global(.object summary .muted) {
+		font-size: 0.82rem;
+	}
+	.results :global(.object ul) {
+		margin: 0 0 0.6rem;
+		padding-left: 1.4rem;
+		font-size: 0.86rem;
+	}
+	.results :global(.removal .check) {
+		margin-top: 0.4rem;
+	}
+	.results :global(.removal .hint) {
+		margin-top: 0.3rem;
+	}
+	.results :global(.step) {
+		margin-top: 1.2rem;
+	}
+	.results :global(.step h3),
+	.results :global(.removal > h3) {
+		margin: 0 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.results :global(.removal > h3) {
+		margin-top: 1.4rem;
+	}
+	.results :global(.step-items),
+	.results :global(.held) {
+		margin: 0 0 0.6rem;
+		padding-left: 1.1rem;
+		font-size: 0.88rem;
+	}
+	.results :global(.step-items code),
+	.results :global(.held code) {
+		font-size: 0.84rem;
+	}
+	.results :global(.line-note) {
+		display: block;
+		color: var(--warn);
+		font-size: 0.84rem;
+	}
+	.results :global(.step .head-row) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin: 0.4rem 0;
+		font-size: 0.85rem;
+	}
+	.results :global(.rollback) {
+		margin-top: 0.6rem;
+	}
+	.results :global(.rollback summary) {
+		cursor: pointer;
+		font-size: 0.88rem;
+	}
+	.results :global(.object li code) {
+		font-size: 0.82rem;
+		overflow-wrap: anywhere;
+	}
+
+	@media (max-width: 700px) {
+		.results :global(.findings thead) {
+			display: none;
+		}
+		.results :global(.findings tr) {
+			display: grid;
+			grid-template-columns: 2.6rem 1fr;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.findings td) {
+			padding-left: 0.5rem;
+			border-bottom: none;
+		}
+		.results :global(.findings td.num) {
+			width: auto;
+		}
+		.results :global(.findings td.mono) {
+			width: auto;
+		}
+		.results :global(.findings td.what) {
+			grid-column: 1 / -1;
+			padding-top: 0;
+		}
+		.results :global(.object-filters input) {
+			width: 100%;
+		}
+	}
+</style>

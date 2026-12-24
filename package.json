@@ -1,0 +1,49 @@
+{
+  "name": "rajavel-dev",
+  "type": "module",
+  "version": "0.0.1",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "update:oui": "node scripts/update-oui.mjs",
+    "update:clouds": "node scripts/update-cloud-ranges.mjs",
+    "icons": "node scripts/icons.mjs",
+    "check": "astro check",
+    "test": "vitest run",
+    "test:live": "vitest run --mode live tests/hosts-live.test.ts"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.5",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-yaml": "^6.1.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@lezer/highlight": "^1.2.5",
+    "@resvg/resvg-js": "^2.6.2",
+    "astro": "^7.4.12",
+    "js-yaml": "^5.5.0",
+    "nunjucks": "^3.2.4",
+    "satori": "^0.63.2"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@types/nunjucks": "^3.2.6",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "satori": {
+      "fflate": "0.7.5"
+    }
+  }
+}

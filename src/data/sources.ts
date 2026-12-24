@@ -1,0 +1,182 @@
+// The documents each tool follows, with links to the exact page, for the "Sources" list at the end
+// of its page (src/layouts/Tool.astro). `source` in tools.ts is the one sentence under the title;
+// this is what a visitor opens to check an answer. Kept apart from tools.ts, which the browser loads
+// for the search and the contact form.
+//
+// List only what the tool was written from: the notes at the top of its files in src/lib say which.
+// The Cisco links go to one release of a guide on purpose, the one that was read, not to "latest".
+// A tool that works from arithmetic alone, or only shows what a service answered, has an empty
+// list. tests/sources.test.ts checks that every tool has an entry and that every RFC named in its
+// `source` sentence is linked here.
+
+export interface SourceDoc {
+	name: string;
+	href: string;
+	// What the tool takes from it, where the name does not say.
+	use?: string;
+}
+
+const CISCO = 'https://www.cisco.com/c/en/us';
+const IOS_ROUTING = `${CISCO}/td/docs/routers/ios/config/17-x/ip-routing/b-ip-routing`;
+const IOS_QOS = `${CISCO}/td/docs/routers/ios/config/17-x/qos/b-quality-of-service`;
+const IOS_SECURITY = `${CISCO}/td/docs/routers/ios/config/17-x/sec-vpn/b-security-vpn`;
+const NX_ROUTING = `${CISCO}/td/docs/dcn/nx-os/nexus9000/106x/configuration/unicast-routing-configuration/cisco-nexus-9000-series-nx-os-unicast-routing-configuration-guide`;
+const NX_QOS = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/qos/cisco-nexus-9000-series-nx-os-quality-of-service-configuration-guide-104x`;
+const NX_ACL = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/security/cisco-nexus-9000-series-nx-os-security-configuration-guide-release-104x/m-configuring-ip-acls.html`;
+const NX_VXLAN = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/vxlan/cisco-nexus-9000-series-nx-os-vxlan-configuration-guide-release-104x`;
+const ANSIBLE = 'https://docs.ansible.com/projects/ansible/latest';
+
+const rfc = (number: number, title: string): SourceDoc => ({ name: `RFC ${number}, ${title}`, href: `https://www.rfc-editor.org/rfc/rfc${number}` });
+
+const IOS_BGP_FILTERS: SourceDoc = { name: 'IOS XE 17: Connecting to a Service Provider Using External BGP', href: `${IOS_ROUTING}/m_irg-external-sp-0.html`, use: 'prefix-lists, AS-path and community lists, route-maps' };
+const NX_ROUTE_POLICY: SourceDoc = { name: 'Nexus 9000 10.6(x): Configuring Route Policy Manager', href: `${NX_ROUTING}/m_configuring_route_policy_manager.html`, use: 'prefix-lists, lists and route-maps' };
+const SPF = rfc(7208, 'SPF');
+const DMARC = rfc(7489, 'DMARC');
+
+const CLOUD_SUBNETS: SourceDoc[] = [
+	{ name: 'Azure Virtual Network FAQ', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-faq', use: 'subnet sizes and reserved addresses' },
+	{ name: 'Amazon VPC: Subnet CIDR blocks', href: 'https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html', use: 'subnet sizes and reserved addresses' },
+];
+
+export const SOURCES: Record<string, SourceDoc[]> = {
+	'/tools/acl-analyzer/': [
+		{ name: 'IOS XE 17: Creating an IP Access List and Applying It to an Interface', href: `${IOS_SECURITY}/m_sec-create-ip-apply-0.html` },
+		{ name: 'IOS XE 17: IP Access List Entry Sequence Numbering', href: `${IOS_SECURITY}/m_sec-acl-seq-num.html` },
+		{ name: 'IOS XE 17: Object Groups for ACLs', href: `${IOS_SECURITY}/m_sec_zbf_ogacl-xe.html` },
+		{ ...IOS_BGP_FILTERS, use: 'prefix-lists' },
+		{ name: 'Nexus 9000 10.4(x): Configure IP ACLs', href: NX_ACL },
+		{ ...NX_ROUTE_POLICY, use: 'prefix-lists' },
+	],
+	'/tools/qos/': [
+		{ name: 'IOS XE 17: Applying QoS Features Using the MQC', href: `${IOS_QOS}/m_qos-mqc-0.html` },
+		{ name: 'IOS XE 17: QoS Scheduling', href: `${IOS_QOS}/m_qos-scheduling.html` },
+		{ name: 'IOS XE 17: QoS Hierarchical Scheduling', href: `${IOS_QOS}/m_qos-hierarchical_scheduling.html` },
+		{ name: 'IOS XE 17: Low Latency Queueing with Priority Percentage Support', href: `${CISCO}/td/docs/ios-xml/ios/qos_conmgt/configuration/xe-17/qos-conmgt-xe-17-book/qos-conmgt-llq-pps.html` },
+		{ name: 'Catalyst 9300, IOS XE 17.9.x: Configuring QoS', href: `${CISCO}/td/docs/switches/lan/catalyst9300/software/release/17-9/configuration_guide/qos/b_179_qos_9300_cg/configuring_qos.html` },
+		{ name: 'Nexus 9000 10.4(x): Configure QoS Classification', href: `${NX_QOS}/configuring-classification.html` },
+		{ name: 'Nexus 9000 10.4(x): Configuring Marking', href: `${NX_QOS}/configuring-marking.html` },
+		{ name: 'Nexus 9000 10.4(x): Configuring Policing', href: `${NX_QOS}/m-configuring-policing.html` },
+	],
+	'/tools/route-policy/': [
+		IOS_BGP_FILTERS,
+		{ name: 'IOS XE 17: BGP Route-Map Continue', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/configuration/xe-17/irg-xe-17-book/bgp-route-map-continue.html` },
+		{ name: 'Cisco: Use Regular Expressions in BGP', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/13754-26.html`, use: 'AS-path lists' },
+		{ name: 'Cisco: Examine Border Gateway Protocol Case Studies', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/26634-bgp-toc.html`, use: 'communities' },
+		NX_ROUTE_POLICY,
+	],
+	'/tools/bgp-best-path/': [
+		{ name: 'Cisco: Select BGP Best-path Algorithm', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/13753-25.html`, use: 'IOS-XE' },
+		{ name: 'Cisco: How the bgp deterministic-med Command Differs from the bgp always-compare-med Command', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/16046-bgp-med.html`, use: 'IOS-XE' },
+		{ name: 'Nexus 9000 10.6(x): BGP', href: `${NX_ROUTING}/configuring-bgp.html`, use: 'path selection and multipath' },
+		{ name: 'IOS BGP Command Reference: show ip through Z', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/command/irg-cr-book/bgp-s1.html`, use: 'the format of show ip bgp' },
+	],
+	'/tools/ospf/': [
+		rfc(2328, 'OSPF Version 2'),
+		rfc(5340, 'OSPF for IPv6'),
+		rfc(3101, 'the OSPF Not-So-Stubby Area Option'),
+		rfc(6987, 'OSPF Stub Router Advertisement'),
+		{ name: 'IOS OSPF Command Reference: show ip ospf through T', href: `${CISCO}/td/docs/ios-xml/ios/iproute_ospf/command/iro-cr-book/ospf-s1.html`, use: 'the format of the OSPFv2 database' },
+		{ name: 'IOS IPv6 Command Reference: show ipv6 na to show ipv6 pr', href: `${CISCO}/td/docs/ios-xml/ios/ipv6/command/ipv6-cr-book/ipv6-s4.html`, use: 'the field names of the OSPFv3 database' },
+	],
+	'/tools/config-references/': [
+		{ name: 'Nexus 9000 10.4(x): Configure VXLAN', href: `${NX_VXLAN}/m_configuring_vxlan_93x.html`, use: 'the VLAN and VNI mappings' },
+		{ name: 'Nexus 9000 10.4(x): Configure VXLAN BGP EVPN', href: `${NX_VXLAN}/m_configuring_vxlan_bgp_evpn.html`, use: 'the EVPN and L3 VNI mappings' },
+	],
+	'/tools/config-remediation/': [
+		{ name: 'Cisco: Configure IP Access Lists', href: `${CISCO}/support/docs/security/ios-firewall/23602-confaccesslists.html`, use: 'editing an access list in place' },
+		{ name: 'IOS XE 17: IP Access List Entry Sequence Numbering', href: `${IOS_SECURITY}/m_sec-acl-seq-num.html`, use: 'moving an entry' },
+		{ ...IOS_BGP_FILTERS, use: 'editing a prefix-list' },
+		{ name: 'Nexus 9000 10.4(x): Configure IP ACLs', href: NX_ACL, use: 'changing and moving a rule' },
+		{ name: 'Catalyst 9300, IOS XE 17.9.x: Configuring VLAN Trunks', href: `${CISCO}/td/docs/switches/lan/catalyst9300/software/release/17-9/configuration_guide/vlan/b_179_vlan_9300_cg/configuring_vlan_trunks.html`, use: 'the allowed VLANs' },
+		{ name: 'Catalyst 9300, IOS XE 17.16.x: Configuring Private VLANs', href: `${CISCO}/td/docs/switches/lan/catalyst9300/software/release/17-16/configuration_guide/vlan/b_1716_vlan_9300_cg/configuring_private_vlans.html`, use: 'adding and removing private VLANs' },
+		{ name: 'IOS BGP Command Reference: neighbor commands', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/command/irg-cr-book/bgp-m1.html`, use: 'removing a neighbor or a peer group' },
+		{ name: 'IOS Security Command Reference: enable secret', href: `${CISCO}/td/docs/ios-xml/ios/security/d1/sec-d1-cr-book/sec-cr-e1.html` },
+		{ name: 'IOS Security Command Reference: username', href: `${CISCO}/td/docs/ios-xml/ios/security/s1/sec-s1-cr-book/sec-cr-t2-z.html` },
+		{ name: 'Ansible: cisco.ios.ios_user', href: `${ANSIBLE}/collections/cisco/ios/ios_user_module.html`, use: 'changing a user in place' },
+		{ name: 'Ansible: cisco.nxos.nxos_user', href: `${ANSIBLE}/collections/cisco/nxos/nxos_user_module.html`, use: 'changing a user in place' },
+		{ name: 'hier_config', href: 'https://github.com/netdevops/hier_config', use: 'its NX-OS rules for changing users and vty lines in place' },
+		{ name: 'Ansible: cisco.ios.ios_config', href: `${ANSIBLE}/collections/cisco/ios/ios_config_module.html`, use: 'the Ansible tasks' },
+		{ name: 'Ansible: cisco.nxos.nxos_config', href: `${ANSIBLE}/collections/cisco/nxos/nxos_config_module.html`, use: 'the Ansible tasks' },
+	],
+	'/tools/automation-playground/': [
+		{ name: 'Jinja: Template Designer Documentation', href: 'https://jinja.palletsprojects.com/en/stable/templates/' },
+		{ name: 'Ansible: Using filters to manipulate data', href: `${ANSIBLE}/playbook_guide/playbooks_filters.html` },
+		{ name: 'Ansible: Using the ipaddr filter', href: `${ANSIBLE}/collections/ansible/utils/docsite/filters_ipaddr.html` },
+	],
+	'/tools/diff/': [],
+	'/tools/mtu/': [
+		rfc(2784, 'GRE'),
+		rfc(7348, 'VXLAN'),
+		rfc(8926, 'GENEVE'),
+		rfc(4303, 'ESP'),
+		rfc(3948, 'UDP Encapsulation of IPsec ESP Packets'),
+		rfc(2516, 'PPPoE'),
+		rfc(3032, 'MPLS Label Stack Encoding'),
+		{ name: 'WireGuard: Next Generation Kernel Network Tunnel', href: 'https://www.wireguard.com/papers/wireguard.pdf' },
+		{ name: 'wg-quick(8)', href: 'https://man7.org/linux/man-pages/man8/wg-quick.8.html' },
+		{ name: 'IOS XE 17: Configuring TCP', href: `${CISCO}/td/docs/routers/ios/config/17-x/ip-addressing/b-ip-addressing/m_iap-tcp_for_xe.html`, use: 'ip tcp adjust-mss' },
+		{ name: 'Nexus 9000 10.4(x): Configuring IP Tunnels', href: `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/interfaces/cisco-nexus-9000-series-nx-os-interfaces-configuration-guide-release-104x/m_configuring_ip_tunnels_9x.html` },
+		{ name: 'AWS Site-to-Site VPN: Best practices for a customer gateway device', href: 'https://docs.aws.amazon.com/vpn/latest/s2svpn/cgw-best-practice.html', use: 'MTU and MSS per cipher' },
+		{ name: 'AWS Site-to-Site VPN quotas', href: 'https://docs.aws.amazon.com/vpn/latest/s2svpn/vpn-limits.html', use: 'jumbo frames and path MTU discovery' },
+		{ name: 'AWS Site-to-Site VPN User Guide', href: 'https://docs.aws.amazon.com/pdfs/vpn/latest/s2svpn/s2s-vpn-user-guide.pdf', use: 'the ciphers it offers' },
+		{ name: 'Azure: TCP/IP performance tuning for Azure VMs', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-tcpip-performance-tuning', use: 'the recommended MTU and MSS' },
+		{ name: 'Azure: About VPN devices for connections', href: 'https://learn.microsoft.com/en-us/azure/vpn-gateway/vpn-gateway-about-vpn-devices', use: 'the MSS its gateway sets' },
+		{ name: 'Azure: Cryptographic requirements for VPN gateways', href: 'https://learn.microsoft.com/en-us/azure/vpn-gateway/vpn-gateway-about-compliance-crypto', use: 'the ciphers it offers' },
+	],
+	'/tools/throughput/': [
+		{ name: 'Mathis and others, 1997: The Macroscopic Behavior of the TCP Congestion Avoidance Algorithm', href: 'https://doi.org/10.1145/263932.264023' },
+	],
+	'/tools/subnet/': [
+		{ name: 'IANA: IPv4 Special-Purpose Address Space', href: 'https://www.iana.org/assignments/iana-ipv4-special-registry' },
+		{ name: 'IANA: IPv6 Special-Purpose Address Space', href: 'https://www.iana.org/assignments/iana-ipv6-special-registry' },
+		...CLOUD_SUBNETS,
+		{ name: 'Azure: Conceptual planning for IPv6 networking', href: 'https://learn.microsoft.com/en-us/azure/architecture/networking/guide/ipv6-ip-planning', use: 'the addresses reserved in an IPv6 subnet' },
+	],
+	'/tools/prefixes/': [
+		{ ...IOS_BGP_FILTERS, use: 'prefix-lists' },
+		{ name: 'IOS XE 17: Object Groups for ACLs', href: `${IOS_SECURITY}/m_sec_zbf_ogacl-xe.html` },
+		{ ...NX_ROUTE_POLICY, use: 'prefix-lists' },
+		{ name: 'Nexus 7000 Security Command Reference: O Commands', href: `${CISCO}/td/docs/switches/datacenter/nexus7000/sw/security/command/cisco_nexus7000_security_command_ref/o_commands.html`, use: 'object groups' },
+	],
+	'/tools/vlsm/': CLOUD_SUBNETS,
+	'/tools/myip/': [],
+	'/tools/ip-whois/': [
+		{ name: 'AWS: IP address range JSON syntax', href: 'https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-syntax.html', use: 'services, regions and zones' },
+		{ name: 'Azure: service tags', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview', use: 'service tags and their regions' },
+	],
+	'/tools/mac/': [
+		{ name: 'Wireshark’s copy of the IEEE registries', href: 'https://www.wireshark.org/download/automated/data/manuf' },
+		rfc(4291, 'IP Version 6 Addressing Architecture'),
+	],
+	'/tools/health/': [SPF, DMARC, rfc(8659, 'DNS Certification Authority Authorization')],
+	'/tools/dns/': [SPF, DMARC],
+	'/tools/whois/': [],
+	'/tools/cert-decoder/': [
+		rfc(5280, 'X.509 Certificates and CRLs'),
+		rfc(2986, 'PKCS #10 Certification Requests'),
+		rfc(6125, 'checking a host name against a certificate'),
+	],
+	'/tools/headers/': [rfc(5322, 'Internet Message Format')],
+	'/tools/capture/': [
+		{ name: 'IOS XE 17: Embedded Packet Capture Overview', href: `${CISCO}/td/docs/ios-xml/ios/epc/configuration/xe-17/epc-xe-17-book/nm-packet-capture-xe.html` },
+		{ name: 'Catalyst 9300, IOS XE 17.12.x: Configuring Packet Capture', href: `${CISCO}/td/docs/switches/lan/catalyst9300/software/release/17-12/configuration_guide/nmgmt/b_1712_nmgmt_9300_cg/configuring_packet_capture.html` },
+		{ name: 'Cisco: Nexus 9000 Cloud Scale ASIC NX-OS SPAN-to-CPU Procedure', href: `${CISCO}/support/docs/switches/nexus-9000-series-switches/215329-nexus-9000-cloud-scale-asic-nx-os-span-t.html`, use: 'ethanalyzer and the monitor session' },
+		{ name: 'Nexus 9000 10.6(x): Switched Port Analyzer', href: `${CISCO}/td/docs/switches/datacenter/nexus9000/sw/106x/config-guides/sys-mgmt/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-release-106x/m-configuring-span-10x.html` },
+		{ name: 'pcap-filter(7)', href: 'https://www.tcpdump.org/manpages/pcap-filter.7.html', use: 'tcpdump' },
+		{ name: 'wireshark-filter(4)', href: 'https://www.wireshark.org/docs/man-pages/wireshark-filter.html' },
+	],
+	'/tools/packet/': [
+		rfc(791, 'IPv4'),
+		rfc(8200, 'IPv6'),
+		rfc(9293, 'TCP'),
+		rfc(792, 'ICMP'),
+		rfc(4443, 'ICMPv6'),
+		rfc(4861, 'Neighbor Discovery for IPv6'),
+		rfc(826, 'ARP'),
+		rfc(2131, 'DHCP'),
+		rfc(1035, 'DNS'),
+		rfc(7348, 'VXLAN'),
+		{ name: 'wireshark-filter(4)', href: 'https://www.wireshark.org/docs/man-pages/wireshark-filter.html', use: 'the display filter' },
+	],
+	'/tools/time/': [],
+};

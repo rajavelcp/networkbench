@@ -1,0 +1,641 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="OSPF path and failure explainer"
+	description="Paste an OSPFv2 or OSPFv3 database from Cisco IOS-XE or NX-OS to see each route's cost, equal-cost paths and what moves when a link or router fails."
+>
+	<p class="lead">
+		Paste an area’s link-state database from any router in it, and I run the calculation that RFC
+		2328 describes from the router you choose: each route’s cost, its equal-cost paths and next hops.
+		Then take a link or a router away and see what moves, or try every single failure in turn.
+	</p>
+	<details class="how">
+		<summary>Which commands to paste</summary>
+		<ul>
+			<li>
+				<b>OSPFv2:</b> <code>show ip ospf database router</code> and
+				<code>show ip ospf database network</code>; on NX-OS with <code>detail</code>.
+			</li>
+			<li>
+				<b>Routes from other areas and outside the AS:</b> the same command with <code>summary</code>,
+				<code>asbr-summary</code>, <code>external</code> and <code>nssa-external</code>.
+			</li>
+			<li>
+				<b>OSPFv3:</b> <code>show ospfv3 database</code> or <code>show ipv6 ospf database</code>, with
+				the router, network, link and prefix LSAs; on NX-OS <code>show ospfv3 database detail</code>.
+			</li>
+		</ul>
+	</details>
+
+	<ConfigInput
+		label="Database"
+		platform={false}
+		samples={[
+			{ id: 'simple', label: 'Simple example' },
+			{ id: 'complex', label: 'Complex example' },
+			{ id: 'areas', label: 'Areas example' },
+			{ id: 'ipv6', label: 'OSPFv3 example' },
+		]}
+		placeholder="Paste show ip ospf database router and network, and summary, asbr-summary, external and nssa-external for routes beyond the area (on NX-OS with detail), or show ospfv3 database for OSPFv3, or drop a file here" />
+
+	<div id="outcome-from"></div>
+	<div class="breakout choices" id="choices" hidden>
+		<div class="field" id="area-field" hidden>
+			<label for="area">Area</label>
+			<select id="area"></select>
+		</div>
+		<div class="field">
+			<label for="root">Calculate from</label>
+			<select id="root"></select>
+		</div>
+		<div class="field">
+			<label for="maximum-paths"><code>maximum-paths</code> <small>optional</small></label>
+			<input id="maximum-paths" class="mono-input narrow" inputmode="numeric" autocomplete="off" placeholder="not given" />
+		</div>
+	</div>
+
+	<div class="breakout tries" id="tries" hidden></div>
+
+	<section class="breakout result" id="result"></section>
+
+	<section class="breakout whatif" id="whatif" aria-labelledby="whatif-heading" hidden>
+		<h2 id="whatif-heading">What if</h2>
+		<p class="hint">
+			Take a link or a router away, or change what one end of a link costs, and the drawing and the
+			routes show the area after it. The changes stay in this page; the database is not changed.
+		</p>
+		<div class="controls">
+			<div class="field">
+				<label for="fail">Take away</label>
+				<div class="row">
+					<select id="fail"></select>
+					<button type="button" class="btn-quiet" id="fail-btn">Take away</button>
+				</div>
+			</div>
+			<div class="field">
+				<label for="cost-end">Change a cost</label>
+				<div class="row">
+					<select id="cost-end"></select>
+					<input id="cost-value" class="mono-input narrow" inputmode="numeric" autocomplete="off" aria-label="New cost, 1 to 65535" />
+					<button type="button" class="btn-quiet" id="cost-btn">Set cost</button>
+				</div>
+			</div>
+		</div>
+		<div id="changes"></div>
+		<div id="impacts" aria-live="polite"></div>
+
+		<h3>Every single failure</h3>
+		<p class="hint">
+			Each link and router taken away in turn, from the area as pasted, and ranked by what its loss
+			does: routes left unreachable first, then routes that cost more, then routes with fewer
+			equal-cost paths.
+		</p>
+		<button type="button" class="btn" id="sweep-btn">Try every single failure</button>
+		<div id="sweep-out" aria-live="polite"></div>
+	</section>
+
+	<section class="breakout result" id="tables"></section>
+
+	<details class="reference">
+		<summary>How the paths are calculated, and what this tool follows</summary>
+		<div class="ref-body">
+			<h2>The calculation</h2>
+			<p>
+				Every router in an area holds the same database: a router LSA from each router, listing its
+				links and their costs, and a network LSA from the designated router of each LAN, listing the
+				routers on it. From these, each router works out a tree of shortest paths with itself at the
+				root, as RFC 2328 section 16.1 describes:
+			</p>
+			<ol>
+				<li>a link is used only when the router or network at the far end lists a link back;</li>
+				<li>a router’s link costs what that router advertises for it, and a LAN reaches each router on it at cost 0;</li>
+				<li>the nearest router or network not yet in the tree is added next, a network before a router at the same cost, so no equal-cost path through a LAN is missed;</li>
+				<li>stub networks (loopbacks, the subnets of point-to-point links) are added after the tree, from each router that advertises them.</li>
+			</ol>
+			<h2>Next hops</h2>
+			<p>
+				A route reached through equal-cost paths keeps each path’s first hop. Over a point-to-point
+				link the next hop is the neighbor’s address on the link’s subnet; over a LAN that the root is
+				on, it is the next router’s address on the LAN. With <code>maximum-paths</code> given, the
+				tool says when a route has more equal-cost paths than the router installs; Cisco does not
+				document which of them it keeps, so the tool does not choose.
+			</p>
+			<h2>Routes from other areas and outside the AS</h2>
+			<p>
+				A router in one area takes routes to other areas from the summary LSAs of its area; an area
+				border router takes them from the backbone’s alone. A summary is used when its area border
+				router is reached and says it is one (the B bit), at the distance to that router plus the
+				summary’s metric. A route outside the AS is reached through its ASBR, found in the area or
+				through a type 4 summary, or through the forwarding address the LSA names. Intra-area routes
+				come first, then inter-area, then type 1 external (the distance plus the metric), then type
+				2 (the metric alone, the distance breaking ties), as RFC 2328 sections 16.2 and 16.4 say. In
+				an NSSA, type 7 LSAs give N1 and N2 routes, as RFC 3101 says, and the area holds no type 5
+				LSAs.
+			</p>
+			<p>
+				Some choices depend on what is not in the database, and the tool says so rather than choose:
+				when an area border router reaches an ASBR through more than one area, the answer depends on
+				<code>compatible rfc1583</code>; a type 5 and a type 7 route of equal cost are not compared;
+				and an area range configured on the router itself hides a summary inside it. Type 5 LSAs are
+				taken to be in the areas of the router the output was taken on, less its NSSAs: a stub area
+				holds none, and the database does not say which areas are stub areas.
+			</p>
+			<h2>OSPFv3</h2>
+			<p>
+				OSPFv3 runs the same calculation with its addresses moved out of the router and network
+				LSAs, as RFC 5340 describes. A router’s several router LSAs are read together; a link is
+				matched to its way back by interface ID, so parallel links between two routers stay apart;
+				a LAN is named by its designated router and that router’s interface ID; a link to a router
+				with the V6 or R bit clear is not used. The prefixes come from intra-area-prefix LSAs (those
+				with the NU bit left out), and a next hop is the neighbor’s link-local address from its Link
+				LSA. Link LSAs stay on their own link, so the database holds only those of the router the
+				output was taken on: calculated from another router, a next hop is named by its router and
+				interface, and the tool says its address is not in the database. OSPFv3 chooses between
+				ASBRs as if <code>compatible rfc1583</code> were off, as RFC 5340 says.
+			</p>
+			<h2 id="based-on">Based on the RFCs</h2>
+			<p>
+				The calculation follows RFC 2328, RFC 5340 for OSPFv3, RFC 3101 for NSSAs and, for a stub
+				router’s links at 65535, RFC 6987, not a test on a router. Not modelled yet, and said so when they are in the
+				database: virtual links. The database’s format is read from Cisco’s IOS-XE samples; NX-OS is
+				read as having the same lines, and the NSSA external LSAs as having the external ones’, which
+				has not been checked on a device. The OSPFv3 output is read from the field names in Cisco’s
+				command references, on both platforms, which has not been checked on a device either. A line it does not read is named under the result. If your router does
+				something different from what is shown here, I would like to hear about it.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The database is read in your browser. It is not sent anywhere, kept on this device or put in
+		the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { configBox, tryList } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, make } from '../../lib/dom';
+	import { OSPF_SAMPLES, type OspfTry } from '../../lib/ospf/examples';
+	import { type ParsedAny, explainAny, parseAny } from '../../lib/ospf/versions';
+	import type { Change } from '../../lib/ospf/whatif';
+	import { drawResult, drawTables } from '../../ui/ospf/result';
+	import { fillSelect, sweepPanel, whatIfPanel } from '../../ui/ospf/whatif';
+
+	const result = $('#result');
+	const choices = $('#choices');
+	const areaField = $('#area-field');
+	const areaSelect = $<HTMLSelectElement>('#area');
+	const rootSelect = $<HTMLSelectElement>('#root');
+	const maxPaths = $<HTMLInputElement>('#maximum-paths');
+	const triesBox = $('#tries');
+	const tables = $('#tables');
+
+	let parsed: ParsedAny | null = null;
+	// What of the database is shown: undefined for its first area, or that area's first router.
+	let area: string | undefined;
+	let root: string | undefined;
+	let selected: string | null = null;
+	let changes: Change[] = [];
+
+	const runLater = debounce(run, 200);
+	const { box, outcome, openLinked } = configBox({
+		samples: OSPF_SAMPLES,
+		result: '#outcome-from',
+		replaced: (sample) => {
+			showTries(sample?.tries ?? []);
+			run();
+		},
+		typed: () => {
+			showTries(OSPF_SAMPLES.find((s) => s.config === box.value)?.tries ?? []);
+			runLater();
+		},
+		refused: (message) => {
+			result.replaceChildren(make('p', 'note bad', message));
+			outcome.say('Not read.');
+		},
+	});
+
+	const whatIf = whatIfPanel((update) => {
+		changes = update(changes);
+		show();
+	});
+	const sweep = sweepPanel(() => {
+		const v = parsed && explainAny(parsed, { area, root });
+		return v?.area && v.root ? { parsed: parsed!, area: v.area, root: v.root } : null;
+	}, whatIf.show);
+
+	// Another area starts afresh: its own router, no route chosen, no changes.
+	function openArea(next: string | undefined) {
+		area = next;
+		root = undefined;
+		selected = null;
+		changes = [];
+		sweep.clear();
+	}
+	function openRoot(next: string) {
+		root = next;
+		sweep.clear();
+	}
+
+	function run() {
+		openArea(undefined);
+		if (!box.value.trim()) {
+			parsed = null;
+			choices.hidden = true;
+			whatIf.hide();
+			tables.replaceChildren();
+			result.replaceChildren(make('p', 'muted', 'Paste an area’s database, or load an example.'));
+			outcome.say('');
+			return;
+		}
+		parsed = parseAny(box.value);
+		show();
+	}
+
+	function maximumPaths(): number | null {
+		const text = maxPaths.value.trim();
+		const ok = /^\d+$/.test(text) && Number(text) >= 1;
+		maxPaths.toggleAttribute('aria-invalid', text !== '' && !ok);
+		return ok ? Number(text) : null;
+	}
+
+	function show() {
+		if (!parsed) return;
+		const v = explainAny(parsed, { area, root, maximumPaths: maximumPaths(), selected, changes });
+		fillSelect(areaSelect, v.areas, v.area);
+		fillSelect(rootSelect, v.routers, v.root);
+		areaField.hidden = v.areas.length < 2;
+		choices.hidden = !v.routers.length;
+		result.replaceChildren(
+			...drawResult(v, () => {
+				selected = null;
+				show();
+			}),
+		);
+		tables.replaceChildren(...drawTables(v, selected, choosePrefix));
+		whatIf.draw(v.whatIf);
+		outcome.say(v.problems.length ? 'The database could not be read.' : (v.headline?.text ?? ''));
+	}
+
+	function choosePrefix(prefix: string) {
+		selected = selected === prefix ? null : prefix;
+		show();
+		// The table is drawn again: keep the focus on the prefix.
+		[...tables.querySelectorAll<HTMLButtonElement>('.prefix')].find((b) => b.textContent === prefix)?.focus({ preventScroll: true });
+		if (selected) result.querySelector('.graph-box')?.scrollIntoView({ block: 'nearest' });
+	}
+
+	function showTries(tries: OspfTry[]) {
+		triesBox.hidden = !tries.length;
+		triesBox.replaceChildren(
+			...tryList(
+				tries.map((t) => ({
+					label: t.label,
+					run: () => {
+						// A try names its area when it is not the first.
+						if (t.area !== area) openArea(t.area);
+						if (t.root && t.root !== root) openRoot(t.root);
+						if (t.maximumPaths) maxPaths.value = String(t.maximumPaths);
+						show();
+					},
+				})),
+			),
+		);
+	}
+
+	areaSelect.addEventListener('change', () => {
+		openArea(areaSelect.value);
+		show();
+	});
+	rootSelect.addEventListener('change', () => {
+		openRoot(rootSelect.value);
+		show();
+	});
+	maxPaths.addEventListener('input', show);
+
+	if (!openLinked()) run();
+</script>
+
+<style>
+	.choices {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem 1.6rem;
+		margin-top: 1.25rem;
+	}
+	.choices .field {
+		display: grid;
+		gap: 0.3rem;
+	}
+	.choices label {
+		font-size: 0.88rem;
+		font-weight: 500;
+	}
+	.choices label small {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.choices label code {
+		font-size: 0.84rem;
+	}
+	.tries {
+		margin-top: 1.25rem;
+	}
+	.result {
+		margin-top: 2rem;
+	}
+	.result :global(.messages) {
+		margin-bottom: 1rem;
+	}
+	.result :global(.note.headline) {
+		font-size: 1rem;
+		font-weight: 500;
+	}
+	.result :global(h3) {
+		margin: 1.6rem 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.result :global(.graph-box) {
+		overflow-x: auto;
+		padding: 0.25rem 0;
+	}
+	.result :global(.graph) {
+		display: block;
+		font-family: var(--font-mono);
+	}
+	.result :global(.graph .edge) {
+		fill: none;
+		stroke: var(--field-edge);
+		stroke-width: 1;
+	}
+	.result :global(.graph .edge.tree) {
+		stroke: var(--text);
+		stroke-width: 1.5;
+	}
+	.result :global(.graph .edge.one-way) {
+		stroke: var(--mark-warn);
+		stroke-dasharray: 5 4;
+	}
+	.result :global(.graph .edge.on-path) {
+		stroke: var(--accent);
+		stroke-width: 2.5;
+	}
+	.result :global(.graph .cost) {
+		fill: var(--muted);
+		font-size: 12px;
+		paint-order: stroke;
+		stroke: var(--bg);
+		stroke-width: 4px;
+	}
+	.result :global(.graph .node rect) {
+		fill: var(--bg);
+		stroke: var(--field-edge);
+	}
+	.result :global(.graph .node.root rect) {
+		fill: var(--code-bg);
+		stroke: var(--text);
+		stroke-width: 1.5;
+	}
+	.result :global(.graph .node.on-path rect) {
+		stroke: var(--accent);
+		stroke-width: 2;
+	}
+	.result :global(.graph .node.unreached rect) {
+		stroke-dasharray: 4 3;
+	}
+	.result :global(.graph .name) {
+		fill: var(--text);
+		font-size: 12px;
+	}
+	.result :global(.graph .sub) {
+		fill: var(--muted);
+		font-size: 12px;
+	}
+	.result :global(.legend) {
+		margin-top: 0.4rem;
+		font-size: 0.84rem;
+	}
+	.result :global(.paths-head) {
+		display: flex;
+		align-items: baseline;
+		gap: 1rem;
+	}
+	.result :global(.paths) {
+		margin: 0;
+		padding-left: 1.2rem;
+		font-size: 0.9rem;
+	}
+	.result :global(.routes th),
+	.result :global(.routes td) {
+		vertical-align: top;
+		text-align: left;
+	}
+	.result :global(.routes .mono),
+	.result :global(.routes .num),
+	.result :global(.routes .prefix) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: nowrap;
+	}
+	.result :global(.routes .prefix[aria-pressed='true']) {
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.result :global(.routes .line) {
+		display: block;
+	}
+	.result :global(.routes tr.sub td) {
+		padding-top: 0;
+		border-top: none;
+	}
+	.result :global(.routes .lost) {
+		color: var(--muted);
+		font-size: 0.84rem;
+	}
+	.result :global(.routes .lost .made-of) {
+		color: var(--text);
+	}
+	.result :global(.routes .code) {
+		white-space: nowrap;
+	}
+	.result :global(.routes .lost .warn) {
+		color: var(--warn);
+	}
+	.result :global(.routes tr.chosen) {
+		background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+	}
+	.result :global(.routers) {
+		margin-top: 1.4rem;
+		font-size: 0.9rem;
+	}
+	.result :global(.routers summary) {
+		cursor: pointer;
+		font-weight: 500;
+	}
+	.result :global(.routers ul) {
+		margin: 0.5rem 0 0;
+		padding-left: 1.2rem;
+	}
+	.result :global(.routers .block) {
+		display: block;
+		font-size: 0.84rem;
+	}
+	.result :global(.graph .edge.removed) {
+		stroke: var(--mark-bad);
+		stroke-width: 1.5;
+		stroke-dasharray: 3 4;
+	}
+	.result :global(.graph .cost.changed) {
+		fill: var(--text);
+		font-weight: 700;
+	}
+	.result :global(.graph .node.removed rect) {
+		stroke: var(--mark-bad);
+		stroke-dasharray: 3 4;
+	}
+	.result :global(.graph .node.removed .name),
+	.result :global(.graph .node.removed .sub) {
+		fill: var(--bad);
+	}
+	.whatif {
+		margin-top: 2rem;
+	}
+	.whatif h2 {
+		margin: 0 0 0.4rem;
+		font-size: 1.05rem;
+		font-weight: 600;
+	}
+	.whatif h3,
+	.whatif :global(h3) {
+		margin: 1.6rem 0 0.5rem;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.whatif .controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem 1.6rem;
+		margin-top: 0.8rem;
+	}
+	.whatif .field {
+		display: grid;
+		gap: 0.3rem;
+		min-width: 0;
+	}
+	.whatif label {
+		font-size: 0.88rem;
+		font-weight: 500;
+	}
+	.whatif .row {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+	}
+	.whatif select {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.whatif .row button {
+		flex: none;
+	}
+	@media (max-width: 34rem) {
+		.whatif .field {
+			width: 100%;
+		}
+		.whatif .row {
+			flex-wrap: wrap;
+		}
+		.whatif select {
+			width: 100%;
+		}
+	}
+	.whatif #cost-value {
+		width: 6.5rem;
+	}
+	.whatif :global(.changes) {
+		margin: 0;
+		padding-left: 1.2rem;
+		font-size: 0.9rem;
+	}
+	.whatif :global(.changes li) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 0.8rem;
+		align-items: baseline;
+	}
+	.whatif :global(#impacts .note),
+	.whatif :global(#sweep-out .note) {
+		margin: 1rem 0 0.8rem;
+	}
+	.whatif :global(.sweep th[scope='row']) {
+		min-width: 11rem;
+	}
+	.whatif :global(.impacts th),
+	.whatif :global(.impacts td),
+	.whatif :global(.sweep th),
+	.whatif :global(.sweep td) {
+		vertical-align: baseline;
+		text-align: left;
+	}
+	.whatif :global(tbody th[scope='row']) {
+		padding: 0.5rem 1rem 0.5rem 0;
+		border-bottom: 1px solid var(--rule);
+		color: var(--text);
+		font-size: 0.9rem;
+		white-space: normal;
+	}
+	.whatif :global(.impacts tbody th.mono) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: nowrap;
+	}
+	.whatif :global(table.sweep) {
+		width: auto;
+	}
+	.whatif :global(.sweep th.num) {
+		text-align: right;
+	}
+	.whatif :global(.impacts .mono) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		white-space: nowrap;
+	}
+	.whatif :global(.impacts tr.unreachable .what),
+	.whatif :global(.sweep tr.cut td.num:not(.zero)) {
+		color: var(--bad);
+	}
+	.whatif :global(.impacts tr.cost-up .what),
+	.whatif :global(.impacts tr.fewer .what),
+	.whatif :global(.impacts tr.moved .what) {
+		color: var(--warn);
+	}
+	.whatif :global(.impacts tr.gone),
+	.whatif :global(.sweep .zero) {
+		color: var(--muted);
+	}
+	.whatif :global(.sweep td.num) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		text-align: right;
+	}
+	.whatif :global(.sweep th[scope='row']) {
+		font-weight: 400;
+	}
+	#sweep-btn {
+		margin-top: 0.2rem;
+	}
+	#sweep-out :global(p) {
+		margin-top: 0.8rem;
+	}
+	.result :global(.not-read) {
+		margin: 0;
+		padding-left: 1.2rem;
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+</style>

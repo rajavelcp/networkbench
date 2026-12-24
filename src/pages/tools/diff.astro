@@ -1,0 +1,452 @@
+---
+import Outcome from '../../components/Outcome.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Config and text compare"
+	description="Compare two device configurations or any two texts line by line, ignoring timestamps and lines that change on every save. Runs in your browser."
+>
+	<p class="lead">
+		Paste a configuration from before and after a change, or any two texts, to see what was added
+		and what was removed. Lines that change on every save, such as timestamps and checksums, are
+		left out so only real changes show.
+	</p>
+	<p class="hint">
+		For a Cisco IOS-XE or NX-OS configuration, <a href="/tools/config-remediation/">config remediation</a> gives the commands that turn one into the other.
+	</p>
+
+	<div class="form">
+		<div class="side-head breakout">
+			<span class="actions">
+				<button class="link-btn" type="button" id="example">Load an example</button>
+				<span>
+					<button class="link-btn" type="button" id="swap">Swap sides</button>
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+		</div>
+		<div class="pair breakout">
+			<div class="field side" data-side="before">
+				<span class="side-head">
+					<label for="before">Before</label>
+					<button class="link-btn" type="button" data-open>Open a file</button>
+				</span>
+				<textarea id="before" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the old text, or drop a file here"></textarea>
+				<input type="file" hidden />
+			</div>
+			<div class="field side" data-side="after">
+				<span class="side-head">
+					<label for="after">After</label>
+					<button class="link-btn" type="button" data-open>Open a file</button>
+				</span>
+				<textarea id="after" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the new text, or drop a file here"></textarea>
+				<input type="file" hidden />
+			</div>
+		</div>
+		<Outcome />
+
+		<fieldset class="group">
+			<legend>Ignore</legend>
+			<div class="fields">
+				<label class="check"><input type="checkbox" name="noise" checked /> Timestamps and other save-time lines</label>
+				<label class="check"><input type="checkbox" name="space" /> Spacing</label>
+				<label class="check"><input type="checkbox" name="case" /> Upper and lower case</label>
+				<label class="check"><input type="checkbox" name="blank" /> Blank lines</label>
+			</div>
+		</fieldset>
+
+		<fieldset class="group">
+			<legend>Show</legend>
+			<div class="fields">
+				<label class="field">
+					<span>Lines</span>
+					<select name="show">
+						<option value="context">Changes with nearby lines</option>
+						<option value="changes">Changes only</option>
+						<option value="all">Everything</option>
+					</select>
+				</label>
+				<label class="check section-check"><input type="checkbox" name="section" checked /> The section each change is under</label>
+			</div>
+		</fieldset>
+	</div>
+
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		The texts are compared in your browser. They are not sent anywhere or kept in the address bar,
+		so passwords and keys in a configuration stay on your computer.
+	</p>
+</Tool>
+
+<script>
+	import { debounce } from '../../lib/debounce';
+	import { type Row, type Segment, changedSegments, diffLines, hunks, prepare, toText, visibleRows } from '../../lib/diff';
+	import { EXAMPLE_AFTER, EXAMPLE_BEFORE } from '../../lib/diff-example';
+	import { $, chipSwitch, copyButton, make, onDrop, onPick, params, setParams, stat } from '../../lib/dom';
+	import { formState } from '../../lib/form-state';
+	import { pluralCount } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { outcomeLine } from '../../lib/outcome';
+
+	const before = $<HTMLTextAreaElement>('#before');
+	const after = $<HTMLTextAreaElement>('#after');
+	const results = $('#results');
+	const options = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.group [name]');
+	const settings = formState(options, { off: '0' });
+
+	// The most rows drawn at once. A longer result is cut off with a note; the copy button still
+	// gives all of it.
+	const MAX_ROWS = 4000;
+
+	// A line's text, with the part that changed marked when it has a partner on the other side.
+	function content(text: string, parts?: Segment[]): Node {
+		if (!parts) return document.createTextNode(text);
+		return make('span', '', ...parts.map(([piece, changed]) => (changed ? make('mark', '', piece) : piece)));
+	}
+
+	const SIGN = { same: '', add: '+', del: '−' };
+
+	// The rows of a result as they are added: a run of rows left out is drawn as one row that counts
+	// them, and nothing is drawn past MAX_ROWS.
+	function resultTable(className: string, columns: number) {
+		const body = make('tbody');
+		let hidden = 0;
+		let drawn = 0;
+		const gap = () => {
+			if (!hidden) return;
+			const cell = make('td', '', pluralCount(hidden, 'unchanged line'));
+			cell.colSpan = columns;
+			body.append(make('tr', 'gap', cell));
+			hidden = 0;
+		};
+		return {
+			leaveOut: () => void hidden++,
+			add: (type: string, cells: () => Node[]) => {
+				if (drawn >= MAX_ROWS) return;
+				gap();
+				drawn++;
+				body.append(make('tr', type, ...cells()));
+			},
+			finish: () => {
+				if (drawn < MAX_ROWS) gap();
+				return make('table', className, body);
+			},
+		};
+	}
+
+	// One column: old and new line numbers, a + or − sign, and the line.
+	function unified(rows: Row[], visible: Set<Row>, marks: Map<Row, Segment[]>) {
+		const result = resultTable('diff', 4);
+		for (const row of rows) {
+			if (!visible.has(row)) result.leaveOut();
+			else
+				result.add(row.type, () => [
+					make('td', 'num', row.a ? String(row.a.n) : ''),
+					make('td', 'num', row.b ? String(row.b.n) : ''),
+					make('td', 'sign', SIGN[row.type]),
+					make('td', 'text', content((row.b ?? row.a!).text, marks.get(row))),
+				]);
+		}
+		return result.finish();
+	}
+
+	// Side by side: the old text on the left, the new on the right, changed lines level with
+	// each other.
+	function split(rows: Row[], visible: Set<Row>, marks: Map<Row, Segment[]>) {
+		const result = resultTable('diff split', 6);
+		const half = (row: Row | undefined, side: 'a' | 'b') => {
+			const line = row?.[side];
+			const changed = row && row.type !== 'same';
+			return [
+				make('td', changed ? `num ${row.type}` : 'num', line ? String(line.n) : ''),
+				make('td', changed ? `sign ${row.type}` : 'sign', changed ? SIGN[row.type] : ''),
+				make('td', changed ? `text ${row.type}` : line ? 'text' : 'text empty', line ? content(line.text, row && marks.get(row)) : ''),
+			];
+		};
+		const pair = (left: Row | undefined, right: Row | undefined) => result.add('', () => [...half(left, 'a'), ...half(right, 'b')]);
+		for (const hunk of hunks(rows)) {
+			if ('same' in hunk) {
+				if (visible.has(hunk.same)) pair(hunk.same, hunk.same);
+				else result.leaveOut();
+			} else {
+				const { removed, added } = hunk;
+				for (let k = 0; k < Math.max(removed.length, added.length); k++) pair(removed[k], added[k]);
+			}
+		}
+		return result.finish();
+	}
+
+	// Side by side unless the screen is too narrow for two columns of text. The choice is kept
+	// in the address bar with the other options.
+	type View = 'split' | 'unified';
+	const defaultView: View = window.matchMedia('(min-width: 700px)').matches ? 'split' : 'unified';
+	let view = defaultView;
+
+	const layoutToggle = () =>
+		chipSwitch<View>(
+			[
+				['split', 'Side by side'],
+				['unified', 'One column'],
+			],
+			view,
+			(value) => {
+				view = value;
+				update();
+			},
+			{ name: 'Layout' },
+		).row;
+
+	function update() {
+		setParams({ ...settings.toParams(), view: view === defaultView ? '' : view });
+
+		if (!before.value.trim() && !after.value.trim()) {
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+
+		const on = (name: string) => settings.get(name) === '1';
+		const how = { noise: on('noise'), whitespace: on('space'), ignoreCase: on('case'), blank: on('blank') };
+		const a = prepare(before.value, how);
+		const b = prepare(after.value, how);
+		const rows = diffLines(a.lines, b.lines);
+		const count = (type: Row['type']) => rows.filter((r) => r.type === type).length;
+		const added = count('add');
+		const removed = count('del');
+		const ignored = a.ignored + b.ignored;
+
+		const mode = settings.get('show');
+		const show = mode === 'all' ? rows.map(() => true) : visibleRows(rows, mode === 'context' ? 3 : 0, on('section'));
+		const visible = new Set(rows.filter((_, i) => show[i]));
+		const marks = changedSegments(rows);
+
+		const out: (Node | string)[] = [
+			make(
+				'div',
+				'stats',
+				stat('Added', `+${added.toLocaleString('en')}`, added === 1 ? 'line' : 'lines', true),
+				stat('Removed', `−${removed.toLocaleString('en')}`, removed === 1 ? 'line' : 'lines'),
+				stat('Unchanged', count('same').toLocaleString('en'), ignored ? `and ${ignored.toLocaleString('en')} ignored` : undefined),
+			),
+		];
+
+		if (!added && !removed) {
+			out.push(
+				make(
+					'p',
+					'note ok',
+					before.value === after.value ? 'The two texts are identical.' : 'No differences, apart from what you chose to ignore.',
+				),
+			);
+		}
+		if (visible.size > MAX_ROWS)
+			out.push(make('p', 'note warn', `Only the first ${MAX_ROWS.toLocaleString('en')} lines are drawn. Copy the result to get all of it, or show changes only.`));
+
+		if (added || removed || mode === 'all') {
+			out.push(
+				make(
+					'section',
+					'breakout',
+					make('div', 'head-row', make('h2', '', 'Differences'), make('div', 'tools', layoutToggle(), copyButton(() => toText([...visible]), 'Copy as text'))),
+					make('div', 'scroll', view === 'split' ? split(rows, visible, marks) : unified(rows, visible, marks)),
+				),
+			);
+		}
+		results.replaceChildren(...out);
+		outcome.say(added || removed ? `${pluralCount(added, 'line')} added, ${pluralCount(removed, 'line')} removed.` : 'No differences.');
+	}
+
+	const later = debounce(update, 150);
+	const outcome = outcomeLine('#results');
+	const kept = keepText({
+		fields: [before, after],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(before.value + after.value).trim() && !(before.value === EXAMPLE_BEFORE && after.value === EXAMPLE_AFTER),
+		restored: update,
+	});
+
+	// Each side takes pasted text, a file from the Open button, or a file dropped on the box.
+	for (const side of document.querySelectorAll<HTMLElement>('.side')) {
+		const area = side.querySelector('textarea')!;
+		const picker = side.querySelector<HTMLInputElement>('input[type=file]')!;
+		const load = async (file: File) => {
+			const text = await file.text();
+			if (area.value.trim()) kept.save();
+			else kept.edited();
+			outcome.expect();
+			area.value = text;
+			update();
+		};
+		side.querySelector('[data-open]')!.addEventListener('click', () => picker.click());
+		onPick(picker, load);
+		onDrop(area, load);
+		area.addEventListener('input', () => {
+			kept.edited();
+			later();
+		});
+	}
+
+	for (const el of options) el.addEventListener('change', update);
+
+	$('#example').addEventListener('click', () => {
+		kept.save();
+		outcome.expect();
+		before.value = EXAMPLE_BEFORE;
+		after.value = EXAMPLE_AFTER;
+		update();
+	});
+	$('#swap').addEventListener('click', () => {
+		[before.value, after.value] = [after.value, before.value];
+		update();
+	});
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		before.value = after.value = '';
+		update();
+		before.focus();
+	});
+
+	const p = params();
+	const linkedView = p.get('view');
+	if (linkedView === 'split' || linkedView === 'unified') view = linkedView;
+	settings.fromParams(p);
+	update();
+</script>
+
+<style>
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 1rem;
+	}
+	.side textarea {
+		min-height: 14rem;
+		white-space: pre;
+		overflow: auto;
+	}
+	.side textarea.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.group {
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+	.results :global(.tools) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.5rem 1rem;
+	}
+	.section-check {
+		padding-bottom: 0.55rem;
+	}
+	@media (max-width: 700px) {
+		.pair {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	/* The comparison. Added and removed lines carry a sign as well as a colour. */
+	.results :global(.scroll) {
+		max-height: 44rem;
+		overflow: auto;
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+	}
+	.results :global(.diff) {
+		/* Row and word tints only; the + and - signs use --accent and --bad for their contrast. */
+		--add: var(--led);
+		--del: var(--tint-bad);
+		width: 100%;
+		border-collapse: collapse;
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+		line-height: 1.5;
+	}
+	.results :global(.diff td) {
+		padding: 0 0.6rem;
+		vertical-align: top;
+	}
+	.results :global(.diff .num) {
+		width: 1%;
+		color: var(--faint);
+		text-align: right;
+		white-space: nowrap;
+		user-select: none;
+	}
+	.results :global(.diff .sign) {
+		width: 1%;
+		padding: 0 0.1rem 0 0.4rem;
+		font-weight: 500;
+		user-select: none;
+	}
+	.results :global(.diff .text) {
+		padding-left: 0.3rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.diff.split .text) {
+		width: 49%;
+	}
+	.results :global(.diff.split td:nth-child(4)) {
+		border-left: 1px solid var(--rule);
+	}
+	.results :global(.diff tr.add td),
+	.results :global(.diff td.add) {
+		background: color-mix(in srgb, var(--add) 14%, var(--bg));
+	}
+	.results :global(.diff tr.del td),
+	.results :global(.diff td.del) {
+		background: color-mix(in srgb, var(--del) 13%, var(--bg));
+	}
+	/* The tints take --faint under 4.5:1. */
+	.results :global(.diff tr:is(.add, .del) .num),
+	.results :global(.diff .num:is(.add, .del)) {
+		color: var(--muted);
+	}
+	.results :global(.diff tr.add .sign),
+	.results :global(.diff .sign.add) {
+		color: var(--accent);
+	}
+	.results :global(.diff tr.del .sign),
+	.results :global(.diff .sign.del) {
+		color: var(--bad);
+	}
+	.results :global(.diff .empty) {
+		background: var(--code-bg);
+	}
+	.results :global(.diff mark) {
+		border-radius: 2px;
+		color: inherit;
+	}
+	.results :global(.diff tr.add mark),
+	.results :global(.diff td.add mark) {
+		background: color-mix(in srgb, var(--add) 38%, var(--bg));
+	}
+	.results :global(.diff tr.del mark),
+	.results :global(.diff td.del mark) {
+		background: color-mix(in srgb, var(--del) 36%, var(--bg));
+	}
+	.results :global(.diff .gap td) {
+		padding: 0.25rem 0.6rem;
+		border-block: 1px solid var(--rule);
+		background: var(--code-bg);
+		color: var(--faint);
+		font-family: var(--font-sans);
+		font-size: 0.78rem;
+		text-align: center;
+	}
+	.results :global(.diff tr:first-child.gap td) {
+		border-top: none;
+	}
+	.results :global(.diff tr:last-child.gap td) {
+		border-bottom: none;
+	}
+</style>

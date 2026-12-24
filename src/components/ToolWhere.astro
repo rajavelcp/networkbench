@@ -1,0 +1,84 @@
+---
+// Where a tool's data goes: "Runs in your browser", or the outside services it queries.
+// Short on the tools index cards, a sentence on the tool's own page, where the Tool layout puts
+// the tool's sources after it as its slot, so where the data goes and where the answers come from
+// are one line under the title. See `lookup` and `source` in src/data/tools.ts; `lookup` also
+// decides whether the page gets the local-only security policy.
+
+interface Props {
+	lookup?: string;
+	// The DNS tools fall back to this site's relay, /api/dns, where a network blocks DoH.
+	relay?: boolean;
+	long?: boolean;
+}
+
+const { lookup, relay = false, long = false } = Astro.props;
+---
+
+<span class:list={['where', lookup ? 'remote' : 'local', { long }]}>
+	{
+		lookup ? (
+			<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+				<circle cx="8" cy="8" r="5.5" />
+				<path d="M2.5 8h11M8 2.5c-1.8 1.6-2.6 3.4-2.6 5.5s.8 3.9 2.6 5.5c1.8-1.6 2.6-3.4 2.6-5.5S9.8 4.1 8 2.5" />
+			</svg>
+		) : (
+			<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+				<rect x="2.5" y="3" width="11" height="8" rx="1" />
+				<path d="M6 13.5h4" />
+			</svg>
+		)
+	}
+	<span>
+		{
+			lookup
+				? long
+					? relay
+						? `Sends only your query to ${lookup}, straight from your browser; the DNS queries go through this site’s relay if your network blocks them.`
+						: `Sends only your query to ${lookup}, straight from your browser.`
+					: `Queries ${lookup}`
+				: long
+					? 'Runs in your browser; nothing you enter is sent anywhere'
+					: 'Runs in your browser'
+		}{long && !lookup && <> (<a href="/privacy/#check">how to check</a>).</>}{long && <slot />}
+	</span>
+</span>
+
+<style>
+	.where {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		color: var(--faint);
+		font-size: 0.78rem;
+		line-height: 1.4;
+	}
+	.where svg {
+		flex: none;
+		position: relative;
+		top: 0.15em;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.local svg {
+		color: var(--accent);
+	}
+	.long {
+		display: flex;
+		margin: -0.25rem 0 1.25rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+	}
+	/* The sources' link to the page's own section on them: the underline marks it, so the line
+	   keeps one colour and does not outweigh the tool's intro under it. */
+	.long :global(a) {
+		padding: 0.25rem 0;
+		color: inherit;
+	}
+	.long :global(a:hover) {
+		color: var(--accent);
+	}
+</style>

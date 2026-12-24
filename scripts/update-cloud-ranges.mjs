@@ -1,0 +1,55 @@
+// Refreshes public/data/aws-ranges.txt and azure-ranges.txt, the lists behind the cloud row of
+// /tools/ip-whois. A GitHub workflow runs this daily (.github/workflows/update-cloud-ranges.yml);
+// `npm run update:clouds` runs it by hand.
+//
+// AWS publishes one file at a fixed address, whenever its ranges change. Azure publishes a new file
+// every week, whose address is only on its download page. If one provider fails, the other's list is
+// still written and the script ends with an error, so the workflow's run fails and GitHub emails.
+
+import { readFile, writeFile } from 'node:fs/promises';
+import { fromAws, fromAzure, parseList } from '../src/lib/cloud-ranges.ts';
+
+const AWS = 'https://ip-ranges.amazonaws.com/ip-ranges.json';
+const AZURE_PAGE = 'https://www.microsoft.com/en-us/download/details.aspx?id=56519';
+const AZURE_FILE = /https:\/\/download\.microsoft\.com\/[^"'\\\s]*\/ServiceTags_Public_(\d{4})(\d{2})(\d{2})\.json/;
+
+async function get(url) {
+	const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+	if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+	return response;
+}
+
+async function aws() {
+	return fromAws(await (await get(AWS)).json());
+}
+
+async function azure() {
+	const link = (await (await get(AZURE_PAGE)).text()).match(AZURE_FILE);
+	if (!link) throw new Error(`${AZURE_PAGE}: no link to a ServiceTags_Public file`);
+	const [url, year, month, day] = link;
+	return fromAzure(await (await get(url)).json(), `${year}-${month}-${day}`);
+}
+
+async function update(name, read, atLeast) {
+	const out = new URL(`../public/data/${name}-ranges.txt`, import.meta.url);
+	const text = await read();
+	const { ranges, published } = parseList(text);
+	if (ranges.size < atLeast) throw new Error(`Only ${ranges.size} ranges found; not overwriting the list.`);
+	const previous = await readFile(out, 'utf8').catch(() => '');
+	// A list that shrinks by half is more likely a broken file than a real change.
+	if (previous && ranges.size < parseList(previous).ranges.size / 2) throw new Error(`Only ${ranges.size} ranges found, half of before; not overwriting the list.`);
+	await writeFile(out, text);
+	console.log(`${name}: ${ranges.size} ranges, published ${published}${previous === text ? ', unchanged' : ''}`);
+}
+
+for (const [name, read, atLeast] of [
+	['aws', aws, 5000],
+	['azure', azure, 5000],
+]) {
+	try {
+		await update(name, read, atLeast);
+	} catch (error) {
+		console.error(`${name}: ${error.message}`, error.cause ?? '');
+		process.exitCode = 1;
+	}
+}

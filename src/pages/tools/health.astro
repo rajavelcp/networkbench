@@ -1,0 +1,264 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Domain health check"
+	description="Check a domain's name servers, DNSSEC, CAA, MX, SPF, DMARC, DKIM, MTA-STS and expiry in one go, with a pass, warning or fail for each."
+>
+	<p class="lead">
+		One report on a domain’s DNS, web, email, certificates and registration, each marked pass,
+		warning or fail with what to fix.
+	</p>
+
+	<form class="form" id="form">
+		<div class="fields">
+			<label class="field query">
+				<span>Domain</span>
+				<input id="domain" class="mono-input" placeholder="example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+			</label>
+			<button class="btn" type="submit">Check</button>
+		</div>
+	</form>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		DNS queries go to Cloudflare over DNS-over-HTTPS, or to Google if Cloudflare does not answer, and through this site if your network blocks both; and registration data to the domain’s registry
+		over RDAP, straight from your browser. DKIM can only be checked under common selector names, so a
+		key under another name will not show up here.
+	</p>
+	<p class="source">
+		Certificates come from the public Certificate Transparency logs, searched
+		through <a href="https://crt.sh/">crt.sh</a>. It can take up to a minute, so the rest of the report does
+		not wait for it. Only certificates valid now are compared with CAA: an older one may have been
+		issued before the CAA record existed. Each certificate authority is matched to the CAA names it
+		accepts using <a href="https://ccadb.my.salesforce-sites.com/mozilla/CAAIdentifiersReport">CCADB’s list</a>;
+		an issuer missing from it is reported as not checked, never as a problem.
+	</p>
+</Tool>
+
+<script>
+	import { lookupStatus } from '../../lib/outcome';
+	import { type CrtShEntry, certificateChecks } from '../../lib/caa';
+	import { $, busyButton, filterChips, link, make, onSubmit, params, rawResponse, setParams, stat, toolHref } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { dnsQuery } from '../../lib/dns';
+	import { type Area, type Check, type Level, healthCheck, normalize } from '../../lib/health';
+	import { domainServer, rdap } from '../../lib/rdap';
+
+	const form = $<HTMLFormElement>('#form');
+	const input = $<HTMLInputElement>('#domain');
+	const busy = busyButton(form.querySelector('button')!, 'Checking…');
+	const results = $('#results');
+	const said = lookupStatus(results);
+
+	const LABEL: Record<Level, [string, string]> = {
+		fail: ['Fail', 'badge bad'],
+		warn: ['Warning', 'badge warn'],
+		pass: ['Pass', 'badge ok'],
+		info: ['Info', 'badge'],
+	};
+	const CHIP: Record<Level, string> = { fail: 'Failed', warn: 'Warnings', pass: 'Passed', info: 'Info' };
+
+	// The filters chosen, kept when the report is drawn again as the certificates arrive.
+	let level = '';
+	let area = '';
+
+	// What each service sent during one check, for the raw toggles at the end of the report: DNS
+	// replies by query, RDAP records (null for a 404) by URL, and the crt.sh answer once it is in.
+	interface Seen {
+		dns: Record<string, unknown>;
+		rdap: Record<string, unknown>;
+		crtsh?: unknown;
+	}
+
+	function rawToggles(seen: Seen): HTMLElement[] {
+		const out: HTMLElement[] = [];
+		const dns = Object.keys(seen.dns).length;
+		const rdap = Object.keys(seen.rdap).length;
+		if (dns) out.push(rawResponse(seen.dns, `raw DNS responses (${dns})`));
+		if (rdap) out.push(rawResponse(seen.rdap, `raw RDAP responses (${rdap})`));
+		if (seen.crtsh !== undefined) out.push(rawResponse(seen.crtsh, 'raw crt.sh response'));
+		return out;
+	}
+
+	// pending: the certificate search is still running, so its section says so.
+	function show(checks: Check[], seen: Seen, pending = false) {
+		const count = (level: Level) => checks.filter((c) => c.level === level).length;
+		const items: HTMLElement[] = [];
+		const sections = (['DNS', 'Web', 'Email', 'Certificates', 'Registration'] as Area[])
+			.map((area) => {
+				const list = checks.filter((c) => c.area === area);
+				if (!list.length) return null;
+				const lis = list.map((c) => {
+					const [label, cls] = LABEL[c.level];
+					const li = make('li', '', make('span', cls, label), make('div', '', make('b', '', c.title), make('p', '', c.detail, c.href ? make('span', '', ' ', link('Details →', c.href)) : '')));
+					li.dataset.filter = c.level;
+					items.push(li);
+					return li;
+				});
+				const section = make('section', '', make('h2', '', area), make('ul', 'checks', ...lis));
+				section.dataset.area = area;
+				return section;
+			})
+			.filter((s): s is HTMLElement => !!s);
+		if (pending) {
+			const section = make('section', 'pending', make('h2', '', 'Certificates'), make('p', 'note', 'Searching the Certificate Transparency logs (crt.sh). This can take up to a minute.'));
+			section.dataset.area = 'Certificates';
+			const registration = sections.findIndex((s) => s.dataset.area === 'Registration');
+			sections.splice(registration < 0 ? sections.length : registration, 0, section);
+		}
+
+		const fails = count('fail');
+		const warns = count('warn');
+		const summary = fails
+			? make('p', 'note bad', `${plural(fails, 'problem')} to fix${warns ? `, and ${plural(warns, 'warning')}` : ''}.`)
+			: warns
+				? make('p', 'note warn', `No failures, but ${plural(warns, 'warning')} worth a look.`)
+				: make('p', 'note ok', 'Everything checked looks healthy.');
+
+		// Two filters that combine: by result, and by area. A filter whose value is gone from the
+		// new report is cleared.
+		if (level && !count(level as Level)) level = '';
+		if (area && !sections.some((s) => s.dataset.area === area && !s.classList.contains('pending'))) area = '';
+		const update = () => {
+			for (const li of items) li.hidden = !!level && li.dataset.filter !== level;
+			for (const section of sections) {
+				const shown = section.classList.contains('pending') ? !level : [...section.querySelectorAll('li')].some((li) => !li.hidden);
+				section.hidden = (!!area && section.dataset.area !== area) || !shown;
+			}
+		};
+		const filters = make(
+			'div',
+			'filters',
+			filterChips('Result', (['fail', 'warn', 'pass', 'info'] as Level[]).filter(count).map((l) => [l, CHIP[l], count(l)]), level, (value) => {
+				level = value;
+				update();
+			}),
+			filterChips('Area', sections.filter((s) => !s.classList.contains('pending')).map((s) => [s.dataset.area!, s.dataset.area!, s.querySelectorAll('li').length]), area, (value) => {
+				area = value;
+				update();
+			}),
+		);
+
+		results.replaceChildren(
+			make('div', 'stats', stat('Failed', String(fails), undefined, false), stat('Warnings', String(warns)), stat('Passed', String(count('pass')), undefined, true), stat('Info', String(count('info')))),
+			summary,
+			filters,
+			...sections,
+			...rawToggles(seen),
+		);
+		update();
+	}
+
+	// crt.sh, asked for every certificate still valid for the domain and its subdomains. It
+	// answers 404 when there are none, and can take most of a minute on a large domain.
+	async function crtsh(domain: string, seen: Seen): Promise<CrtShEntry[]> {
+		const response = await fetch(`https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&exclude=expired&deduplicate=Y&output=json`, { signal: AbortSignal.timeout(60000) });
+		if (response.status === 404) return (seen.crtsh = []);
+		if (!response.ok) throw new Error(`crt.sh: HTTP ${response.status}`);
+		return (seen.crtsh = await response.json());
+	}
+
+	// Each run gets a number, so a certificate search that ends after a new run has started is
+	// dropped instead of being added to the wrong report.
+	let runs = 0;
+
+	async function run() {
+		const domain = normalize(input.value);
+		setParams({ q: input.value.trim() });
+		if (!domain) {
+			results.replaceChildren(make('p', 'note bad', 'That does not look like a domain name.'));
+			said('');
+			return;
+		}
+		const run = ++runs;
+		level = area = '';
+		busy(true);
+		results.replaceChildren(make('p', 'note', `Checking ${domain}…`));
+		const seen: Seen = { dns: {}, rdap: {} };
+		const query = (name: string, type: string) => dnsQuery(name, type, 'auto').then((reply) => (seen.dns[`${name} ${type}`] = reply));
+		const rdapSeen = <T,>(url: string) => rdap<T>(url).then((record) => ((seen.rdap[url] = record), record));
+		// Started at once, as it is the slowest part; the report shows without waiting for it.
+		const certificates = certificateChecks(domain, { query, certificates: (name) => crtsh(name, seen), now: Date.now() });
+		try {
+			const outcome = await healthCheck(domain, {
+				query,
+				rdapBase: domainServer,
+				rdap: rdapSeen,
+				now: Date.now(),
+			});
+			if (outcome.kind === 'no-dns')
+				results.replaceChildren(make('p', 'note bad', `No DNS answers. ${outcome.error}.`), make('p', 'note', 'Check your connection, or try another network.'));
+			else if (outcome.kind === 'nxdomain')
+				results.replaceChildren(make('p', 'note bad', make('code', '', domain), ' does not exist in DNS (NXDOMAIN).'), make('p', 'note', link('Check its registration →', toolHref('whois', domain))));
+			else if (outcome.kind === 'no-ns')
+				results.replaceChildren(make('p', 'note warn', make('code', '', domain), ' has no name servers of its own. Check the registered domain instead, such as the part after the first dot.'));
+			else {
+				show(outcome.checks, seen, true);
+				certificates.then((more) => {
+					if (run === runs) show([...outcome.checks, ...more], seen);
+				});
+			}
+		} catch (error) {
+			console.error('Health check failed', error);
+			const reason = error instanceof Error ? error.message : String(error);
+			results.replaceChildren(make('p', 'note bad', `The check failed (${reason}). Check your connection and try again.`));
+		} finally {
+			busy(false);
+			said(`The report on ${domain} is below: ${[...results.querySelectorAll('.stats > *')].map((s) => (s as HTMLElement).innerText.replace(/\s+/g, ' ')).join(', ')}.`);
+		}
+	}
+
+	onSubmit(form, run);
+
+	const query = params().get('q');
+	if (query) {
+		input.value = query;
+		run();
+	}
+</script>
+
+<style>
+	.query {
+		flex: 1;
+		min-width: 14rem;
+	}
+	.results :global(.pending h2) {
+		margin-bottom: 0.75rem;
+	}
+	.results :global(.filters) {
+		display: grid;
+		gap: 0.6rem;
+	}
+	.results :global(.checks) {
+		margin: 0;
+		padding: 0;
+		border-top: 1px solid var(--rule);
+		list-style: none;
+	}
+	.results :global(.checks li) {
+		display: grid;
+		/* minmax(0, ...) lets a long unbroken value, such as a DMARC record, wrap instead of
+		   widening the column past a phone's screen. */
+		grid-template-columns: 5.5rem minmax(0, 1fr);
+		gap: 0.75rem;
+		align-items: start;
+		padding: 0.7rem 0;
+		border-bottom: 1px solid var(--rule);
+	}
+	.results :global(.checks li > .badge) {
+		justify-self: start;
+		margin-top: 0.15rem;
+	}
+	.results :global(.checks p) {
+		margin: 0.2rem 0 0;
+		color: var(--muted);
+		font-size: 0.9rem;
+		/* Lists of names come one per line; a word breaks only if it cannot fit a line. */
+		white-space: pre-line;
+		overflow-wrap: break-word;
+	}
+</style>

@@ -1,0 +1,82 @@
+---
+// The configuration box of the ACL analyzer, the route policy simulator, the config reference
+// audit and the BGP best-path explainer (which labels it "Output"): example, file and clear
+// actions, the Platform field and the hint saying what Detect found. Fields in the slot go between the Platform field and that hint. src/lib/config-box.ts wires it
+// up, finding the elements by their ids.
+import Outcome from './Outcome.astro';
+import PlatformField from './PlatformField.astro';
+
+interface Props {
+	placeholder: string;
+	// The box's label: "Configuration" unless the box holds something else, such as show output.
+	label?: string;
+	// The Platform field; left out where the reader takes every platform's output alike (the OSPF
+	// explainer). config-box.ts then answers "auto" for it.
+	platform?: boolean;
+	// The sample buttons, by the ids config-box.ts finds them under; the simple and complex ones
+	// unless a tool has more (the OSPF explainer's areas sample).
+	samples?: { id: string; label: string }[];
+}
+
+const {
+	placeholder,
+	label = 'Configuration',
+	platform = true,
+	samples = [
+		{ id: 'simple', label: 'Simple example' },
+		{ id: 'complex', label: 'Complex example' },
+	],
+} = Astro.props;
+---
+
+<div class="form breakout">
+	<div class="field">
+		<span class="side-head">
+			<label for="config">{label}</label>
+			<span class="actions">
+				<span>
+					{samples.map((s) => <button class="link-btn" type="button" data-sample={s.id}>{s.label}</button>)}
+				</span>
+				<span>
+					<button class="link-btn" type="button" id="open">Open a file</button>
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+		</span>
+		<textarea id="config" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={placeholder}></textarea>
+		<input type="file" id="file" hidden accept=".txt,.cfg,.conf,.log,text/*" />
+	</div>
+	<div class="fields">
+		{platform && <PlatformField />}
+		<slot />
+		<div class="read">
+			<Outcome />
+			<p class="hint" id="detected"></p>
+		</div>
+	</div>
+	<p class="hint others" id="others" hidden></p>
+</div>
+
+<style>
+	#config {
+		min-height: 16rem;
+		white-space: pre;
+		overflow: auto;
+	}
+	#config.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.read {
+		flex: 1 1 20rem;
+		align-self: end;
+	}
+	/* A phone shows the box, the platform and the outcome on one screen. */
+	@media (max-width: 700px) {
+		#config {
+			height: 13rem;
+			min-height: 9rem;
+		}
+	}
+</style>

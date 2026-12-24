@@ -1,0 +1,384 @@
+---
+import Base from '../layouts/Base.astro';
+
+// New tools and changes a visitor would notice, newest first, by month. Each entry is dated from
+// the commit or the note in AGENTS.md that records it; small fixes are left out. Keep entries
+// true: an entry about a reading not yet checked on a device says so.
+// `corrected` marks a wrong answer a tool gave until that date: always listed, however small, with
+// what it said before, so a visitor who used it can tell whether an earlier result was affected.
+type Entry = { date: string; html: string; corrected?: true };
+const months: { name: string; entries: Entry[] }[] = [
+	{
+		name: 'December 2026',
+		entries: [
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> removed a BGP neighbor and then each of its other lines, which name a neighbor that has already gone. It now gives the one line that removes it. Taking a neighbor out of a peer group removes all its configuration, Cisco’s command reference says, and the tool did not set the rest again, so it could be lost. It now does, with a warning that the session goes down. I read this in the reference and have not checked it on a device.',
+			},
+			{
+				date: '2026-12-24',
+				html: '<a href="/tools/config-remediation/">Config remediation</a> changes a list of VLANs on an interface (allowed or pruned on a trunk, private VLAN mappings) with <code>add</code> and <code>remove</code>, naming only the VLANs that differ, instead of setting the whole list again. A new voice VLAN is set over the old one, without removing it first.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'The <a href="/tools/packet/">packet decoder</a> could misread a pasted hex dump without a warning. Text beside a short last line could be read as extra bytes when it held a <code>|</code> or ended in a space, and a few bytes at the end could be left out when the dump had a gap after every 8. Both are now read right. A packet on one long line could also be cut to 16 bytes; the page now names a line it cannot read for sure.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: '<a href="/tools/config-remediation/">Config remediation</a> read only part of a trunk whose allowed VLANs run over several lines (<code>switchport trunk allowed vlan 1-10</code>, then <code>… add 20,30</code>). Even with no change to make, it gave <code>switchport trunk allowed vlan 1-10</code>, which takes the added VLANs off the trunk. If you used it on such a port, check its VLANs. The lines are now one list.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: '<a href="/tools/config-remediation/">Config remediation</a> lost the order of some lists. In a prefix-list without sequence numbers it put a new entry at the end wherever you had written it, and said nothing about a changed order. An entry that moved to another number was added before the old one was removed, and IOS-XE ignores an entry the list already has, so it could be lost. Both now end in the order you wrote.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'The <a href="/tools/route-policy/">BGP route policy simulator</a> read <code>match community 2 exact</code>, as Cisco’s examples write it, as two community lists, so a route with other communities too matched when it should not. <code>exact-match</code> was right. It now reads both, and hexadecimal communities and the <code>internet</code> community on IOS-XE.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'For a Nexus IPv6 access list, the <a href="/tools/acl-analyzer/">ACL analyzer</a> and the <a href="/tools/qos/">QoS policy analyzer</a> counted router solicitations and advertisements as permitted without a line for them. Cisco’s NX-OS 10.4(x) guide says they are dropped unless you permit them, and the tools now say that.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'The <a href="/tools/bgp-best-path/">BGP best-path explainer</a> named a best path without a warning when the router’s output says “no best path”. It now points out that the router chose none.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'I ran the worked examples in Cisco’s guides and in RFCs through the BGP, access list and remediation tools, and compared the answers with the results printed there. The corrections above came from that. The tools also read more: <code>eq</code> in a prefix-list, ports without <code>eq</code> in a service group, and more lines of <code>show ip bgp</code>. This checks the tools against documents, not against a router.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The <a href="/tools/prefixes/">prefix calculator</a> gives its summary as Cisco config to paste: a prefix-list, or an object group for an ACL, on IOS-XE or NX-OS. I wrote the lines from Cisco’s documents and have not checked them on a device.',
+			},
+			{
+				date: '2026-12-24',
+				html: '<a href="/tools/ip-whois/">IP WHOIS</a> names the AWS or Azure service and region an address belongs to, such as “AWS, S3, eu-west-1”, from the lists the two providers publish. The lists are refreshed every day.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The <a href="/tools/mtu/">MTU calculator</a> has setups for an AWS and an Azure VPN. For AWS the MTU and MSS follow the cipher, as in its own table. For Azure they are the 1400 and 1350 Microsoft recommends.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The <a href="/tools/subnet/">subnet calculator</a> and the <a href="/tools/vlsm/">VLSM planner</a> can follow the Azure or AWS subnet rules: five addresses reserved in each IPv4 subnet, and only the sizes the cloud takes. The standard rules stay the default.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'For an IPv6 network, the <a href="/tools/subnet/">subnet calculator</a> told a screen reader the wrong number of addresses: 2<sup>64</sup> was read out as 264. The number on the page was right. It now says “2 to the power 64”.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'The config tools did not agree on the platform of a partial Nexus paste. <a href="/tools/config-remediation/">Config remediation</a> and the <a href="/tools/config-references/">reference audit</a> read one without <code>feature</code> or <code>vrf context</code> lines as IOS-XE, so remediation gave <code>cisco.ios</code> tasks for it, with no warning. Every config tool now reads the platform the same way and says when nothing in the paste tells, and remediation then asks before it gives commands.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: 'The <a href="/tools/throughput/">throughput calculator</a> gave a rate for a packet loss of 100% or more (251.9 Kbps for 200%), and the <a href="/tools/mtu/">MTU calculator</a> gave results for an MTU over 65535, which no IP packet can have. Both now say which values they take.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The <a href="/tools/subnet/">subnet calculator</a> reads wildcard masks and names what is wrong with a network it cannot read. The <a href="/tools/dns/">DNS lookup</a> refuses a name DNS cannot hold, and says which service did not answer when a lookup fails.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The search on the <a href="/tools/">tools page</a> names the nearest tool when a word is misspelled.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The tools with a large input box say what they found in a line under it, and an example or a file now takes you to the result. Clear has an Undo, and an example no longer replaces your own text for good. The <a href="/tools/bgp-best-path/">BGP best-path explainer</a> and the <a href="/tools/ospf/">OSPF explainer</a> have Copy findings too.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'Tool pages link to the exact documents they follow, and every one has a “Report a wrong answer” link. The privacy page has <a href="/privacy/#check">steps to check</a> that a tool sends nothing.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The ACL analyzer compares two versions of an access list: which traffic becomes permitted or denied, and the line that decides it in each.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The VLSM planner plans around subnets already in use: list them, and it fits the new ones in the space left.',
+			},
+			{
+				date: '2026-12-24',
+				corrected: true,
+				html: '<a href="/tools/config-remediation/">Config remediation</a> removed a user, <code>enable secret</code>, an AAA method list or a vty login line with <code>no</code> before it set the new value, so a session that dropped in between could not be opened again. It now sets the new value over the old one, and adds new users before it removes old ones.',
+			},
+			{
+				date: '2026-12-24',
+				html: 'The config reference audit also follows AAA servers, groups and login lists, IKE and IPsec objects, crypto maps, flow monitors, time ranges and interface templates. I read the commands from Cisco’s documents and have not checked them on a device.',
+			},
+			{
+				date: '2026-12-23',
+				corrected: true,
+				html: 'The <a href="/tools/packet/">packet decoder</a> kept only the first 16 bytes of a longer dump pasted as one line with an offset, without saying so, and could read an indented offset as packet data. It now reads the whole line. Two rare layouts were still cut until 24 December: 8-byte groups set apart by two spaces, and bytes run together in blocks of 16.',
+			},
+			{
+				date: '2026-12-22',
+				html: 'Paste a configuration once: “Open this configuration in”, under the box of each config tool, opens it in the others that have something to read in it. Your browser hands the text from tab to tab, and nothing is sent or stored.',
+			},
+			{
+				date: '2026-12-22',
+				corrected: true,
+				html: 'The config tools read a configuration from another platform, such as Junos, IOS-XR or ASA, as IOS-XE, and <a href="/tools/config-remediation/">config remediation</a> could give commands for it. They now name the platform and do not read it.',
+			},
+			{
+				date: '2026-12-22',
+				html: 'The <a href="/tools/acl-analyzer/">ACL analyzer</a>, the <a href="/tools/route-policy/">route policy simulator</a> and the <a href="/tools/config-references/">reference audit</a> have a Copy findings button, as the <a href="/tools/qos/">QoS analyzer</a> does: a line of text for each finding, for a change ticket.',
+			},
+			{
+				date: '2026-12-21',
+				html: 'New: <a href="/advisories/">Network vendor advisories</a>, recent CVEs from network vendors that are known to be exploited or score CVSS 9.0 or higher. The newest is in a line under the intro of the home page and the tools page.',
+			},
+			{
+				date: '2026-12-21',
+				html: 'The <a href="/tools/subnet/">subnet calculator</a> has a copy button beside each value you would paste into a config: the address, network, netmask, wildcard, broadcast, decimal and reverse zone.',
+			},
+			{
+				date: '2026-12-19',
+				html: 'The <a href="/tools/ospf/">OSPF path and failure explainer</a> widens a router’s box for a long IPv6 prefix, instead of letting the prefix run out of it.',
+			},
+			{
+				date: '2026-12-16',
+				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> says which Cisco documents an NX-OS paste was checked against, and the CoS choices in its packet test are links.',
+			},
+			{
+				date: '2026-12-15',
+				html: 'The <a href="/tools/ospf/">OSPF path and failure explainer</a> reads OSPFv3 (IPv6) databases from IOS-XE and NX-OS. I read the output formats from Cisco’s references, as I could not fetch whole samples, and have not yet checked them on a device. If a line from your router is not read, the tool names it, and I would like to <a href="/contact/">see it</a>.',
+			},
+			{
+				date: '2026-12-15',
+				html: 'Every tool page names the documents, services or arithmetic it works from, in the line under its title.',
+			},
+			{
+				date: '2026-12-14',
+				html: 'New: the <a href="/tools/qos/">QoS policy analyzer</a>. Paste class-maps, policy-maps and the access lists they use, and it says which class a packet falls into, which classes can never match, and which lines Cisco’s documents say the device does not support.',
+			},
+			{
+				date: '2026-12-14',
+				html: 'The <a href="/tools/acl-analyzer/">ACL and prefix-list analyzer</a> analyzes <code>dscp</code> and <code>precedence</code> instead of marking those lines as conditional.',
+			},
+			{
+				date: '2026-12-14',
+				html: 'The <a href="/tools/ospf/">OSPF explainer</a> follows routes from other areas and from outside the AS (type 3, 4, 5 and 7 LSAs).',
+			},
+			{
+				date: '2026-12-13',
+				html: 'New: the <a href="/tools/ospf/">OSPF path and failure explainer</a>. Paste an area’s link-state database, pick a router, and see each route’s cost and paths. Take a link or router away to see what moves, or rank every single failure by its effect.',
+			},
+			{
+				date: '2026-12-13',
+				html: 'In the <a href="/tools/packet/">packet decoder</a>, a reply’s Explain view shows its request’s map beside it, with what it repeats from it. Fields that share a byte (DSCP and ECN, the IPv4 flags) are read bit by bit.',
+			},
+			{
+				date: '2026-12-10',
+				corrected: true,
+				html: 'The <a href="/tools/packet/">packet decoder</a>’s display filter showed packets without the field for <code>!=</code> (<code>tcp.port != 443</code> kept UDP and ARP) and could not tell for a TCP or UDP header cut short. It now matches both as Wireshark does, which I checked there with sample captures.',
+			},
+			{
+				date: '2026-12-09',
+				html: 'The <a href="/tools/packet/">packet decoder</a> lists the decoded packets with a Wireshark display filter, and says in plain words what the filter matches and in which layer.',
+			},
+			{
+				date: '2026-12-09',
+				html: 'The <a href="/tools/packet/">packet decoder</a> hands a conversation or a filter to the <a href="/tools/capture/">packet capture builder</a>, and a packet to the <a href="/tools/acl-analyzer/">ACL analyzer</a>’s packet test. The capture builder’s Wireshark filter opens in the decoder the other way.',
+			},
+			{
+				date: '2026-12-08',
+				html: 'The <a href="/tools/">tools index</a> shows what each tool takes and, for the featured ones, what it prints for its example.',
+			},
+			{
+				date: '2026-12-08',
+				html: 'A new dark theme: a green-grey graphite in place of near-black, with a calmer green.',
+			},
+			{
+				date: '2026-12-07',
+				html: 'The tools moved from rajavel.dev to networkbench.net. Old links redirect.',
+			},
+			{
+				date: '2026-12-06',
+				html: 'The <a href="/tools/packet/">packet decoder</a> gains Explain: a map of the bytes showing how the layers fit together, with a sentence on each field, example captures to start from, and Save as pcap.',
+			},
+			{
+				date: '2026-12-06',
+				html: 'The <a href="/tools/time/">time zone converter</a> names each end of a window across a clock change, says when an abbreviation has more than one meaning, and copies a link that opens the same view for anyone.',
+			},
+			{
+				date: '2026-12-05',
+				html: 'The <a href="/tools/time/">time zone converter</a> draws each zone as a timing diagram, with clock changes marked on its row.',
+			},
+			{
+				date: '2026-12-03',
+				html: 'The home page runs the ACL analyzer live on a sample list, which you can edit.',
+			},
+		],
+	},
+	{
+		name: 'November 2026',
+		entries: [
+			{
+				date: '2026-11-29',
+				html: 'New: the <a href="/tools/bgp-best-path/">BGP best-path explainer</a>. Paste the output of <code>show ip bgp</code> for a prefix, and it says which path wins, at which step, and why each other path lost. For a losing path, it finds the smallest single change that would make it win.',
+			},
+			{
+				date: '2026-11-21',
+				corrected: true,
+				html: 'The <a href="/tools/automation-playground/">automation playground</a> gave other results than Ansible for some uses of <code>ipaddr</code>, <code>regex_replace</code>, <code>regex_search</code>, <code>bool</code> and <code>flatten</code>. They now follow the source code of Ansible’s filters.',
+			},
+			{
+				date: '2026-11-21',
+				corrected: true,
+				html: 'The <a href="/tools/prefixes/">prefix calculator</a> read <code>10.1.1.1 0.0.0.0</code> as 0.0.0.0/0. It is the single host 10.1.1.1.',
+			},
+			{
+				date: '2026-11-21',
+				html: '<a href="/tools/ip-whois/">IP WHOIS</a> shows every AS seen next to the one you looked up, and a graph of how its routes spread, both from RIPE RIS.',
+			},
+			{
+				date: '2026-11-20',
+				html: 'The lookup tools (<a href="/tools/ip-whois/">IP WHOIS</a>, <a href="/tools/whois/">domain WHOIS</a>, <a href="/tools/dns/">DNS</a>, <a href="/tools/myip/">My IP</a> and the <a href="/tools/health/">domain health check</a>) show the raw responses they received.',
+			},
+			{
+				date: '2026-11-16',
+				html: 'New: the <a href="/tools/capture/">packet capture builder</a>. Describe the traffic once, and it writes the capture for Cisco IOS-XE, NX-OS, tcpdump and Wireshark.',
+			},
+			{
+				date: '2026-11-16',
+				html: 'The <a href="/tools/whois/">domain WHOIS lookup</a> answers for .me, .io, .ch and .li, whose registries are not in IANA’s RDAP list.',
+			},
+			{
+				date: '2026-11-15',
+				corrected: true,
+				html: '<a href="/tools/ip-whois/">IP WHOIS</a> called every related prefix less specific. It now tells the more specific from the less specific.',
+			},
+			{
+				date: '2026-11-15',
+				html: 'The <a href="/tools/subnet/">subnet calculator</a> splits a block into equal subnets and shows the address in binary and hex, with the reverse DNS zones to delegate.',
+			},
+			{
+				date: '2026-11-15',
+				html: 'The <a href="/tools/mtu/">MTU and overhead calculator</a> adds PPPoE and writes the config to paste.',
+			},
+			{
+				date: '2026-11-15',
+				html: 'The <a href="/tools/health/">domain health check</a> checks the certificates valid now against the domain’s CAA records.',
+			},
+			{
+				date: '2026-11-15',
+				html: 'A <a href="/privacy/">privacy page</a>, and a security policy on every page that stops the browser from sending what you enter to any site the page does not name.',
+			},
+			{
+				date: '2026-11-14',
+				html: 'New: the <a href="/tools/acl-analyzer/">ACL and prefix-list analyzer</a>, the <a href="/tools/route-policy/">BGP route policy simulator</a>, the <a href="/tools/config-references/">config reference audit</a> and <a href="/tools/config-remediation/">config remediation</a>, which also writes Ansible tasks.',
+			},
+			{
+				date: '2026-11-14',
+				html: 'New: the <a href="/tools/automation-playground/">network automation playground</a>, which renders Jinja-style templates with your variables, following Ansible’s filters and its reading of YAML.',
+			},
+			{
+				date: '2026-11-14',
+				html: 'Every tool says under its title whether it runs in your browser or which services it asks.',
+			},
+			{
+				date: '2026-11-13',
+				html: 'New: the <a href="/tools/cert-decoder/">certificate decoder</a>, <a href="/tools/diff/">config and text compare</a>, the <a href="/tools/time/">time zone converter</a> and the <a href="/tools/packet/">packet decoder</a>.',
+			},
+			{
+				date: '2026-11-02',
+				html: 'The DNS tools relay their queries through this site on networks that block DNS over HTTPS.',
+			},
+			{
+				date: '2026-11-01',
+				html: 'New: the <a href="/tools/headers/">email header analyzer</a> and the <a href="/tools/health/">domain health check</a>. The ASN lookup becomes <a href="/tools/ip-whois/">IP WHOIS</a>, with IP and AS registration.',
+			},
+		],
+	},
+	{
+		name: 'October 2026',
+		entries: [
+			{
+				date: '2026-10-31',
+				html: 'The first tools: the <a href="/tools/subnet/">subnet calculator</a>, <a href="/tools/prefixes/">prefix calculator</a>, <a href="/tools/vlsm/">VLSM planner</a>, <a href="/tools/mtu/">MTU</a> and <a href="/tools/throughput/">throughput</a> calculators, <a href="/tools/dns/">DNS lookup</a>, an ASN lookup, the <a href="/tools/mac/">MAC address lookup</a>, <a href="/tools/whois/">domain WHOIS</a> and <a href="/tools/myip/">What is my IP</a>.',
+			},
+		],
+	},
+];
+const day = (date: string) =>
+	new Date(date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+---
+
+<Base
+	title="What changed | Network Bench"
+	description="New tools and changes to the network tools on networkbench.net, newest first, with dates."
+>
+	<div class="wrap">
+		<h1>What changed</h1>
+		<p class="lead">New tools and changes to the existing ones, newest first. Small fixes are left out, but wrong answers are not: they are marked “Corrected”, with what the tool did before. If you find one, <a href="/contact/">tell me</a>. Until 7 December the tools were on rajavel.dev.</p>
+		{
+			months.map((month) => (
+				<section>
+					<h2>{month.name}</h2>
+					<ul class="changes">
+						{month.entries.map((entry) => (
+							<li>
+								<time datetime={entry.date}>{day(entry.date)}</time>
+								<p>{entry.corrected && <strong>Corrected: </strong>}<Fragment set:html={entry.html} /></p>
+							</li>
+						))}
+					</ul>
+				</section>
+			))
+		}
+	</div>
+</Base>
+
+<style>
+	h1 {
+		margin-bottom: 1.25rem;
+	}
+	.lead {
+		color: var(--text);
+	}
+	h2 {
+		margin: 2.5rem 0 0.75rem;
+		font-size: 1.1rem;
+	}
+	.changes {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.changes li {
+		display: grid;
+		grid-template-columns: 7.5rem minmax(0, 1fr);
+		gap: 0 1rem;
+		align-items: baseline;
+	}
+	.changes li + li {
+		margin-top: 0.9rem;
+	}
+	.changes time {
+		color: var(--muted);
+		font-size: 0.92rem;
+		white-space: nowrap;
+	}
+	.changes p {
+		margin: 0;
+	}
+	/* On a phone the date sits over its entry, so the sentence keeps the width. */
+	@media (max-width: 34rem) {
+		.changes li {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

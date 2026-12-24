@@ -1,0 +1,27 @@
+# Response headers, applied by Cloudflare to the static files. Tests: tests/response-headers.test.ts.
+#
+# Cross-Origin-Opener-Policy: a page opened from another site cannot reach this one through
+# window.opener, nor the reverse. The config tools open each other in a new
+# tab and hand the text over (src/lib/config-share.ts), which same-origin allows; outside links open
+# with "noopener".
+# Permissions-Policy turns off browser features no tool uses. browsing-topics was dropped on
+# 2026-12-05: Chrome no longer recognizes it and logged a warning on every page.
+
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()
+  Cross-Origin-Opener-Policy: same-origin
+
+# Astro puts a content hash in these file names, so they never change under the same URL.
+# Cloudflare sends this with a 404 as well; worker/index.ts replaces it there.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Web Workers (astro.config.mjs puts them here). The automation playground's worker runs
+# templates people paste in: it may compile them (Nunjucks builds functions, hence unsafe-eval),
+# but it may not load or contact anything, so a template can never send data out.
+/_astro/workers/*
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'

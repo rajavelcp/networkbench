@@ -1,0 +1,310 @@
+---
+import Outcome from '../../components/Outcome.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Email header analyzer"
+	description="Paste an email's headers to see the path it took, the delay at each server, and its SPF, DKIM and DMARC results. Runs in your browser; nothing is sent anywhere."
+>
+	<p class="lead">
+		Paste the headers of an email to see the servers it passed through, how long each one held it,
+		and whether it passed SPF, DKIM and DMARC. Useful when a message arrives late, lands in spam or
+		looks suspicious.
+	</p>
+
+	<div class="form">
+		<div class="field">
+			<span class="side-head">
+				<label for="input">Email headers <small>or the whole raw message; the body is ignored</small></label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="example">Load an example</button>
+					<span>
+						<button class="link-btn" type="button" id="clear">Clear</button>
+						<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+					</span>
+				</span>
+			</span>
+			<textarea id="input" rows="10" spellcheck="false" autocapitalize="off" placeholder="Delivered-To: …&#10;Received: from …"></textarea>
+		</div>
+		<Outcome />
+		<details class="how">
+			<summary>Where to find the headers</summary>
+			<ul>
+				<li><b>Gmail:</b> open the message, then More (⋮) › Show original.</li>
+				<li><b>Outlook on the web:</b> open the message, then More (…) › View › View message details.</li>
+				<li><b>Outlook for Windows:</b> open the message, then File › Properties, and copy “Internet headers”.</li>
+				<li><b>Apple Mail:</b> View › Message › All Headers, or Raw Source.</li>
+				<li><b>Thunderbird:</b> View › Message Source.</li>
+			</ul>
+		</details>
+	</div>
+
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		The headers are read in your browser and are not sent anywhere or kept in the address bar, so
+		results cannot be shared by link.
+	</p>
+</Tool>
+
+<script>
+	import { EXAMPLE, type Fact, analyzeHeaders, decodeWords, duration } from '../../lib/headers';
+	import { isPublicAddress } from '../../lib/ip';
+	import { $, facts, filterChips, link, make, showOnly, table, toolHref } from '../../lib/dom';
+	import { plural, pluralCount } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { outcomeLine } from '../../lib/outcome';
+
+	const input = $<HTMLTextAreaElement>('#input');
+	const results = $('#results');
+
+	const ABOUT: Record<string, string> = {
+		spf: 'The sending server is allowed to send mail for the envelope sender’s domain.',
+		dkim: 'The message carries a valid signature from the signing domain, so it was not changed on the way.',
+		dmarc: 'The visible From domain lines up with a passing SPF or DKIM check.',
+		arc: 'Results from forwarding servers along the way are signed and intact.',
+		compauth: 'Microsoft’s overall verdict, combining SPF, DKIM, DMARC and its own signals.',
+		bimi: 'Whether the sender’s brand logo may be shown.',
+		iprev: 'The sending server’s address has matching forward and reverse DNS.',
+	};
+
+	const resultBadge = (result: string) => {
+		const cls = result === 'pass' ? 'badge ok' : ['fail', 'hardfail', 'permerror'].includes(result) ? 'badge bad' : 'badge warn';
+		return make('span', cls, result);
+	};
+
+	const factRows = (list: Fact[]): [string, string | Node, string?][] => list.map(([label, value, plain]) => [label, value, plain ? 'plain' : undefined]);
+
+	// A thin bar under each delay, scaled to the longest one.
+	const bar = (fraction: number, slow: boolean) => {
+		const fill = make('span', slow ? 'fill slow' : 'fill');
+		fill.style.width = `${fraction * 100}%`;
+		return fill;
+	};
+
+	// The part of the results chosen in the filter, kept while the headers are edited.
+	let view = '';
+
+	function analyze() {
+		const analysis = analyzeHeaders(input.value);
+		if (!analysis) {
+			outcome.say(input.value.trim() ? 'No headers found.' : '');
+			results.replaceChildren(input.value.trim() ? make('p', 'note warn', 'No headers found. Paste the lines that look like “Name: value”, starting at the top of the message.') : '');
+			return;
+		}
+		const { headers, fromDomain, checks, signatures, hops, slowest, total } = analysis;
+		const out: Node[] = [];
+		const warnings = analysis.warnings.map((w) => make('p', `note ${w.level}`, w.text));
+
+		// Summary.
+		const summary = factRows(analysis.summary);
+		if (fromDomain) summary.push(['Sender domain', link(`Check ${fromDomain}’s MX, SPF and DMARC →`, toolHref('dns', fromDomain, '&t=email')), 'plain']);
+		if (summary.length) out.push(make('section', '', make('h2', '', 'Message'), facts(summary)));
+
+		// Authentication.
+		const authSection = make('section', '', make('h2', '', 'Authentication'));
+		if (checks.length) {
+			authSection.append(
+				table(
+					['Check', 'Result', 'Details'],
+					checks.map((c) => [
+						[make('span', '', make('b', '', c.method.toUpperCase()), make('span', 'about', ABOUT[c.method] ?? '')), 'check'],
+						resultBadge(c.result),
+						[c.props.join('\n'), 'mono wrap-any'],
+					]),
+					[],
+					{ stack: true },
+				),
+			);
+		} else {
+			authSection.append(make('p', 'note', 'No authentication results in these headers. The receiving server may not add them, or only part of the headers was pasted.'));
+		}
+
+		// DKIM signatures, linked to the public key each one points at.
+		if (signatures.length)
+			authSection.append(
+				make(
+					'p',
+					'note',
+					`Signed by `,
+					...signatures.flatMap((sig, i) => [
+						i ? ', ' : '',
+						make('code', '', sig.d),
+						' (',
+						link(`${sig.s}._domainkey.${sig.d}`, toolHref('dns', `${sig.s}._domainkey.${sig.d}`, '&t=TXT')),
+						')',
+					]),
+					'.',
+				),
+			);
+		out.push(authSection);
+
+		if (hops.length) {
+			const longest = Math.max(...hops.map((h) => h.delay ?? 0), 1);
+			const hostCell = (host: string, ip: string) =>
+				make('span', '', host || '–', ip ? make('br') : '', ip ? (isPublicAddress(ip) ? link(ip, toolHref('myip', ip)) : make('span', 'muted', ip)) : '');
+
+			out.push(
+				make(
+					'section',
+					'',
+					make('h2', '', `Delivery path (${plural(hops.length, 'hop')})`),
+					total ? make('p', 'about', `${duration(total.ms)} from ${total.from === 'date' ? 'the Date header' : 'the first hop'} to the last server.`) : '',
+					table(
+						['#', 'From', 'By', 'With', 'Delay'],
+						hops.map((hop, i) => [
+							[String(i + 1), 'num'],
+							[hostCell(hop.from, hop.ip), 'mono wrap-any'],
+							[hop.by || '–', 'mono wrap-any'],
+							[make('span', '', hop.with || '–', hop.tls ? make('span', 'badge ok tls', hop.tls) : ''), 'mono'],
+							[
+								hop.delay === null
+									? make('span', 'muted', '–')
+									: make(
+											'span',
+											'delay',
+											make('span', hop.delay < 0 ? 'muted' : i === slowest && hop.delay >= 60000 ? 'slow' : '', hop.delay < 0 ? 'clock skew' : duration(hop.delay)),
+											make('span', 'track', hop.delay > 0 ? bar(hop.delay / longest, i === slowest) : ''),
+										),
+								'delay-cell',
+							],
+						]),
+						['num'],
+						{ stack: true },
+					),
+					make('p', 'legend', 'Oldest hop first. Delay is the time since the previous hop, or since the Date header for the first one. Times come from each server’s own clock, so small negative gaps are clock skew.'),
+				),
+			);
+		}
+
+		// Spam filter verdicts.
+		if (analysis.spam.length) out.push(make('section', '', make('h2', '', 'Spam filter'), facts(factRows(analysis.spam))));
+
+		// Every header, with a search over names and values.
+		const search = make('input', 'mono-input header-search');
+		search.type = 'search';
+		search.placeholder = 'Filter headers, e.g. received or x-ms';
+		search.setAttribute('aria-label', 'Filter headers');
+		const headerTable = table(
+			['Name', 'Value'],
+			headers.map((h) => [[h.name, 'mono'], [decodeWords(h.value), 'mono wrap-any']]),
+		);
+		const headerRows = [...headerTable.querySelectorAll<HTMLElement>('tbody tr')];
+		search.addEventListener('input', () => {
+			const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+			for (const row of headerRows) row.hidden = !words.every((w) => row.textContent!.toLowerCase().includes(w));
+		});
+		const allHeaders = make('details', 'all-headers', make('summary', '', `All headers (${headers.length})`), search, headerTable);
+		out.push(allHeaders);
+
+		// Chips to show one part of the results at a time; picking Headers opens the full list.
+		const sections = out as HTMLElement[];
+		for (const section of sections)
+			section.dataset.filter = section === allHeaders ? 'Headers' : (section.querySelector('h2')?.textContent ?? '').split(' (')[0];
+		const options = sections.map((s): [string, string] => [s.dataset.filter!, s.dataset.filter!]);
+		if (!options.some(([value]) => value === view)) view = '';
+		const pick = (value: string) => {
+			view = value;
+			showOnly(sections, value);
+			if (value === 'Headers') allHeaders.open = true;
+		};
+		const chips = filterChips('Show', options, view, pick);
+		pick(view);
+
+		// Warnings stay above the chips, so a filter never hides them.
+		results.replaceChildren(warnings.length ? make('div', 'warnings', ...warnings) : '', chips, ...sections);
+		outcome.say(`${pluralCount(headers.length, 'header')}, ${plural(hops.length, 'hop')}. ${checks.length ? `${checks.map((c) => `${c.method.toUpperCase()} ${c.result}`).join(', ')}.` : 'No authentication results.'}`);
+	}
+
+	const outcome = outcomeLine('#results');
+	const kept = keepText({
+		fields: [input],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!input.value.trim() && input.value !== EXAMPLE,
+		restored: analyze,
+	});
+	input.addEventListener('input', () => {
+		kept.edited();
+		analyze();
+	});
+	$('#example').addEventListener('click', () => {
+		kept.save();
+		outcome.expect();
+		input.value = EXAMPLE;
+		analyze();
+	});
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		input.value = '';
+		analyze();
+		input.focus();
+	});
+</script>
+
+<style>
+	textarea {
+		min-height: 12rem;
+	}
+	.results :global(.warnings .note + .note) {
+		margin-top: 0.5rem;
+	}
+	.results :global(.about) {
+		display: block;
+		margin: 0.15rem 0 0.6rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.results :global(td .about) {
+		margin: 0.15rem 0 0;
+	}
+	.results :global(td.check) {
+		width: 40%;
+	}
+	.results :global(.tls) {
+		margin-left: 0.4rem;
+	}
+	.results :global(.legend) {
+		margin: 0.6rem 0 0;
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+	.results :global(.delay-cell) {
+		width: 9rem;
+	}
+	.results :global(.delay) {
+		display: grid;
+		gap: 0.25rem;
+		font-family: var(--font-mono);
+		white-space: nowrap;
+	}
+	.results :global(.track) {
+		display: block;
+		height: 4px;
+		border-radius: 2px;
+		background: var(--code-bg);
+	}
+	.results :global(.fill) {
+		display: block;
+		height: 100%;
+		border-radius: 2px;
+		background: color-mix(in srgb, var(--accent) 45%, var(--bg));
+	}
+	.results :global(.fill.slow) {
+		background: var(--mark-warn);
+	}
+	.results :global(span.slow) {
+		color: var(--warn);
+		font-weight: 500;
+	}
+	.results :global(.header-search) {
+		max-width: 22rem;
+		margin-bottom: 0.75rem;
+	}
+	.results :global(.all-headers summary) {
+		margin-bottom: 0.75rem;
+		cursor: pointer;
+		font-weight: 500;
+	}
+</style>

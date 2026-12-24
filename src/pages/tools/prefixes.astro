@@ -1,0 +1,295 @@
+---
+import Tool from '../../layouts/Tool.astro';
+import { DEFAULT_NAME } from '../../lib/prefix-config';
+---
+
+<Tool
+	title="Prefix calculator"
+	description="Summarize IPv4 and IPv6 prefixes, convert ranges to CIDR, exclude prefixes, find overlaps and copy the result as a Cisco prefix-list."
+>
+	<p class="lead">
+		Paste prefixes, addresses or ranges, one per line or separated by commas. You get the shortest
+		exact summary, with anything in the exclude list taken out, plus any overlaps in your list. Copy
+		it as prefixes, or as a Cisco prefix-list or object group.
+	</p>
+
+	<div class="form">
+		<div class="field">
+			<span class="side-head">
+				<label for="list">Prefixes <small>e.g. 10.0.0.0/24, 10.1.0.0 255.255.0.0, 10.2.0.0 0.0.255.255, 10.3.0.1 - 10.3.0.20, 2001:db8::/48</small></label>
+				<span class="actions">
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+			<textarea id="list" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+		</div>
+		<label class="field">
+			<span>Exclude <small>optional, same formats</small></span>
+			<textarea id="exclude" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+		</label>
+		<div class="fields">
+			<label class="field">
+				<span>Find an address <small>optional</small></span>
+				<input id="lookup" class="mono-input" autocomplete="off" spellcheck="false" placeholder="10.1.2.3" />
+			</label>
+			<label class="field">
+				<span>Output</span>
+				<select id="format">
+					<optgroup label="Prefixes, with IPv4 as">
+						<option value="cidr">10.0.0.0/16</option>
+						<option value="mask">10.0.0.0 255.255.0.0</option>
+						<option value="wildcard">10.0.0.0 0.0.255.255</option>
+					</optgroup>
+					<optgroup label="Cisco config">
+						<option value="prefix-list">Prefix-list, IOS-XE and NX-OS</option>
+						<option value="ios-group">Object group for ACLs, IOS-XE</option>
+						<option value="nxos-group">Object group for ACLs, NX-OS</option>
+					</optgroup>
+				</select>
+			</label>
+		</div>
+		<div class="fields" id="config-fields" hidden>
+			<label class="field">
+				<span>Name</span>
+				<input id="name" class="mono-input" value={DEFAULT_NAME} autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="name-fault" />
+			</label>
+			<label class="check" id="longer-field"><input type="checkbox" id="longer" /> Also match longer prefixes (le 32, or le 128 for IPv6)</label>
+		</div>
+		<p class="hint error" id="name-fault" hidden></p>
+	</div>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+</Tool>
+
+<script>
+	import {
+		type Prefix,
+		type Range,
+		cidr,
+		coveringPrefix,
+		formatAddress,
+		maskFromPrefix,
+		mergeRanges,
+		parseAddress,
+		rangeSize,
+		rangeToPrefixes,
+		subtractRanges,
+	} from '../../lib/ip';
+	import { $, copyButton, formatCount, make, params, setParams, stat, table } from '../../lib/dom';
+	import { plural } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { statusLine } from '../../lib/outcome';
+	import { isConfigFormat, nameFault, prefixConfig } from '../../lib/prefix-config';
+	import { findOverlaps, readEntries } from '../../lib/prefix-entries';
+
+	const list = $<HTMLTextAreaElement>('#list');
+	const exclude = $<HTMLTextAreaElement>('#exclude');
+	const lookup = $<HTMLInputElement>('#lookup');
+	const format = $<HTMLSelectElement>('#format');
+	const name = $<HTMLInputElement>('#name');
+	const longer = $<HTMLInputElement>('#longer');
+	const results = $('#results');
+	const say = statusLine();
+
+	const EXAMPLE = `10.20.0.0/24
+10.20.1.0/24
+10.20.2.0/23
+10.20.4.0/22
+10.20.5.0/24
+192.168.10.1 - 192.168.10.20
+2001:db8:0:1::/64
+2001:db8:0:0::/64`;
+
+	const show = (p: Prefix) => {
+		if (p.family === 6 || (format.value !== 'mask' && format.value !== 'wildcard')) return cidr(p);
+		const mask = maskFromPrefix(p.prefix, 32);
+		return `${formatAddress(p.network, 4)} ${formatAddress(format.value === 'mask' ? mask : ~mask & 0xffffffffn, 4)}`;
+	};
+	const label = (r: Range) => {
+		const prefixes = rangeToPrefixes(r);
+		return prefixes.length === 1 ? cidr(prefixes[0]) : `${formatAddress(r.start, r.family)} – ${formatAddress(r.end, r.family)}`;
+	};
+
+	function update() {
+		const listed = readEntries(list.value);
+		const excluded = readEntries(exclude.value);
+		const merged = mergeRanges(listed.entries);
+		const final = subtractRanges(merged, excluded.entries);
+		const prefixes = final.flatMap(rangeToPrefixes);
+		const out: Node[] = [];
+
+		// The pasted lists never go in the address bar (decided 2026-12-05); "l" and "x" are cleared
+		// from links made before that. The address looked up and the format are typed settings.
+		setParams({
+			l: '',
+			x: '',
+			a: lookup.value.trim(),
+			f: format.value === 'cidr' ? '' : format.value,
+			le: format.value === 'prefix-list' && longer.checked ? '1' : '',
+		});
+
+		const chosen = isConfigFormat(format.value) ? format.value : null;
+		const fault = chosen ? nameFault(name.value.trim()) : '';
+		$('#config-fields').hidden = !chosen;
+		$('#longer-field').hidden = chosen !== 'prefix-list';
+		$('#name-fault').hidden = !fault;
+		$('#name-fault').textContent = fault;
+		if (fault) name.setAttribute('aria-invalid', 'true');
+		else name.removeAttribute('aria-invalid');
+
+		if (!listed.entries.length && !listed.bad.length) {
+			results.replaceChildren();
+			say('');
+			return;
+		}
+
+		const total = (family: 4 | 6) => final.filter((r) => r.family === family).reduce((sum, r) => sum + rangeSize(r), 0n);
+		const v4 = total(4);
+		const v6 = total(6);
+		out.push(
+			make(
+				'div',
+				'stats',
+				stat('Entries', String(listed.entries.length)),
+				stat('Summary', plural(prefixes.length, 'prefix', 'prefixes'), undefined, true),
+				v4 ? stat('IPv4 addresses', formatCount(v4)) : null,
+				v6 ? stat('IPv6 addresses', formatCount(v6)) : null,
+			) as Node,
+		);
+
+		const problems = [
+			...listed.bad.map((b) => `Line ${b.line}: could not read “${b.text}”.`),
+			...excluded.bad.map((b) => `Exclude line ${b.line}: could not read “${b.text}”.`),
+			...listed.entries
+				.filter((e) => e.normalized)
+				.map((e) => `Line ${e.line}: “${e.text}” read as ${e.normalized}.`),
+		];
+		if (problems.length) out.push(make('div', '', ...problems.map((p) => make('p', 'note warn', p))));
+
+		const config = chosen && !fault && prefixes.length ? prefixConfig(prefixes, chosen, name.value.trim(), longer.checked) : null;
+		const text = () => config?.text ?? prefixes.map(show).join('\n');
+		out.push(
+			make(
+				'section',
+				'',
+				make('div', 'head-row', make('h2', '', 'Summary'), prefixes.length && !fault ? copyButton(text) : null),
+				!prefixes.length
+					? make('p', 'note', 'Nothing left after the exclusions.')
+					: fault
+						? make('p', 'note warn', 'Correct the name above to get the config lines.')
+						: make('pre', 'output', make('code', '', text())),
+				config ? make('p', 'hint about', config.notes.join(' ')) : null,
+			),
+		);
+
+		// Only worth showing when the summary isn't already a single prefix per family.
+		const covering = ([4, 6] as const).flatMap((family) => {
+			const ranges = final.filter((r) => r.family === family);
+			if (ranges.length === 0 || prefixes.filter((p) => p.family === family).length < 2) return [];
+			const cover = coveringPrefix({ family, start: ranges[0].start, end: ranges.at(-1)!.end });
+			// Something like 0.0.0.0/1 is technically right and no use to anyone.
+			if (cover.prefix < (family === 4 ? 8 : 16)) return [];
+			const extra = (1n << BigInt((family === 4 ? 32 : 128) - cover.prefix)) - (family === 4 ? v4 : v6);
+			return [make('p', 'note', make('code', '', show(cover)), ' covers everything in one prefix, plus ', formatCount(extra), ' addresses that are not in your list.')];
+		});
+		if (covering.length) out.push(make('section', '', make('h2', '', 'Single covering prefix'), ...covering));
+
+		const found = findOverlaps(listed.entries);
+		out.push(
+			make(
+				'section',
+				'',
+				make('h2', '', 'Overlaps'),
+				found.length
+					? table(
+							['Line', 'Entry', '', 'Line', 'Entry'],
+							found.map(({ inner, relation, outer }) => [
+								[String(inner.line), 'num'],
+								[label(inner), 'mono'],
+								relation,
+								[String(outer.line), 'num'],
+								[label(outer), 'mono'],
+							]),
+						)
+					: make('p', 'note ok', 'No overlaps or duplicates in the list.'),
+			),
+		);
+
+		const address = parseAddress(lookup.value.trim());
+		if (lookup.value.trim()) {
+			if (!address) {
+				out.push(make('section', '', make('h2', '', 'Find an address'), make('p', 'note warn', 'That is not a valid address.')));
+			} else {
+				const hit = (r: Range) => r.family === address.family && r.start <= address.value && address.value <= r.end;
+				const matches = listed.entries.filter(hit);
+				const shown = formatAddress(address.value, address.family);
+				const verdict = final.some(hit)
+					? make('p', 'note ok', make('code', '', shown), ' is covered by the summary.')
+					: make('p', 'note bad', make('code', '', shown), matches.length ? ' is in your list but removed by the exclusions.' : ' is not covered.');
+				out.push(
+					make(
+						'section',
+						'',
+						make('h2', '', 'Find an address'),
+						verdict,
+						matches.length
+							? make(
+									'div',
+									'matches',
+									table(
+										['Line', 'Matching entry'],
+										matches.map((m) => [[String(m.line), 'num'], [label(m), 'mono']]),
+									),
+								)
+							: null,
+					),
+				);
+			}
+		}
+
+		results.replaceChildren(...out);
+		say(`${plural(prefixes.length, 'prefix', 'prefixes')} in the summary, ${plural(found.length, 'overlap')}${problems.length ? `, ${plural(problems.length, 'line')} to check` : ''}.`);
+	}
+
+	const p = params();
+	list.value = EXAMPLE;
+	exclude.value = '';
+	lookup.value = p.get('a') ?? '';
+	format.value = p.get('f') ?? 'cidr';
+	// A format from a link that this page does not have.
+	if (!format.value) format.value = 'cidr';
+	longer.checked = p.get('le') === '1';
+	const kept = keepText({
+		fields: [list, exclude],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(list.value + exclude.value).trim() && list.value !== EXAMPLE,
+		restored: update,
+	});
+	for (const el of [list, exclude]) el.addEventListener('input', kept.edited);
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		list.value = exclude.value = '';
+		update();
+		list.focus();
+	});
+	for (const el of [list, exclude, lookup, format, name, longer]) el.addEventListener('input', update);
+	update();
+</script>
+
+<style>
+	.results :global(.about) {
+		margin-top: 0.75rem;
+	}
+	.results :global(.matches) {
+		margin-top: 1rem;
+	}
+	@media (min-width: 640px) {
+		.fields .field:first-child {
+			flex: 1;
+			max-width: 20rem;
+		}
+	}
+</style>

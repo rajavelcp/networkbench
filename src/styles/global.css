@@ -1,0 +1,314 @@
+/* Design tokens: light by default, dark when the visitor's system prefers it. The dark theme is a
+   green-grey graphite at the accent's hue, lifted off black, with a calmer green (2026-12-08).
+   The header toggle sets data-theme on <html> to override the system setting,
+   so the dark values appear twice: once for the system, once for the override. */
+:root {
+	color-scheme: light;
+	--bg: #f3f6f4;
+	--text: #15171a;
+	--muted: #62666d;
+	/* Secondary text: at least 4.5:1 on the page and code backgrounds, in both themes. */
+	--faint: #666b71;
+	--rule: #dbe1de;
+	--accent: #117049;
+	--led: #22a06b;
+	--code-bg: #e9eeec;
+	/* The edge of an empty field, its only outline: at least 3:1 on the page and code
+	   backgrounds (WCAG 1.4.11), unlike --rule, which only divides. */
+	--field-edge: #7e8b85;
+	/* Text for warnings and failures: at least 4.5:1 on the page, code and badge backgrounds. */
+	--warn: #8c5800;
+	--bad: #ad3b21;
+	/* Stripes and bars for warnings and failures: at least 3:1 on the page and code backgrounds. */
+	--mark-warn: #a87d15;
+	--mark-bad: #c4472b;
+	/* Mixed into backgrounds (badges, notes, marked lines), in both themes; the text on them
+	   keeps its own contrast. */
+	--tint-warn: #d9a21b;
+	--tint-bad: #c4472b;
+	--measure: 44rem;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) {
+		color-scheme: dark;
+		--bg: #171b19;
+		--text: #e4e7e3;
+		--muted: #a6aca8;
+		--faint: #8f9591;
+		--rule: #2e3431;
+		--accent: #6cc6a0;
+		--led: #45b886;
+		--code-bg: #202522;
+		--field-edge: #6a746f;
+		--warn: #e2b44e;
+		--bad: #ef9078;
+		--mark-warn: #d6a42e;
+		--mark-bad: #e5775c;
+	}
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #171b19;
+	--text: #e4e7e3;
+	--muted: #a6aca8;
+	--faint: #8f9591;
+	--rule: #2e3431;
+	--accent: #6cc6a0;
+	--led: #45b886;
+	--code-bg: #202522;
+	--field-edge: #6a746f;
+	--warn: #e2b44e;
+	--bad: #ef9078;
+	--mark-warn: #d6a42e;
+	--mark-bad: #e5775c;
+}
+
+* {
+	box-sizing: border-box;
+}
+html {
+	scroll-behavior: smooth;
+	-webkit-text-size-adjust: 100%;
+}
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font-sans);
+	font-size: 17px;
+	line-height: 1.65;
+	overflow-wrap: break-word;
+	-webkit-font-smoothing: antialiased;
+}
+main {
+	padding: 4.5rem 0 6rem;
+}
+::selection {
+	background: color-mix(in srgb, var(--led) 30%, transparent);
+}
+
+h1,
+h2,
+h3 {
+	margin: 0 0 0.75rem;
+	font-weight: 600;
+	line-height: 1.2;
+	letter-spacing: -0.015em;
+}
+/* Even lines for section headings; a page sets its own h1 breaks. */
+h2,
+h3 {
+	text-wrap: balance;
+}
+/* The floor gives way to 13vw only on a narrow screen with large browser text (320px at 200%),
+   so a word like "workbench" still fits its line instead of breaking mid-word, while staying
+   above the lead's size; at the default text size it changes nothing from 259px up. */
+h1 {
+	font-size: clamp(min(2.1rem, 13vw), 6vw, 2.9rem);
+	letter-spacing: -0.03em;
+}
+h2 {
+	font-size: 1.35rem;
+}
+h3 {
+	font-size: 1.05rem;
+}
+/* The width is in em, so it follows the paragraph's own size: about 85 characters a line at
+   any size. Body text barely changes; the smaller sources and notes under a tool no longer run
+   to 110 characters across the full column. */
+p {
+	max-width: 38em;
+	margin: 0 0 1.1rem;
+	/* No word left alone on a paragraph's last line. */
+	text-wrap: pretty;
+}
+a {
+	color: var(--text);
+	text-decoration: underline;
+	/* At least 3:1 on the page and code backgrounds, in both themes. */
+	text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+	transition: color 0.15s, text-decoration-color 0.15s;
+}
+a:hover {
+	color: var(--accent);
+	text-decoration-color: currentColor;
+}
+/* Placeholders in --faint, which keeps 4.5:1 on the page and code backgrounds in both themes;
+   the browser's own grey was 4.2:1. */
+::placeholder {
+	color: var(--faint);
+	opacity: 1;
+}
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+	border-radius: 2px;
+}
+img {
+	max-width: 100%;
+	height: auto;
+}
+a.plain {
+	text-decoration: none;
+}
+strong {
+	font-weight: 600;
+}
+
+/* Layout */
+.wrap {
+	width: 100%;
+	max-width: var(--measure);
+	margin: 0 auto;
+	padding: 0 1.25rem;
+}
+.section {
+	margin-top: 4.5rem;
+}
+.section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 1rem;
+	padding-bottom: 0.6rem;
+	margin-bottom: 0.25rem;
+	border-bottom: 1px solid var(--rule);
+}
+.section-head h2 {
+	margin: 0;
+	font-size: 1rem;
+	font-weight: 500;
+}
+/* Padding on an inline link adds to what can be clicked without moving the line: 24px. */
+.section-head a {
+	padding: 0.15rem 0;
+	color: var(--muted);
+	font-size: 0.9rem;
+	text-decoration: none;
+}
+.section-head a:hover {
+	color: var(--accent);
+}
+
+/* Text helpers */
+.muted {
+	color: var(--muted);
+}
+.mono {
+	font-family: var(--font-mono);
+	font-size: 0.82rem;
+	letter-spacing: -0.01em;
+}
+.lead {
+	color: var(--muted);
+	font-size: 1.15rem;
+}
+.sr-only {
+	position: absolute !important;
+	width: 1px;
+	height: 1px;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.skip-link {
+	position: absolute;
+	left: 1rem;
+	top: -4rem;
+	padding: 0.5rem 1rem;
+	background: var(--text);
+	color: var(--bg);
+	z-index: 20;
+}
+.skip-link:focus {
+	top: 1rem;
+}
+
+/* A row of toggle chips, for filters, presets and tabs. Chips are buttons or links; the selected
+   one has aria-pressed="true", or aria-selected="true" when the chips are tabs. */
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+}
+/* Square, with a hairline edge, like the key labels and code boxes: a rounded pill was the one
+   shape the site's hairline system did not have (2026-12-08). */
+.chip {
+	padding: 0.25rem 0.6rem;
+	border: 1px solid var(--rule);
+	border-radius: 3px;
+	background: var(--bg);
+	color: var(--muted);
+	font: inherit;
+	font-size: 0.84rem;
+	text-decoration: none;
+	cursor: pointer;
+}
+/* Only where there is a pointer that hovers: on a touch screen the hover style stays on the
+   last chip tapped, so it looks chosen when it is not. */
+@media (hover: hover) {
+	/* Darker edge and text only: the accent and the tint are for the chosen chip. */
+	.chip:hover {
+		border-color: var(--muted);
+		color: var(--text);
+	}
+}
+.chip[aria-pressed='true'],
+.chip[aria-selected='true'] {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+	color: var(--accent);
+}
+
+/* Layout rules that set display would otherwise beat the hidden attribute. */
+[hidden] {
+	display: none !important;
+}
+
+code {
+	padding: 0.1rem 0.3rem;
+	border-radius: 3px;
+	background: var(--code-bg);
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+}
+pre {
+	padding: 1rem 1.2rem;
+	overflow-x: auto;
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	font-size: 0.85rem;
+	line-height: 1.6;
+}
+pre > code {
+	padding: 0;
+	background: none;
+}
+hr {
+	border: none;
+	border-top: 1px solid var(--rule);
+	margin: 2.5rem 0;
+}
+
+@media (max-width: 720px) {
+	main {
+		padding-top: 2.75rem;
+	}
+	.section {
+		margin-top: 3.5rem;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html {
+		scroll-behavior: auto;
+	}
+	* {
+		transition: none !important;
+	}
+}
+

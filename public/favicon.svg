@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+	<!-- "nb" and the block cursor: the header's logo folded (src/components/Header.astro), without
+	     its "#", which blurred "nb#" at 16px; in the dark theme's colours. The letters are IBM
+	     Plex Mono Bold outlines (the header's Medium is too thin at icon sizes), spaced as the
+	     header sets them. The block runs from 0.9em above the baseline to 0.2em below, as there,
+	     but is as wide as a letter (7 units, on whole pixels), not the header's 0.6em: wider, it
+	     outweighed "nb" in a tab (2026-12-09). This file is the source, not served as an icon:
+	     `npm run icons` renders the .ico and PNGs from it (BaseHead.astro says why); the 16px
+	     image is drawn by hand in scripts/icons.mjs. -->
+	<rect width="32" height="32" rx="7" fill="#171b19" />
+	<path fill="#e4e7e3" d="M3.55 21.08L3.55 13.59L5.7 13.59L5.7 14.96L5.78 14.96Q5.91 14.64 6.1 14.36Q6.29 14.09 6.56 13.88Q6.83 13.67 7.18 13.54Q7.54 13.42 7.99 13.42Q8.52 13.42 8.97 13.6Q9.42 13.78 9.74 14.14Q10.06 14.51 10.24 15.03Q10.42 15.55 10.42 16.23L10.42 21.08L8.28 21.08L8.28 16.52Q8.28 15.07 7.02 15.07Q6.77 15.07 6.53 15.14Q6.29 15.2 6.1 15.34Q5.91 15.48 5.8 15.68Q5.7 15.88 5.7 16.16L5.7 21.08ZM12.16 10.35L14.31 10.35L14.31 14.96L14.41 14.96Q14.69 14.29 15.21 13.85Q15.73 13.42 16.63 13.42Q17.25 13.42 17.77 13.65Q18.28 13.88 18.65 14.36Q19.02 14.84 19.23 15.58Q19.44 16.32 19.44 17.33Q19.44 18.35 19.23 19.09Q19.02 19.83 18.65 20.31Q18.28 20.79 17.77 21.02Q17.25 21.25 16.63 21.25Q15.73 21.25 15.21 20.82Q14.69 20.39 14.41 19.71L14.31 19.71L14.31 21.08L12.16 21.08ZM15.7 19.58Q16.43 19.58 16.82 19.14Q17.21 18.7 17.21 17.91L17.21 16.75Q17.21 15.97 16.82 15.53Q16.43 15.09 15.7 15.09Q15.14 15.09 14.72 15.36Q14.31 15.64 14.31 16.23L14.31 18.44Q14.31 19.03 14.72 19.31Q15.14 19.58 15.7 19.58Z" />
+	<rect x="21" y="8" width="7" height="16" fill="#45b886" />
+</svg>

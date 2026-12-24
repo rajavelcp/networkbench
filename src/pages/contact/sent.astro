@@ -1,0 +1,21 @@
+---
+import Base from '../../layouts/Base.astro';
+---
+
+<Base title="Message sent | Network Bench" description="Your message has been sent." noindex>
+	<div class="wrap">
+		<h1>Thanks, message sent</h1>
+		<p class="lead">
+			Web3Forms has passed it on to me. I will reply to the email address you gave when I can; if
+			you hear nothing, check your spam folder.
+		</p>
+		<p><a href="/">Back to the home page</a> or <a href="/tools/">try the network tools</a> in the meantime.</p>
+	</div>
+</Base>
+
+<style>
+	/* Padding brings the inline links to 24px to tap without moving the line. */
+	p a {
+		padding: 0.25rem 0;
+	}
+</style>

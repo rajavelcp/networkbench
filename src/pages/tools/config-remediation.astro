@@ -1,0 +1,480 @@
+---
+import Outcome from '../../components/Outcome.astro';
+import PlatformField from '../../components/PlatformField.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Config remediation"
+	tabTitle="Cisco config remediation"
+	description="Get the commands that turn a Cisco IOS-XE or NX-OS running configuration into the intended one, in a safe order, with the commands to undo them."
+>
+	<p class="lead">
+		Paste the running configuration of a device and the configuration you want it to have. The tool
+		works out the commands that get from one to the other: each line in its section, negated the way
+		the command needs, in an order where nothing refers to an object that does not exist yet.
+	</p>
+	<p class="hint">
+		To see the differences as a line-by-line comparison instead, use the <a href="/tools/diff/">config and text compare</a> tool.
+	</p>
+
+	<div class="form breakout">
+		<div class="side-head">
+			<span class="actions">
+				<span>
+					<button class="link-btn" type="button" data-sample="simple">Simple example</button>
+					<button class="link-btn" type="button" data-sample="complex">Complex example</button>
+				</span>
+				<span>
+					<button class="link-btn" type="button" id="swap">Swap sides</button>
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+		</div>
+		<div class="pair">
+			<div class="field">
+				<span class="side-head">
+					<label for="running">Running configuration</label>
+					<button class="link-btn" type="button" data-open="running">Open a file</button>
+				</span>
+				<textarea id="running" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste show running-config, or drop a file here"></textarea>
+			</div>
+			<div class="field">
+				<span class="side-head">
+					<label for="intended">Intended configuration</label>
+					<button class="link-btn" type="button" data-open="intended">Open a file</button>
+				</span>
+				<textarea id="intended" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the configuration the device should have, or drop a file here"></textarea>
+			</div>
+		</div>
+		<input type="file" id="file" hidden accept=".txt,.cfg,.conf,.log,text/*" />
+		<div class="fields">
+			<PlatformField />
+			<div class="read">
+				<Outcome />
+				<p class="hint" id="detected"></p>
+			</div>
+		</div>
+		<p class="hint others" id="others" hidden></p>
+	</div>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>How the commands are worked out</summary>
+		<div class="ref-body">
+			<h2>Lines</h2>
+			<p>
+				Both configurations are compared section by section: a line is matched by the lines it sits
+				under, and interfaces by their name in any spelling (<code>Gi0/0/1</code> is
+				<code>GigabitEthernet0/0/1</code>). A line that sets one value, such as
+				<code>description</code>, <code>mtu</code>, <code>ip address</code> or
+				<code>switchport access vlan</code>, is replaced by setting the new value, and removed without
+				its value (<code>no description</code>). <code>no X</code> and <code>X</code> are the two
+				states of one setting, so each undoes the other. Other lines are removed with
+				<code>no</code> before the line. Where no rule covers a command, that form is still given, but
+				marked “check”: read those before you paste them.
+			</p>
+			<p>
+				Users, <code>enable secret</code>, AAA method lists and the login lines of the vty and console are set to
+				their new value without a <code>no</code> first, so a session that drops halfway can be opened again. Users
+				and AAA servers are added before the lines that use them and removed after every other change. A user
+				going from <code>password</code> to <code>secret</code> on IOS-XE is the exception: the device does not take
+				both, so the user is removed and added again, with a warning. Setting these lines in place comes from
+				Ansible’s user modules and the NX-OS rules of hier_config, as well as Cisco’s command references. It
+				has not been checked on a device.
+			</p>
+			<h2>Sections and lists</h2>
+			<p>
+				A section that goes away is removed with the command for its kind; a physical interface cannot
+				be removed, so it is reset with <code>default interface</code>. NX-OS ACL entries and
+				prefix-list entries change by sequence number. An IOS ACL shown without sequence numbers can
+				gain entries at its end or lose entries in place; any other change removes and recreates it,
+				and so does any change to an IOS numbered ACL other than an addition at its end, because a
+				single <code>no access-list</code> line removes the whole list. VLANs are added and removed as
+				sets, however the configuration writes them.
+			</p>
+			<h2>Order</h2>
+			<p>
+				Features, VRFs, VLANs, ACLs, prefix-lists, class-maps, route-maps and policy-maps are created
+				before the sections that use them, and removed after those sections stop using them. Changing
+				an interface’s VRF removes its layer-3 configuration, so its lines are set again after the VRF.
+			</p>
+			<h2>Pasting the commands</h2>
+			<p>
+				The commands are indented like a configuration, with the section lines they belong under. Paste
+				them in configuration mode: as with a pasted configuration, a line that is not valid in the
+				current section is taken by the section above it. There are no <code>exit</code> lines, since
+				one too many would leave configuration mode. The rules are the usual Cisco forms and are tested
+				against each other, not against a device, so keep the undo commands at hand and try a change in
+				a lab first when you can.
+			</p>
+			<h2>As Ansible tasks</h2>
+			<p>
+				The Ansible view gives the same commands as tasks for <code>cisco.ios.ios_config</code> or
+				<code>cisco.nxos.nxos_config</code>, one for each section, with <code>parents</code> naming the
+				section lines so Ansible enters each section itself. Every task uses <code>match: none</code>,
+				which sends each line without comparing it with the running configuration. With the default,
+				<code>match: line</code>, running the playbook a second time would send a line such as
+				<code>no 20</code> again, since it is never in the running configuration, and skip the
+				<code>20 permit …</code> line that follows, since it now is, so the entry would be lost.
+			</p>
+			<p>
+				Banners use <code>ios_banner</code> or <code>nxos_banner</code>; a banner the module cannot
+				take (an NX-OS login banner, or text with empty lines) is left to configure by hand, with a
+				warning in the playbook. The first task backs up the running configuration. Saving is off by
+				default; when it is on, the last task uses <code>save_when: modified</code>, which also saves any
+				earlier change that was not saved. The playbook is made for the running configuration it was
+				compared with: make it again before running it on one that has changed. The host or group name
+				you enter stays in this page.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		Both configurations are read in your browser, in a separate worker. They are not sent anywhere,
+		kept on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { remediator } from '../../lib/config/remediate-client';
+	import { REMEDIATION_SAMPLES } from '../../lib/config/remediate-examples';
+	import { tooLarge } from '../../lib/config-box';
+	import { receiveConfig, shareLine } from '../../lib/config-share';
+	import { debounce } from '../../lib/debounce';
+	import { $, type Cell, make, makeButton, onDrop, onPick, params, setParams, stat, table } from '../../lib/dom';
+	import { PLATFORM_NAMES, type PlatformChoice, detectedText } from '../../lib/platform';
+	import { countsText, plural } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { outcomeLine } from '../../lib/outcome';
+	import { resultOf } from '../../lib/worker-client';
+	import { commandsPanel } from '../../ui/remediation/commands';
+
+	const running = $<HTMLTextAreaElement>('#running');
+	const intended = $<HTMLTextAreaElement>('#intended');
+	const platform = $<HTMLSelectElement>('#platform');
+	const detected = $('#detected');
+	const results = $('#results');
+	const picker = $<HTMLInputElement>('#file');
+	const outcome = outcomeLine('#results');
+	const job = remediator();
+	const updateLater = debounce(update, 300);
+	const commandsSection = commandsPanel();
+	// The box the file picker fills: the one whose Open button was used.
+	let target: HTMLTextAreaElement = running;
+
+	const share = shareLine($('#others'), 'config-remediation', () => ({ text: running.value, platform: platform.value as PlatformChoice }), 'the running configuration');
+
+	// Asked in place of commands when nothing tells the platform: they are pasted into a device, so
+	// it is never assumed.
+	const askPlatform = (question: string) =>
+		make(
+			'div',
+			'note warn ask',
+			make('p', '', question),
+			make(
+				'p',
+				'choices',
+				...(['ios', 'nxos'] as const).map((id) =>
+					makeButton('btn-quiet', PLATFORM_NAMES[id], () => {
+						platform.value = id;
+						platform.focus();
+						update();
+					}),
+				),
+			),
+		);
+
+	async function update() {
+		share();
+		if (!running.value.trim() || !intended.value.trim()) {
+			detected.textContent = '';
+			results.replaceChildren(running.value.trim() || intended.value.trim() ? make('p', 'muted', 'Paste both configurations to get the commands.') : '');
+			outcome.say('');
+			return;
+		}
+		const answer = await job.run({ running: running.value, intended: intended.value, platform: platform.value as PlatformChoice });
+		if (answer.status === 'done' && answer.result.kind === 'choose') {
+			detected.textContent = '';
+			results.replaceChildren(askPlatform(answer.result.message));
+			outcome.say('Choose the platform to get the commands.');
+			return;
+		}
+		const result = resultOf(answer, 'done', { timeout: 'The comparison took too long and was stopped.', failed: 'The comparison failed.' });
+		if (result === undefined) return;
+		if (typeof result === 'string') {
+			detected.textContent = '';
+			results.replaceChildren(make('p', 'note bad', result));
+			outcome.say('Not compared.');
+			return;
+		}
+		const { fix, lines } = result;
+		detected.textContent = detectedText(platform.value, fix.platform, { whose: 'their' });
+
+		if (!fix.text) {
+			results.replaceChildren(make('p', 'note ok', 'The running configuration already matches the intended one: there is nothing to change.'));
+			outcome.say('Nothing to change.');
+			return;
+		}
+
+		const stats = make(
+			'div',
+			'stats',
+			stat('Lines of commands', String(lines.length)),
+			stat('Sections changed', String(fix.summary.length)),
+			stat('To check', String(fix.checks)),
+			stat('Warnings', String(fix.warnings.length + fix.intendedFindings.length)),
+		);
+
+		const notes: Node[] = fix.warnings.map((w) => make('p', 'note warn', w));
+		const faults = fix.intendedFindings.map((f) => make('li', '', `Line ${f.line}: ${f.message}`));
+		if (faults.length) notes.push(make('div', 'note bad', make('p', '', 'The intended configuration has faults the running one does not:'), make('ul', '', ...faults)));
+
+		results.replaceChildren(
+			make('div', 'summary', stats),
+			notes.length ? make('div', 'notes', ...notes) : '',
+			commandsSection(result),
+			make(
+				'section',
+				'block',
+				make('h2', '', 'What changes'),
+				table(
+					['Section', 'Added', 'Removed', 'Changed'],
+fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added, s.removed, s.changed].map((n): Cell => [n ? String(n) : '', 'num'])]),
+					['', 'num', 'num', 'num'],
+				),
+			),
+		);
+		outcome.say(`${plural(lines.length, 'line')} of commands. ${countsText([['To check', fix.checks], ['Warnings', fix.warnings.length + fix.intendedFindings.length]])}`);
+	}
+
+	// --- Input
+
+	const isSample = () => REMEDIATION_SAMPLES.some((s) => s.running === running.value && s.intended === intended.value);
+	const kept = keepText({
+		fields: [running, intended, platform],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(running.value + intended.value).trim() && !isSample(),
+		restored: () => {
+			setParams({ example: '' });
+			update();
+		},
+	});
+
+	// Fills both boxes, and names the sample in the address, or none for the visitor's own text.
+	function replace(runningText: string, intendedText: string, example = '') {
+		running.value = runningText;
+		intended.value = intendedText;
+		setParams({ example });
+		update();
+	}
+
+	function loadSample(id: string) {
+		const sample = REMEDIATION_SAMPLES.find((s) => s.id === id);
+		if (!sample) return;
+		kept.save();
+		platform.value = 'auto';
+		replace(sample.running, sample.intended, sample.id);
+	}
+
+	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-sample]')) {
+		button.addEventListener('click', () => {
+			outcome.expect();
+			loadSample(button.dataset.sample!);
+		});
+	}
+	$('#swap').addEventListener('click', () => replace(intended.value, running.value));
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		replace('', '');
+		running.focus();
+	});
+	const loadFile = async (box: HTMLTextAreaElement, file: File) => {
+		const problem = tooLarge(file);
+		if (problem) {
+			results.replaceChildren(make('p', 'note bad', problem));
+			return;
+		}
+		const text = await file.text();
+		if (box.value.trim()) kept.save();
+		else kept.edited();
+		outcome.expect();
+		box.value = text;
+		setParams({ example: '' });
+		update();
+	};
+	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-open]')) {
+		button.addEventListener('click', () => {
+			target = button.dataset.open === 'intended' ? intended : running;
+			picker.click();
+		});
+	}
+	onPick(picker, (file) => loadFile(target, file));
+	for (const box of [running, intended]) {
+		onDrop(box, (file) => loadFile(box, file));
+		box.addEventListener('input', () => {
+			// The address names the sample only while it is unchanged; pasted text never goes there.
+			kept.edited();
+			if (!isSample()) setParams({ example: '' });
+			updateLater();
+		});
+	}
+	platform.addEventListener('change', update);
+
+	receiveConfig((config) => {
+		running.value = config.text;
+		platform.value = config.platform;
+		update();
+		intended.focus();
+	});
+
+	const linked = params().get('example');
+	if (linked) loadSample(linked);
+</script>
+
+<style>
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 1rem;
+	}
+	textarea {
+		min-height: 18rem;
+		white-space: pre;
+		overflow: auto;
+	}
+	textarea.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+
+	.read {
+		flex: 1 1 20rem;
+		align-self: end;
+	}
+	.results :global(.ask p) {
+		margin: 0;
+	}
+	.results :global(.ask .choices) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: 0.6rem;
+	}
+	.results :global(.summary) {
+		margin-bottom: 1.5rem;
+	}
+	.results :global(.notes) {
+		display: grid;
+		gap: 0.5rem;
+		margin-bottom: 1.5rem;
+	}
+	.results :global(.notes ul) {
+		margin: 0.3rem 0 0;
+		padding-left: 1.2rem;
+	}
+	.results :global(.notes p) {
+		margin: 0;
+	}
+	.results :global(.block) {
+		margin-top: 2rem;
+	}
+	.results :global(.block h2) {
+		margin: 0;
+		font-size: 1.05rem;
+	}
+	.results :global(.head-row) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.6rem;
+		font-size: 0.85rem;
+	}
+	.results :global(.script) {
+		max-height: none;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+		background: var(--code-bg);
+	}
+	.results :global(.script-line) {
+		display: grid;
+		grid-template-columns: 2.5em minmax(0, 1fr);
+		font-family: var(--font-mono);
+		font-size: 0.86rem;
+		line-height: 1.55;
+	}
+	.results :global(.script-number) {
+		padding-right: 0.6em;
+		color: var(--faint);
+		text-align: right;
+		user-select: none;
+	}
+	/* The tints take --faint under 4.5:1. */
+	.results :global(.script-line:is(.check, .warning) .script-number) {
+		color: var(--muted);
+	}
+	/* The config's own indentation is a left padding (set per line), and text-indent pulls the
+	   first line back by 2ch, so a wrapped continuation sits 2ch further in than its command. */
+	.results :global(.script-text) {
+		text-indent: -2ch;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.script-line.check) {
+		background: color-mix(in srgb, var(--tint-warn) 10%, transparent);
+	}
+	.results :global(.script-line.warning) {
+		background: color-mix(in srgb, var(--tint-bad) 10%, transparent);
+	}
+	.results :global(.script-note) {
+		margin-bottom: 0.3rem;
+		padding: 0.15rem 0.5rem 0.3rem;
+		color: var(--muted);
+		font-size: 0.82rem;
+	}
+	.results :global(.script-note.check) {
+		background: color-mix(in srgb, var(--tint-warn) 10%, transparent);
+	}
+	.results :global(.script-note.warning) {
+		background: color-mix(in srgb, var(--tint-bad) 10%, transparent);
+	}
+	.results :global(.view-switch) {
+		margin-left: auto;
+	}
+	.results :global(.view-switch .chip) {
+		cursor: pointer;
+	}
+	.results :global(.ansible-options) {
+		margin-bottom: 1rem;
+	}
+	.results :global(.ansible-options input.mono-input) {
+		width: 14rem;
+	}
+	.results :global(.file-actions) {
+		display: inline-flex;
+		gap: 0.5rem;
+	}
+	.results :global(.yaml .script) {
+		max-height: 32rem;
+		overflow-y: auto;
+	}
+	.results :global(.undo summary) {
+		cursor: pointer;
+		font-weight: 500;
+		margin-bottom: 0.6rem;
+	}
+
+	@media (max-width: 700px) {
+		.pair {
+			grid-template-columns: 1fr;
+		}
+		textarea {
+			min-height: 12rem;
+		}
+	}
+</style>

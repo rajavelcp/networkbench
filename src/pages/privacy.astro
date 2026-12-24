@@ -1,0 +1,292 @@
+---
+import { LINKS } from '../consts';
+import { toolGroups } from '../data/tools';
+import Base from '../layouts/Base.astro';
+
+// Both lists come from tools.ts, so they change when a tool's `lookup` does.
+const tools = toolGroups.flatMap((group) => group.tools);
+const lookups = tools.filter((tool) => 'lookup' in tool && tool.lookup);
+const locals = tools.filter((tool) => !('lookup' in tool && tool.lookup)).map((tool) => tool.title);
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const lookupCount = NUMBERS[lookups.length] ?? String(lookups.length);
+const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const UPDATED = '2026-12-24';
+const updated = new Date(UPDATED).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+---
+
+<Base
+	title="Privacy | Network Bench"
+	description="What networkbench.net and its network tools do with your data: no analytics, no tracking, and lookups that go straight to the service named on each tool."
+>
+	<div class="wrap">
+		<h1>Privacy</h1>
+		<p class="updated">Last updated <time datetime={UPDATED}>{updated}</time></p>
+		<p class="lead">
+			I built this site so that the tools can be used on real configs and real addresses
+			without anything leaving your hands unless you ask for it. This page explains what data
+			does leave your browser, where it goes and why.
+		</p>
+
+		<h2 id="in-short">In short</h2>
+		<ul class="short">
+			<li>
+				What you paste into a tool stays in your browser, and your browser enforces it
+				(<a href="#check">how to check</a>).
+			</li>
+			<li>
+				The {lookupCount} tools that look things up send only your query, to the services named
+				on them (<a href="#lookups">which and where</a>).
+			</li>
+			<li>
+				Some short queries you type stay in the address bar, so a result can be shared; pasted
+				configs never do (<a href="#address-bar">which ones</a>).
+			</li>
+			<li>
+				Three pages fetch a public list of vendor CVEs when they open, and send nothing of yours
+				with the request (<a href="#vendor-cves">which pages</a>).
+			</li>
+			<li>
+				No analytics and no tracking. The one cookie is my host’s security check
+				(<a href="#hosting">about it</a>).
+			</li>
+		</ul>
+
+		<h2 id="in-your-browser">Tools that run in your browser</h2>
+		<p>
+			Most tools run only in your browser, and say so under their title: the {listed(locals)}.
+			Everything you paste into them, such as configs, access lists, certificates or email
+			headers, is processed on your device and never sent anywhere.
+		</p>
+		<p>
+			This is not only a promise: each page sends a Content-Security-Policy that tells your
+			browser to block any request the page would make to another site, whether a connection, a
+			script, an image or a form post, so a bug in my code could not quietly send your data out
+			in the background.
+		</p>
+
+		<h2 id="check">How to check it yourself</h2>
+		<p>With the network off, a tool cannot send anything, and it still answers:</p>
+		<ol>
+			<li>Open the tool and press one of its example buttons, if it has them. That loads the last of its code.</li>
+			<li>
+				Open your browser’s developer tools. In the Network tab, clear the list and choose Offline
+				under throttling, or turn off your network connection.
+			</li>
+			<li>
+				Paste your config. The tool works on it as before, and the list stays empty. A page that
+				tried to send something would show a failed request there.
+			</li>
+		</ol>
+		<p>
+			With the network on, the only requests you should see are for this site’s own files and, at
+			times, Cloudflare’s security check, under <code>/cdn-cgi/</code> (<a href="#hosting">about it</a>).
+		</p>
+		<p>To read the policy that blocks everything else:</p>
+		<ol>
+			<li>Open a tool page, then your browser’s developer tools.</li>
+			<li>In the Network tab, reload the page and choose its first request, the page itself.</li>
+			<li>
+				Under its response headers, find <code>Content-Security-Policy</code>. The same policy is
+				also in a meta tag in the page’s head.
+			</li>
+			<li>On these tools it says <code>connect-src 'self'</code>: the page may contact only networkbench.net.</li>
+		</ol>
+		<p>
+			On a tool that looks things up, the same directive also names the services it queries, and
+			on Domain WHOIS and the domain health check it says <code>https:</code>, for the reason under <a href="#lookups">Tools that look things up</a>.
+		</p>
+
+		<p>
+			“Open this configuration in”, on the tools that read a whole configuration, opens the other
+			tool in a new tab, and your browser hands the text from one tab to the other. It is not sent
+			to my host, kept on your device or put in the address bar.
+		</p>
+
+		<h2 id="address-bar">What stays in the address bar</h2>
+		<p>
+			Some of what you type is kept in the address bar, so that a result can be bookmarked or
+			shared: the address, domain or AS you look up, a subnet and how you divided it, the block,
+			requirements and subnets in use in the VLSM planner, the flows and settings in the packet capture builder, the
+			address to find and output settings of the prefix calculator, the settings of the MTU, throughput
+			and time zone tools, and your search on the tools page.
+		</p>
+		<p>
+			That text is in your browser history and in any link you copy, and it reaches my host,
+			Cloudflare, as part of the address whenever that link is opened. Pasted configs, prefix
+			lists, certificates, email headers, command output and the texts you compare never go in the
+			address bar; on those tools it holds at most the name of an example you opened.
+		</p>
+		<p>
+			The packet decoder keeps your capture and your display filter out of the address bar. Its
+			“Capture this conversation” and “Capture what this filter shows” open the capture builder in
+			a new tab with the addresses and ports of those flows, which then stay in that tab’s address
+			bar like flows you type there. Nothing else from the capture goes with them. The other way,
+			the capture builder’s “Try this filter on a capture” opens the decoder with the builder’s
+			flows in the address; the decoder writes the filter from them and removes them from its
+			address bar at once. In the same way, the decoder’s “Test against an ACL” opens the ACL
+			analyzer with one packet’s protocol, addresses, ports and DSCP in the address, and “Classify
+			with a QoS policy” opens the QoS policy analyzer with those and the packet’s CoS; each reads
+			the packet and removes it from its address bar at once.
+		</p>
+
+		<h2 id="lookups">Tools that look things up</h2>
+		<p>
+			Some tools need outside data, and are marked with the services they query. When you run
+			one, your browser sends your query (an address, a domain name, a record type) straight to
+			that service. For DNS lookup and the domain health check it sometimes goes through this
+			site’s relay instead, as <a href="#dns-relay">The DNS relay</a> explains. The service sees
+			your IP address, as with any website you visit (a query through the relay reaches it from
+			this site instead), and its own privacy policy applies. I do not store these queries.
+		</p>
+		<ul class="lookups">
+			{
+				lookups.map((tool) => (
+					<li>
+						<a href={tool.href}>{tool.title}</a>: {tool.lookup}
+					</li>
+				))
+			}
+		</ul>
+		<p>
+			What is my IP address asks those services for your own address as soon as it opens, which
+			is the point of the tool. IP WHOIS does the same when you open it without an address to
+			look up: it asks RIPEstat for your address and shows who announces it.
+		</p>
+		<p>
+			The browser may contact only the services each tool needs, with one exception, for Domain
+			WHOIS and the domain health check. They ask only IANA, which keeps the list of domain
+			registries; the registry for the domain you entered; and, when the registry names one, the
+			domain’s registrar. Registries and registrars answer over RDAP, the modern form of WHOIS.
+			The health check also asks crt.sh, a public search of the logs that certificate authorities
+			publish, for the domain’s certificates. Even so, the policy on these two pages allows any
+			HTTPS server, because the registry can be any of hundreds that IANA lists, or one of the few
+			that run RDAP without listing it there (.me, .io, .ch and .li), and the registrar can be any
+			of those ICANN accredits: lists too long, and too changeable, to name in a policy.
+		</p>
+		<p>
+			If your browser blocks one of these requests, usually because a service has moved, the tool
+			names the server it tried and offers a link to tell me, described under <a href="#contact-form">The contact form</a>.
+		</p>
+
+		<h2 id="vendor-cves">The list of vendor CVEs</h2>
+		<p>
+			The home page, the <a href="/tools/">tools page</a> and <a href="/advisories/">Network vendor advisories</a> fetch one public file
+			from <code>data.networkbench.net</code>, my own address at Cloudflare, as soon as they open. It
+			is the same file for everyone, and the request carries nothing you typed or pasted.
+			Cloudflare sees your IP address, as it does for the rest of this site. The security policy
+			of these three pages names that address beside this site, and allows no other.
+		</p>
+
+		<h2 id="dns-relay">The DNS relay</h2>
+		<p>
+			The DNS tools query Cloudflare or Google directly. Some company networks block that, so
+			the tools then retry through a small relay on this site, <code>/api/dns</code>, which
+			passes the query to the same resolver and returns the answer. The relay itself keeps no
+			record of the queries that pass through it. To stop it being misused, Cloudflare
+			counts how many queries each IP address sends it and blocks one that sends more than
+			100 in ten seconds, for ten seconds. When it blocks an address, Cloudflare’s security log
+			may show me that address and the blocked request, including the name it asked for.
+		</p>
+
+		<h2 id="analytics">No analytics, no tracking</h2>
+		<p>
+			The site has no analytics, no advertising and no third-party scripts. Beyond the overall
+			traffic totals that Cloudflare shows every site owner, I do not see who visits or which
+			tools they use. The site sets no cookies of its own; the one security cookie my host sets is
+			explained under <a href="#hosting">Hosting</a>.
+		</p>
+
+		<h2 id="hosting">Hosting</h2>
+		<p>
+			The site is hosted by Cloudflare. Like any web host, Cloudflare handles your IP address
+			and the pages you request in order to deliver them and protect the site from attacks. To
+			tell people from bots, it runs a small check in your browser and stores the result in a
+			cookie, <code>cf_clearance</code>, which lasts up to a year. It is used only for this
+			security check, not for tracking or advertising, and it is the only cookie on this site.
+			See <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare’s privacy policy</a>.
+		</p>
+
+		<h2 id="contact-form">The contact form</h2>
+		<p>
+			When you send a message, your name, email address and message go to <a href="https://web3forms.com/privacy" rel="noopener">Web3Forms</a>, which delivers them to
+			my mailbox as an email. I use your details only to read and reply to your message. I never
+			add you to a mailing list or pass them on. I keep the conversation in my mailbox for as long
+			as it is useful, and I will delete it if you ask.
+		</p>
+		<p>
+			When a tool page tells you your browser blocked one of its requests, its link to the form
+			carries that page’s address and the names of the blocked servers, so your message can start
+			with them. The form takes them out of the address bar as soon as it opens, and nothing is
+			sent until you press Send.
+		</p>
+		<p>
+			“Report a wrong answer”, at the end of every tool page, carries only that page’s address. The
+			form starts your message with the tool’s name and the questions I need answered. What you
+			entered in the tool does not go with it, so add only what you are willing to send.
+		</p>
+
+		<h2 id="storage">What your browser keeps</h2>
+		<p>
+			A few settings are saved in your browser’s local storage, on your device only. They are
+			never sent to me:
+		</p>
+		<ul>
+			<li>Your choice of light or dark theme.</li>
+			<li>The time zones and 12 or 24-hour clock you pick in the time zone converter.</li>
+			<li>
+				Your template and variables in the network automation playground, only if you tick
+				“Remember on this device”. Untick it to delete them.
+			</li>
+		</ul>
+		<p>Clearing this site’s data in your browser removes all of them.</p>
+
+		<h2 id="who">Who runs this site</h2>
+		<p>
+			I am Rajavel Pachamuthu, a network architect in Denmark, and I run networkbench.net on my own.
+			I am responsible for the data described here. To ask about it, or to ask me to delete
+			something, use the <a href={LINKS.contact}>contact form</a>.
+		</p>
+
+		<h2 id="rights">Your rights</h2>
+		<p>
+			Under the GDPR you can ask what data I hold about you, and ask me to correct or delete it.
+			In practice that is only contact form messages. Cloudflare and the services the lookup
+			tools query hold their own data under their own privacy policies, and I cannot delete it
+			for them. You can also complain to the Danish Data Protection Agency, <a href="https://www.datatilsynet.dk/" rel="noopener">Datatilsynet</a>.
+		</p>
+
+		<h2 id="changes">Changes</h2>
+		<p>
+			If a tool starts using a new service, or anything else here changes, I will update this
+			page and the date at its top.
+		</p>
+	</div>
+</Base>
+
+<style>
+	h1 {
+		margin-bottom: 0.4rem;
+	}
+	/* Under the title, so a returning visitor sees at once whether anything changed. */
+	.updated {
+		margin: 0 0 1.5rem;
+		color: var(--faint);
+		font-size: 0.85rem;
+	}
+	/* The page's promise, so in the text colour rather than the muted one tool pages use. */
+	.lead {
+		color: var(--text);
+	}
+	h2 {
+		margin: 2.25rem 0 0.75rem;
+		font-size: 1.1rem;
+	}
+	ul,
+	ol {
+		max-width: 38em;
+		padding-left: 1.2rem;
+	}
+	li + li {
+		margin-top: 0.4rem;
+	}
+</style>

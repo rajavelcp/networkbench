@@ -1,0 +1,429 @@
+---
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="IP WHOIS, ASN and prefix lookup"
+	description="Find who announces an IP address or prefix, its origin AS and RPKI status, or look up an AS number's holder, announced prefixes and neighbors."
+>
+	<p class="lead">
+		Enter an address or prefix to see who announces it, its origin AS and RPKI status, who it is
+		registered to, and its service and region if AWS or Azure lists it. Enter an AS number to see its holder and registration, what it announces, who
+		its neighbors are, ranked by the routes seen through each, and how its routes spread.
+	</p>
+
+	<form class="form" id="form">
+		<div class="fields">
+			<label class="field query">
+				<span>Address, prefix or AS number</span>
+				<input id="query" class="mono-input" placeholder="1.1.1.1, 2001:db8::/32 or AS13335" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+			</label>
+			<button class="btn" type="submit">Look up</button>
+		</div>
+		<p class="hint" id="own" hidden>Your own public address, as RIPEstat sees it.</p>
+	</form>
+
+	<p class="sr-only" id="status" role="status"></p>
+	<div class="results" id="results"></div>
+
+	<p class="source">
+		Routing data from <a href="https://stat.ripe.net/">RIPEstat</a>, which reflects what the RIPE RIS
+		route collectors see. Registration data comes over RDAP, the successor to WHOIS, from whichever
+		of the five regional registries holds the resource. Both are queried straight from your browser.
+	</p>
+	<p class="source">
+		The cloud service and region come from the lists <a href="https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html">AWS</a> and
+		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=56519">Azure</a> publish, copied to this site
+		every day and compared in your browser. The lists leave out addresses that customers bring
+		to AWS themselves, so an address without a cloud row can still be in a cloud. EC2 can be any
+		customer’s server.
+	</p>
+</Tool>
+
+<script>
+	import { $, busyButton, copyButton, facts, filterChips, link, make, onSubmit, params, retryButton, setParams, showOnly, stat, toolHref } from '../../lib/dom';
+	import { cidr, isPublic, parseAddress, parseSubnet, relatedPrefixes, sortPrefixes, subnetOf } from '../../lib/ip';
+	import { type Position, readNeighbours } from '../../lib/neighbours';
+	import { pickPrefixes } from '../../lib/propagation';
+	import { ripestat } from '../../lib/ripestat';
+	import { lookupStatus } from '../../lib/outcome';
+	import { describeFailure, fetchJson } from '../../lib/service';
+	import { cloudRow } from '../../ui/ip-whois/cloud';
+	import { neighboursSection } from '../../ui/ip-whois/neighbours';
+	import { propagationSection } from '../../ui/ip-whois/propagation';
+	import { registrationSection } from '../../ui/ip-whois/registration';
+	import { asLink, prefixLines, prefixLink } from '../../ui/ip-whois/shared';
+
+	const form = $<HTMLFormElement>('#form');
+	const input = $<HTMLInputElement>('#query');
+	const button = form.querySelector('button')!;
+	const busy = busyButton(button, 'Looking up…');
+	const results = $('#results');
+	const said = lookupStatus(results);
+	const ownHint = $('#own');
+
+	const rpkiBadge = (status: string) => {
+		const label: Record<string, [string, string]> = {
+			valid: ['Valid', 'badge ok'],
+			invalid: ['Invalid', 'badge bad'],
+			invalid_asn: ['Invalid (wrong origin AS)', 'badge bad'],
+			invalid_length: ['Invalid (more specific than allowed)', 'badge bad'],
+			unknown: ['Not found (no ROA)', 'badge warn'],
+		};
+		const [text, cls] = label[status] ?? [status, 'badge'];
+		return make('span', cls, text);
+	};
+
+	async function lookupPrefix(text: string) {
+		// A prefix written either way, 192.0.2.0/24 or 192.0.2.0 255.255.255.0, or a single address.
+		const written = parseSubnet(text);
+		const subnet = written ?? (() => {
+			const address = parseAddress(text);
+			return address && subnetOf(address.value, address.family === 4 ? 32 : 128, address.family);
+		})();
+		if (!subnet) return [make('p', 'note bad', 'That is not an address, prefix or AS number.')];
+
+		const isHost = !written;
+		const shown = isHost ? text : cidr(subnet);
+		if (!isPublic(subnet.kind))
+			return [make('p', 'note warn', make('code', '', shown), ` is ${subnet.kind.replace(/^[A-Z]/, (c) => c.toLowerCase())} address space, so it is not announced on the internet.`)];
+
+		const registered = registrationSection({ address: subnet.network, family: subnet.family, path: `ip/${shown}` });
+		const cloud = cloudRow(subnet);
+
+		// For an address, find the most specific announced prefix covering it first.
+		let prefix = shown;
+		if (isHost) {
+			const info = await ripestat<{ asns: string[]; prefix: string }>('network-info', text);
+			if (!info.prefix) {
+				const listed = await cloud;
+				return [make('p', 'note warn', make('code', '', text), ' is not covered by any prefix seen in the global routing table.'), ...(listed.length ? [facts(listed)] : []), await registered];
+			}
+			prefix = info.prefix;
+		}
+
+		const overview = await ripestat('prefix-overview', prefix);
+		// Announced prefixes inside this one, and those covering it.
+		const { more, less } = relatedPrefixes(prefix, overview.related_prefixes ?? []);
+		const related: [string, Node][] = [];
+		if (more.length) related.push(['More specific', prefixLines(more)]);
+		if (less.length) related.push(['Less specific', prefixLines(less)]);
+		const origins: { asn: number; holder: string }[] = overview.asns ?? [];
+		const rpki = await Promise.all(
+			origins.map((o) => ripestat('rpki-validation', `AS${o.asn}`, { extra: `&prefix=${encodeURIComponent(prefix)}` }).catch(() => null)),
+		);
+
+		if (!overview.announced && !origins.length) {
+			const out: Node[] = [make('p', 'note warn', make('code', '', prefix), ' is not announced as a prefix of its own.')];
+			const rows = [...(await cloud), ...related];
+			if (rows.length) out.push(facts(rows));
+			return [...out, await registered];
+		}
+
+		const rows: [string, string | Node, string?][] = [
+			...(await cloud),
+			['Announced prefix', make('span', '', prefixLink(prefix), '  ', link('Subnet details →', toolHref('subnet', prefix)))],
+			[
+				origins.length > 1 ? 'Origin ASes' : 'Origin AS',
+				make('span', '', ...origins.flatMap((o, i) => [i ? make('br') : '', asLink(o.asn), ` ${o.holder}`])),
+				'plain',
+			],
+			['RPKI', make('span', '', ...origins.flatMap((_, i) => [i ? ' ' : '', rpki[i] ? rpkiBadge(rpki[i].status) : make('span', 'badge', 'No answer from RIPEstat')])), 'plain'],
+		];
+		rows.push(...related);
+		if (isHost) rows.unshift(['Address', make('span', '', text, '  ', link('Reverse DNS →', toolHref('dns', text)))]);
+
+		const routing = make('section', '', make('h2', '', 'Routing'), facts(rows));
+		routing.dataset.filter = 'routing';
+		const propagation = propagationSection([prefix], { known: origins.map((o): [number, string] => [o.asn, o.holder]) });
+		const sections = [routing, propagation, await registered];
+		return [filterChips('Show', [['routing', 'Routing'], ['propagation', 'Propagation'], ['registration', 'Registration']], '', (value) => showOnly(sections, value)), ...sections];
+	}
+
+	async function lookupAsn(asn: string) {
+		// Only the prefix list is essential. The holder's name also shows under Registration, so a
+		// slow overview just leaves a dash; missing neighbours get a note.
+		let neighboursFailure: unknown;
+		const [overview, announced, neighbours, registered] = await Promise.all([
+			ripestat('as-overview', `AS${asn}`, { timeout: 8000 }).catch(() => null),
+			ripestat('announced-prefixes', `AS${asn}`),
+			ripestat('asn-neighbours', `AS${asn}`).catch((error) => {
+				neighboursFailure = error;
+				return null;
+			}),
+			registrationSection({ asn: Number(asn) }),
+		]);
+		const prefixes: string[] = (announced.prefixes ?? []).map((p: { prefix: string }) => p.prefix);
+		const v4 = sortPrefixes(prefixes, 4);
+		const v6 = sortPrefixes(prefixes, 6);
+
+		const neighbourTable = neighbours ? readNeighbours(neighbours) : null;
+		const seenAs = (p: Position) => neighbourTable?.neighbours.filter((n) => n.positions.includes(p)).length ?? 0;
+
+		const out: Node[] = [
+			facts([
+				['AS number', `AS${asn}`],
+				['Holder', overview?.holder || '–', 'plain'],
+			]),
+			make(
+				'div',
+				'stats',
+				stat('Announced', (overview?.announced ?? prefixes.length > 0) ? 'Yes' : 'No', undefined, overview?.announced ?? prefixes.length > 0),
+				stat('IPv4 prefixes', v4.length.toLocaleString('en')),
+				stat('IPv6 prefixes', v6.length.toLocaleString('en')),
+				neighbourTable ? stat('Neighbors', neighbourTable.neighbours.length.toLocaleString('en'), `${seenAs('upstream').toLocaleString('en')} upstream, ${seenAs('downstream').toLocaleString('en')} downstream`) : null,
+			) as Node,
+		];
+		if (neighboursFailure) out.push(make('p', 'note warn', `The neighbors are missing. ${describeFailure(neighboursFailure)} `, retryButton(rerun)));
+
+		const sections: HTMLElement[] = [registered];
+		const options: [string, string, number?][] = [['registration', 'Registration']];
+		const add = (value: string, text: string, count: number, section: HTMLElement) => {
+			section.dataset.filter = value;
+			sections.push(section);
+			options.push([value, text, count]);
+		};
+
+		if (neighbourTable?.neighbours.length)
+			add('neighbours', 'Neighbors', neighbourTable.neighbours.length, neighboursSection(neighbourTable, Number(asn), prefixes.length > 0));
+		if (prefixes.length) {
+			sections.push(propagationSection(pickPrefixes(prefixes), { origin: Number(asn), totals: { 4: v4.length, 6: v6.length }, known: [[Number(asn), overview?.holder ?? '']] }));
+			options.push(['propagation', 'Propagation']);
+		}
+		// Each prefix list redraws itself when the prefix search changes.
+		const redraws: ((match: (prefix: string) => boolean, active: boolean) => void)[] = [];
+		for (const [value, label, list] of [['v4', 'IPv4 prefixes', v4], ['v6', 'IPv6 prefixes', v6]] as const) {
+			if (!list.length) continue;
+			let shown: string[] = list;
+			const title = make('h2', '', label);
+			const code = make('code', '', prefixLines(list));
+			const section = make(
+				'section',
+				'',
+				make('div', 'head-row', title, copyButton(() => shown.join('\n'))),
+				make('pre', 'output prefix-list', code),
+			);
+			redraws.push((match, active) => {
+				shown = active ? list.filter(match) : list;
+				title.textContent = active ? `${label} (${shown.length} of ${list.length.toLocaleString('en')})` : label;
+				code.replaceChildren(shown.length ? prefixLines(shown) : make('span', 'muted', 'None match.'));
+			});
+			add(value, label, list.length, section);
+		}
+
+		// A search over the prefix lists. An address or prefix finds the prefixes that cover it or
+		// sit inside it; anything else matches as text, e.g. "/24".
+		const controls = make('div', 'filters');
+		if (options.length > 1) controls.append(filterChips('Show', options, '', (value) => showOnly(sections, value)));
+		if (v4.length + v6.length > 10) {
+			const search = make('input', 'mono-input prefix-search');
+			search.type = 'search';
+			search.placeholder = 'Find a prefix: 103.21.244.1, 103.21.0.0/16 or /24';
+			search.setAttribute('aria-label', 'Find a prefix');
+			search.addEventListener('input', () => {
+				const q = search.value.trim();
+				const address = parseAddress(q);
+				const target = parseSubnet(q) ?? (address && subnetOf(address.value, address.family === 4 ? 32 : 128, address.family));
+				const match = (prefix: string) => {
+					if (!target) return prefix.includes(q);
+					const p = parseSubnet(prefix)!;
+					if (p.family !== target.family) return false;
+					return p.prefix <= target.prefix ? (target.network & p.netmask) === p.network : (p.network & target.netmask) === target.network;
+				};
+				for (const redraw of redraws) redraw(match, !!q);
+			});
+			controls.append(search);
+		}
+		if (controls.childElementCount) out.push(controls);
+		return [...out, ...sections];
+	}
+
+	// own: the address is the visitor's own, found when the page opened. It stays out of the
+	// address bar, so a reload finds it again and a copied link does not carry it.
+	let rerun = () => run();
+	async function run(own = false) {
+		const text = input.value.trim();
+		if (!text) return;
+		rerun = () => run(own);
+		setParams({ q: own ? '' : text });
+		ownHint.hidden = !own;
+		busy(true);
+		const waiting = make('p', 'note', 'Asking RIPEstat…');
+		results.replaceChildren(waiting);
+		const slow = setTimeout(() => (waiting.textContent = 'RIPEstat is slow to answer right now. Still waiting…'), 6000);
+		try {
+			const asn = text.match(/^(?:AS)?(\d+)$/i);
+			results.replaceChildren(...(asn ? await lookupAsn(asn[1]) : await lookupPrefix(text)));
+		} catch (error) {
+			console.error('Lookup failed', error);
+			results.replaceChildren(make('p', 'note bad', `The lookup failed. ${describeFailure(error)} `, retryButton(rerun)));
+		} finally {
+			clearTimeout(slow);
+			busy(false);
+			said(`The details of ${text} are below.`);
+		}
+	}
+
+	onSubmit(form, () => run());
+	input.addEventListener('input', () => (ownHint.hidden = true));
+
+	// With nothing to look up, the page looks up the visitor's own address. RIPEstat gives the
+	// address the browser reached it from: IPv6 on most dual-stack networks, so one address only.
+	// If it fails, the hint under the input says why, with a way to try again.
+	const OWN_HINT = ownHint.textContent!;
+	async function lookUpOwnAddress() {
+		let ip: unknown;
+		try {
+			ip = (await fetchJson('RIPEstat', 'https://stat.ripe.net/data/whats-my-ip/data.json?sourceapp=networkbench', 8000)).data?.ip;
+		} catch (error) {
+			console.warn('Could not find your own address', error);
+			if (input.value.trim() || button.disabled) return;
+			ownHint.replaceChildren(`Your own address was not looked up. ${describeFailure(error)} `, retryButton(lookUpOwnAddress));
+			ownHint.hidden = false;
+			return;
+		}
+		// The visitor may have started a lookup of their own in the meantime.
+		if (typeof ip !== 'string' || !parseAddress(ip) || input.value.trim() || button.disabled) return;
+		ownHint.textContent = OWN_HINT;
+		input.value = ip;
+		run(true);
+	}
+	results.addEventListener('click', (event) => {
+		// An AS number in a list or table, a box in the graph, or a prefix. A prefix is a link, so a
+		// click meant for a new tab (modifier key or middle button) is left to the browser.
+		const target = event.target as Element;
+		const as = target.closest<HTMLElement | SVGElement>('[data-asn]');
+		const prefix = as ? null : target.closest<HTMLAnchorElement>('a[data-q]');
+		if (prefix && (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+		const query = as ? `AS${as.dataset.asn}` : prefix?.dataset.q;
+		if (!query) return;
+		event.preventDefault();
+		input.value = query;
+		run();
+		window.scrollTo({ top: 0, behavior: 'smooth' });
+	});
+
+	const q = params().get('q');
+	if (q) {
+		input.value = q;
+		run();
+	} else {
+		lookUpOwnAddress();
+	}
+</script>
+
+<style>
+	.query {
+		flex: 1;
+		min-width: 14rem;
+	}
+	.results :global(.as-link) {
+		color: var(--accent);
+		font-family: var(--font-mono);
+		font-size: 0.92rem;
+	}
+	.results :global(.as-link:hover) {
+		text-decoration: underline;
+	}
+	.results :global(.filters) {
+		display: grid;
+		gap: 0.9rem;
+	}
+	.results :global(.prefix-search),
+	.results :global(.neighbour-search) {
+		max-width: 26rem;
+	}
+	.results :global(.neighbour-controls) {
+		display: grid;
+		gap: 0.7rem;
+		margin-bottom: 0.7rem;
+	}
+	.results :global(.position) {
+		white-space: nowrap;
+	}
+	.results :global(.more) {
+		margin: 0.6rem 0 0;
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+	.results :global(.caption) {
+		margin: 0.6rem 0;
+		color: var(--muted);
+		font-size: 0.9rem;
+	}
+	.results :global(.path-notes) {
+		margin: 0.4rem 0 0.8rem;
+		padding-left: 1.2rem;
+		font-size: 0.9rem;
+	}
+	.results :global(.path-notes li + li) {
+		margin-top: 0.25rem;
+	}
+	/* The graph keeps its size and scrolls on its own on a narrow screen. */
+	.results :global(.graph) {
+		overflow-x: auto;
+		/* Top and bottom only: .breakout centres the box with its own left margin. */
+		margin-top: 0.4rem;
+		margin-bottom: 0.4rem;
+	}
+	.results :global(.graph svg) {
+		display: block;
+		max-width: none;
+		margin: 0 auto;
+		font-family: var(--font-sans);
+	}
+	.results :global(.graph .link) {
+		fill: var(--muted);
+		stroke: var(--muted);
+	}
+	.results :global(.graph .link path) {
+		fill: none;
+		stroke-opacity: 0.75;
+	}
+	.results :global(.graph .link polygon) {
+		stroke: none;
+	}
+	.results :global(.graph .link.own path),
+	.results :global(.graph .own rect),
+	.results :global(.graph .rest rect) {
+		stroke-dasharray: 4 3;
+	}
+	.results :global(.graph .node rect) {
+		fill: var(--bg);
+		stroke: var(--faint);
+	}
+	.results :global(.graph .rest rect) {
+		fill: none;
+	}
+	.results :global(.graph .origin rect) {
+		stroke: var(--accent);
+		stroke-width: 2;
+	}
+	.results :global(.graph .node[data-asn]) {
+		cursor: pointer;
+	}
+	.results :global(.graph .node[data-asn]:hover rect) {
+		stroke: var(--accent);
+	}
+	.results :global(.graph text) {
+		text-anchor: middle;
+	}
+	.results :global(.graph .asn) {
+		fill: var(--accent);
+		font-family: var(--font-mono);
+		font-size: 13px;
+	}
+	.results :global(.graph .name) {
+		fill: var(--muted);
+		font-size: 12px;
+	}
+	/* One linked prefix a line: lines 24px apart, so each link is a big enough touch target. */
+	.results :global(.prefix-list) {
+		line-height: 1.75;
+	}
+	.results :global(.legend) {
+		margin: 0.6rem 0 0;
+		color: var(--faint);
+		font-size: 0.82rem;
+	}
+</style>
