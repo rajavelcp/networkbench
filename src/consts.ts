@@ -24,6 +24,9 @@ export const WEB3FORMS_KEY = 'a3fd985a-11de-4965-a0a9-7429ab778457';
 export const LINKS = {
 	contact: '/contact/',
 	privacy: '/privacy/',
+	// This site's public repository, for reading and checking: it has no license, so do not call it
+	// open source.
+	source: 'https://github.com/rajavelcp/networkbench',
 	// The personal site: background and certifications. This site is the workbench.
 	personal: 'https://rajavel.me/',
 	linkedin: 'https://www.linkedin.com/in/rajavel',
