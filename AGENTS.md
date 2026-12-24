@@ -1731,9 +1731,11 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   the reply what was updated in it, or that nothing needed to.
 - Keep `README.md` true too (2026-12-24, Rajavel's ask): a tool added, removed or renamed, or a
   change to its address, group, `short` line or `lookup` in `tools.ts`, updates the README's "The
-  tools" list in the same commit, with the same words and order as `tools.ts`. A change to the npm
-  commands, the workflows, the privacy model or how answers are checked updates its section there.
-  A visible change to the home page means new `docs/home-light.png` and `docs/home-dark.png`. No
+  tools" table in the same commit, with the same words and order as `tools.ts` (`lookup` is the
+  "Queries" line under what the tool does). A change to the npm commands, the workflows, the
+  privacy model or how answers are checked updates its section there.
+  A visible change to the home page means new `docs/home-light.png` and `docs/home-dark.png`, and
+  one to the packet decoder's Explain view new `docs/packet-light.png` and `docs/packet-dark.png`. No
   test checks this. Say in the reply what was updated in it, or that nothing needed to.
 - Commit messages: a short subject line, a blank line, then the body (often a list). No
   Co-Authored-By or other attribution lines, and none in pull request descriptions. Show the message for approval only for larger
