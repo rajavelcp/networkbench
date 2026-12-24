@@ -24,6 +24,7 @@ const NX_ROUTING = `${CISCO}/td/docs/dcn/nx-os/nexus9000/106x/configuration/unic
 const NX_QOS = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/qos/cisco-nexus-9000-series-nx-os-quality-of-service-configuration-guide-104x`;
 const NX_ACL = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/security/cisco-nexus-9000-series-nx-os-security-configuration-guide-release-104x/m-configuring-ip-acls.html`;
 const NX_VXLAN = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/vxlan/cisco-nexus-9000-series-nx-os-vxlan-configuration-guide-release-104x`;
+const NX_INTERFACES = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/interfaces/cisco-nexus-9000-series-nx-os-interfaces-configuration-guide-release-104x`;
 const ANSIBLE = 'https://docs.ansible.com/projects/ansible/latest';
 
 const rfc = (number: number, title: string): SourceDoc => ({ name: `RFC ${number}, ${title}`, href: `https://www.rfc-editor.org/rfc/rfc${number}` });
@@ -97,6 +98,18 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'hier_config', href: 'https://github.com/netdevops/hier_config', use: 'its NX-OS rules for changing users and vty lines in place' },
 		{ name: 'Ansible: cisco.ios.ios_config', href: `${ANSIBLE}/collections/cisco/ios/ios_config_module.html`, use: 'the Ansible tasks' },
 		{ name: 'Ansible: cisco.nxos.nxos_config', href: `${ANSIBLE}/collections/cisco/nxos/nxos_config_module.html`, use: 'the Ansible tasks' },
+	],
+	'/tools/link-check/': [
+		{ name: 'Catalyst 9300, IOS XE 17.13.x: Configuring VLAN Trunks', href: `${CISCO}/td/docs/switches/lan/catalyst9300/software/release/17-13/configuration_guide/vlan/b_1713_vlan_9300_cg/configuring_vlan_trunks.html`, use: 'trunk modes, native and allowed VLANs' },
+		{ name: 'Catalyst 9000, IOS XE 17: EtherChannels', href: `${CISCO}/td/docs/switches/lan/c9000/lyr2-fwd/etherchannel/etherchannel-configuration-guide/etherchannels.html`, use: 'LACP and PAgP modes' },
+		{ name: 'Nexus 9000 10.4(x): Configuring Layer 2 Interfaces', href: `${NX_INTERFACES}/m_configuring_layer_2_interfaces_9x.html`, use: 'trunks and default modes' },
+		{ name: 'Nexus 9000 10.4(x): Configuring Port Channels', href: `${NX_INTERFACES}/m_configuring_port_channels_93x.html`, use: 'channel modes' },
+		{ name: 'Nexus 9000 7.x: Configuring STP Extensions', href: `${CISCO}/td/docs/switches/datacenter/nexus9000/sw/7-x/layer2/configuration/guide/b_Cisco_Nexus_9000_Series_NX-OS_Layer_2_Switching_Configuration_Guide_7x/configuring_stp_extensions_using_nx_os.html`, use: 'Bridge Assurance and BPDU Guard' },
+		{ name: 'Cisco: Troubleshoot MTU on Catalyst 9000 Series Switches', href: `${CISCO}/support/docs/switches/catalyst-9500-series-switches/217233-troubleshoot-mtu-on-catalyst-9000-series.html` },
+		rfc(2328, 'OSPF Version 2'),
+		{ name: 'Cisco: Troubleshoot OSPF Neighbor Problems', href: `${CISCO}/support/docs/ip/open-shortest-path-first-ospf/13699-29.html` },
+		{ name: 'Cisco: Troubleshoot Border Gateway Protocol Basic Issues', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/218027-troubleshoot-border-gateway-protocol-bas.html` },
+		{ name: 'IOS XE 17: Configuring BGP Neighbor Session Options', href: `${IOS_ROUTING}/m_irg-neighbor-0.html`, use: 'TTL security' },
 	],
 	'/tools/automation-playground/': [
 		{ name: 'Jinja: Template Designer Documentation', href: 'https://jinja.palletsprojects.com/en/stable/templates/' },

@@ -1195,6 +1195,29 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The random round trip in the tests applies the commands with a small model built from the
   same rules: it checks structure and order, not that the rules match a device.
 
+## Link config checker
+
+- `/tools/link-check/` ("Link config checker", 2026-12-25, Rajavel's choice from a list of ideas), in
+  "Configuration and automation"; logic in `src/lib/link/`, tests in `tests/link.test.ts`. The name
+  says "config" because "link checker" alone means a tool that finds broken web links.
+- It is not the compare tool: two ends of a link are meant to differ, so it compares settings by what
+  they do together, not lines.
+- Never fill in a missing fact. A default is shown as "(default)"; what the paste does not decide is
+  "Cannot tell": a Nexus port with neither `switchport` nor `no switchport` (its default differs by
+  model), a Nexus SVI without `no shutdown`, the MTU of a Nexus subinterface under a port with its
+  own, keys encrypted for their device, a peer group that was not pasted.
+- The link is offered only when the pastes point at one pair. With a tie, or when the visitor has
+  chosen one end, nothing is filled in.
+- An OSPF MTU mismatch is blamed on the end with the smaller MTU, the one that refuses the packets
+  (RFC 2328 10.6, and Cisco's Exstart document), so `mtu-ignore` helps only there.
+- PAgP on NX-OS, "on" with LACP, passive with passive, and Bridge Assurance at one end are mismatches
+  in Cisco's guides. The default port-channel mode is "on" when the line names none.
+- Different allowed VLANs are "Check", not a mismatch, as trunks are often pruned at one end; so is a
+  port MTU that differs without OSPF on it.
+- Keys and passwords are compared in the worker and never returned, shown or copied; tests hold this.
+- The answer must not depend on which end is pasted first (the random test).
+- Read from the documents under "Sources", not checked on a device.
+
 ## MTU and overhead calculator
 
 - `/tools/mtu/`, in "Network design"; logic in `src/lib/mtu.ts` (the packet, header by header) and
