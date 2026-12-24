@@ -11,7 +11,7 @@ export interface RemediationRequest {
 }
 
 export type RemediationResult =
-	| { kind: 'done'; fix: Remediation; lines: ScriptLine[]; undo: Remediation }
+	| { kind: 'done'; fix: Remediation; lines: ScriptLine[]; undo: Remediation; undoLines: ScriptLine[] }
 	| { kind: 'refused'; message: string }
 	// Nothing in the paste tells the platform, and the commands depend on it: the visitor chooses.
 	| { kind: 'choose'; message: string }
@@ -26,5 +26,5 @@ export function handle(request: RemediationRequest): RemediationResult {
 		return { kind: 'choose', message: 'No line here tells IOS-XE from NX-OS, and the commands differ. Which platform is it?' };
 	}
 	const undo = remediate(request.intended, request.running, fix.platform);
-	return { kind: 'done', fix, lines: rows(fix.blocks, fix.platform), undo };
+	return { kind: 'done', fix, lines: rows(fix.blocks, fix.platform), undo, undoLines: rows(undo.blocks, undo.platform) };
 }
