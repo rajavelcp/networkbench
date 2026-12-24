@@ -12,16 +12,17 @@ export interface SharedConfig {
 	platform: PlatformChoice;
 }
 
-export type ConfigTool = 'acl-analyzer' | 'qos' | 'route-policy' | 'config-references' | 'config-remediation';
+export type ConfigTool = 'acl-analyzer' | 'qos' | 'route-policy' | 'config-references' | 'config-remediation' | 'link-check';
 
 // The tools, by their titles in src/data/tools.ts (tests/config-share.test.ts holds them to it),
-// with the lines each needs. The last two read a whole configuration.
+// with the lines each needs. The reference audit and remediation read a whole configuration.
 export const CONFIG_TOOLS: { id: ConfigTool; title: string; as?: string; needs?: RegExp }[] = [
 	{ id: 'acl-analyzer', title: 'ACL and prefix-list analyzer', needs: /^\s*(ip access-list (?!log)|access-list \d+ |ipv6 access-list |ip(v6)? prefix-list )/im },
 	{ id: 'qos', title: 'QoS policy analyzer', needs: /^\s*policy-map /im },
 	{ id: 'route-policy', title: 'BGP route policy simulator', needs: /^\s*route-map \S/im },
 	{ id: 'config-references', title: 'Config reference audit' },
 	{ id: 'config-remediation', title: 'Config remediation', as: 'as the running configuration' },
+	{ id: 'link-check', title: 'Link config checker', as: 'as end A', needs: /^\s*interface (\S*(ethernet|gige)|port-channel)/im },
 ];
 
 // A line that starts a section or an object, so that a stray word offers nothing.

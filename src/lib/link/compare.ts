@@ -1,0 +1,533 @@
+// Compares the two ends of a link, IOS-XE or NX-OS on either side: the ports and their
+// port-channel, how each end switches or routes, VLANs, spanning tree, MTU, addresses, OSPF and
+// BGP. A row says what both ends hold and whether the two fit; where the pastes or the documents
+// do not decide it, the row says that. Nothing is ever taken as equal for lack of a line: a
+// default is shown as one.
+//
+// Sources, with links in src/data/sources.ts: the Catalyst 9300 VLAN guide (trunk modes, native and
+// allowed VLANs), the Catalyst 9000 EtherChannel guide and the Nexus 9000 interfaces guide (channel
+// modes, no PAgP on NX-OS, suspended LACP ports), the Nexus 9000 STP extensions guide (Bridge
+// Assurance, BPDU Guard), and "Troubleshoot MTU on Catalyst 9000 Series Switches".
+
+import type { Subnet } from '../ip';
+import { cidr, formatAddress } from '../ip';
+import { listed } from '../format';
+import type { ConfigLine } from '../config/tree';
+import { compareBgp } from './bgp';
+import { compareOspf, ospfOf } from './ospf';
+import {
+	ALL_VLANS,
+	type Device,
+	type Interface,
+	type Switching,
+	type Value,
+	addressesOf,
+	bundleOf,
+	find,
+	flag,
+	ipMtu,
+	layerOf,
+	logicalOf,
+	membersOf,
+	operating,
+	portMtu,
+	runsIpv6,
+	shutdownOf,
+	subinterfacesOf,
+	switchingOf,
+	tagOf,
+	unnumbered,
+	vlansCreated,
+} from './read';
+import { type Cell, Rows, type Section, cell } from './result';
+import { masked } from './secret';
+
+export interface Unread {
+	line: number;
+	text: string;
+}
+
+export interface Comparison {
+	sections: Section[];
+	// The lines on the compared interfaces that no row is about.
+	unread: { a: Unread[]; b: Unread[] };
+	// What was looked for and is on neither end.
+	absent: string[];
+}
+
+interface End {
+	d: Device;
+	// The physical ports of this end of the link.
+	ports: Interface[];
+	logical: Interface;
+	switching: Switching | null;
+}
+
+const at = (i: Interface | null, missing = 'none'): Cell => (i ? { text: i.name, line: i.line } : { text: missing });
+
+// "10, 20 to 29 and 40", or "all" for the whole range.
+export function vlanText(vlans: Iterable<number>): string {
+	const sorted = [...vlans].sort((x, y) => x - y);
+	if (!sorted.length) return 'none';
+	if (sorted.length === ALL_VLANS) return 'all';
+	const runs: [number, number][] = [];
+	for (const v of sorted) {
+		const last = runs.at(-1);
+		if (last && last[1] === v - 1) last[1] = v;
+		else runs.push([v, v]);
+	}
+	return runs.map(([lo, hi]) => (lo === hi ? `${lo}` : `${lo}-${hi}`)).join(',');
+}
+
+// --- The ports
+
+// One value for the ports of an end, or null when its members differ.
+function shared<T>(ports: Interface[], read: (i: Interface) => Value<T> | null): { value: Value<T> | null; mixed: boolean } {
+	const values = ports.map(read);
+	return { value: values[0] ?? null, mixed: new Set(values.map((v) => v?.value)).size > 1 };
+}
+
+const speedOf = (i: Interface): Value<string> | null => {
+	const found = find(i.lines, /^speed (\S+)/i);
+	return found && { value: found.m[1].toLowerCase(), line: found.line };
+};
+const word = (pattern: RegExp) => (i: Interface): Value<string> | null => {
+	const found = find(i.lines, pattern);
+	return found && { value: found.m[1].toLowerCase(), line: found.line };
+};
+const duplexOf = word(/^duplex (\S+)/i);
+const fecOf = word(/^fec (\S+)/i);
+
+function comparePorts(a: End, b: End, out: Section[]) {
+	const rows = new Rows('Port');
+	const state = (e: End): Value<boolean> | null => {
+		for (const i of [...e.ports, e.logical]) {
+			const s = shutdownOf(e.d, i);
+			if (s?.value) return s;
+		}
+		return e.ports.length || e.logical ? { value: false } : null;
+	};
+	const [sa, sb] = [state(a), state(b)];
+	const show = (v: Value<boolean> | null): Cell => (v?.value ? { text: 'shutdown', line: v.line } : { text: 'not shut down' });
+	const down = [sa?.value && a.d.name, sb?.value && b.d.name].filter(Boolean) as string[];
+	rows.add('State', show(sa), show(sb), down.length ? 'fault' : 'same', down.length ? `The interface is shut down on ${listed(down)}.` : '');
+
+	const setting = (name: string, read: (i: Interface) => Value<string> | null, judge: (x: string | undefined, y: string | undefined) => ['fault' | 'warning' | 'unknown' | 'same', string]) => {
+		const [x, y] = [shared(a.ports, read), shared(b.ports, read)];
+		if (!x.value && !y.value && !x.mixed && !y.mixed) return;
+		if (x.mixed || y.mixed) return rows.add(name, x.mixed ? { text: 'differs by member' } : cell(x.value), y.mixed ? { text: 'differs by member' } : cell(y.value), 'warning', 'The members of one port-channel are not set alike. Choose one member at each end to compare that cable.');
+		const [result, message] = judge(x.value?.value, y.value?.value);
+		rows.add(name, cell(x.value), cell(y.value), result, message);
+	};
+	const fixed = (v: string | undefined) => !!v && v !== 'auto' && v !== 'nonegotiate';
+	setting('Speed', speedOf, (x, y) => {
+		if (fixed(x) && fixed(y)) return x === y ? ['same', ''] : ['fault', 'The two ends are set to different speeds, so the link stays down.'];
+		if (fixed(x) !== fixed(y)) return ['warning', 'The speed is set at one end only. What the other end then does depends on the port and the optic, so set both ends alike.'];
+		return ['same', ''];
+	});
+	setting('Duplex', duplexOf, (x, y) => {
+		if (fixed(x) && fixed(y)) return x === y ? ['same', ''] : ['fault', 'One end is full duplex and the other half: the link comes up and loses frames under load.'];
+		if (fixed(x) !== fixed(y)) return ['warning', 'The duplex is set at one end only. At 10 or 100 Mb/s an end left on auto that hears no negotiation falls back to half duplex.'];
+		return ['same', ''];
+	});
+	setting('FEC', fecOf, (x, y) => {
+		if (x === y) return ['same', ''];
+		if (fixed(x) && fixed(y)) return ['fault', 'The two ends use different forward error correction, so the link stays down.'];
+		return ['unknown', 'FEC is set at one end only. The default at the other depends on the port and the optic.'];
+	});
+	out.push(rows);
+}
+
+// --- The port-channel
+
+function compareChannel(a: End, b: End, out: Section[], absent: string[]) {
+	const [xa, xb] = [a.ports.map(bundleOf), b.ports.map(bundleOf)];
+	const [ba, bb] = [xa.find(Boolean) ?? null, xb.find(Boolean) ?? null];
+	const channelOnly = (e: End) => e.logical.kind === 'channel' && !e.ports.length;
+	if (!ba && !bb && !channelOnly(a) && !channelOnly(b)) {
+		absent.push('a port-channel');
+		return;
+	}
+	const rows = new Rows('Port-channel');
+	const show = (e: End, x: typeof ba): Cell => (x ? { text: `mode ${x.mode}${x.protocol === 'none' ? '' : ` (${x.protocol})`}`, line: x.line } : channelOnly(e) ? { text: 'no member in the paste' } : { text: 'no channel-group' });
+	const mode = (result: 'fault' | 'unknown' | 'same', message = '') => rows.add('Channel mode', show(a, ba), show(b, bb), result, message);
+	if (channelOnly(a) || channelOnly(b)) mode('unknown', 'The paste has the port-channel without its members, so its mode is not known.');
+	else if (!ba || !bb) {
+		const [own, bare] = ba ? [ba, b.d.name] : [bb!, a.d.name];
+		mode(
+			'fault',
+			own.protocol === 'none'
+				? `${bare} does not bundle the port. Mode “on” checks nothing, so the other end sends as one port-channel to separate ports, which can lose packets or loop.`
+				: own.protocol === 'LACP'
+					? `${bare} does not run LACP on the port, so no port-channel forms. By default the LACP end then suspends its port.`
+					: `${bare} does not run PAgP on the port, so no port-channel forms.`,
+		);
+	} else {
+		const pagpOnNexus = (a.d.platform === 'nxos' && ba.protocol === 'PAgP') || (b.d.platform === 'nxos' && bb.protocol === 'PAgP');
+		if (pagpOnNexus) mode('fault', 'NX-OS does not run PAgP. Use LACP (mode active) at both ends.');
+		else if (ba.protocol !== bb.protocol) mode('fault', ba.protocol === 'none' || bb.protocol === 'none' ? 'Mode “on” sends no LACP or PAgP, so it only works with “on” at the other end.' : 'LACP and PAgP do not work together, so no port-channel forms.');
+		else if (ba.mode === bb.mode && (ba.mode === 'passive' || ba.mode === 'auto')) mode('fault', `Both ends only wait to be asked (“${ba.mode}”), so no port-channel forms. Set one to “${ba.mode === 'passive' ? 'active' : 'desirable'}”.`);
+		else mode('same');
+	}
+
+	// How many ports each end bundles, when both pastes hold the port-channel. A vPC end has its
+	// other ports on another switch.
+	if (ba && bb && a.logical.kind === 'channel' && b.logical.kind === 'channel') {
+		const [ma, mb] = [membersOf(a.d, a.logical), membersOf(b.d, b.logical)];
+		const vpc = [a, b].some((e) => find(e.logical.lines, /^vpc (\d+|peer-link)$/i));
+		const names = (m: Interface[]): Cell => ({ text: m.map((i) => i.name).join(', ') });
+		if (ma.length !== mb.length) rows.add('Members', names(ma), names(mb), vpc ? 'same' : 'warning', vpc ? 'One end is a vPC, whose other ports are on its peer switch.' : 'The two ends bundle a different number of ports. A port with no partner does not carry traffic, or goes to a third device.');
+		else rows.add('Members', names(ma), names(mb), 'same');
+	}
+
+	// A member that says otherwise than its port-channel.
+	for (const e of [a, b]) {
+		if (e.logical.kind !== 'channel') continue;
+		for (const port of e.ports) {
+			const differs = SHARED_WITH_CHANNEL.filter((pattern) => {
+				const [own, whole] = [find(port.lines, pattern), find(e.logical.lines, pattern)];
+				return own && whole && own.m[1].toLowerCase() !== whole.m[1].toLowerCase();
+			});
+			if (!differs.length) continue;
+			const first = find(port.lines, differs[0])!;
+			const whole = find(e.logical.lines, differs[0])!;
+			const mine: Cell = { text: `${port.name}: ${first.m[0]}`, line: first.line };
+			rows.add(`Member of ${e.logical.name}`, e === a ? mine : EMPTY, e === a ? EMPTY : mine, 'warning', `On ${e.d.name}, ${port.name} and its port-channel are not set alike (line ${whole.line}: “${whole.m[0]}”), so the port can be suspended.`);
+		}
+	}
+	out.push(rows);
+}
+
+// The side a row is not about.
+const EMPTY: Cell = { text: '' };
+
+const SHARED_WITH_CHANNEL = [/^switchport mode (.+)$/i, /^switchport access vlan (.+)$/i, /^switchport trunk native vlan (\d+)$/i, /^mtu (\d+)$/i];
+
+// --- VLANs
+
+const modeCell = (e: End): Cell => {
+	const s = e.switching;
+	if (s) return cell(s.mode);
+	const layer = layerOf(e.d, e.logical);
+	return { text: layer.value === 'unknown' ? 'not known' : layer.value, line: layer.line };
+};
+
+function compareVlans(a: End, b: End, out: Section[]): { a: Lane; b: Lane } {
+	const rows = new Rows('VLANs');
+	const [x, y] = [a.switching, b.switching];
+	const done = (la: Lane, lb: Lane) => {
+		out.push(rows);
+		return { a: la, b: lb };
+	};
+	const nothing: Lane = { trunk: false, untagged: null, tagged: new Map() };
+
+	if (x && y) {
+		const [oa, ob] = [operating(x, y), operating(y, x)];
+		if (!oa || !ob) {
+			rows.add('Mode', modeCell(a), modeCell(b), 'unknown', 'This tool compares access and trunk ports only.');
+			return done(nothing, nothing);
+		}
+		const becomes = (s: Switching, o: string, e: End): Cell => ({ ...modeCell(e), text: s.mode.value === o ? modeCell(e).text : `${modeCell(e).text}, becomes ${o}` });
+		const [ca, cb] = [becomes(x, oa, a), becomes(y, ob, b)];
+		const domain = (e: End) => find(e.d.tree, /^vtp domain (\S+)$/i)?.m[1];
+		const dynamic = [x, y].some((s) => s.mode.value.startsWith('dynamic'));
+		if (oa !== ob) {
+			const hint = dynamic ? ` A port in a dynamic mode becomes a trunk only when the other end asks for it over DTP${[a, b].some((e) => e.d.platform === 'nxos') ? ', which NX-OS does not send' : ''}.` : '';
+			rows.add('Mode', ca, cb, 'fault', `One end is a trunk and the other is not, so only the untagged VLAN passes.${hint}`);
+		} else if (dynamic && oa === 'trunk' && domain(a) && domain(b) && domain(a) !== domain(b)) rows.add('Mode', ca, cb, 'warning', 'The trunk is negotiated, which needs both switches in the same VTP domain, and theirs differ.');
+		else if (dynamic && oa === 'access' && (x.allowed.line || y.allowed.line)) rows.add('Mode', ca, cb, 'warning', 'Neither end asks for a trunk, so the port is an access port and its trunk lines do nothing.');
+		else rows.add('Mode', ca, cb, 'same');
+
+		const untagged = (s: Switching, o: string) => (o === 'trunk' ? s.native : s.access);
+		const [ua, ub] = [untagged(x, oa), untagged(y, ob)];
+		const label = oa === ob ? (oa === 'trunk' ? 'Native VLAN' : 'Access VLAN') : 'Untagged VLAN';
+		const equal = ua.value === ub.value;
+		rows.add(
+			label,
+			cell(ua),
+			cell(ub),
+			equal ? 'same' : 'fault',
+			equal ? '' : oa === 'trunk' && ob === 'trunk' ? `Untagged frames leave VLAN ${ua.value} on ${a.d.name} and arrive in VLAN ${ub.value} on ${b.d.name}. Cisco’s guide says the two must match, and that spanning-tree loops can result.` : `Frames pass between VLAN ${ua.value} on ${a.d.name} and VLAN ${ub.value} on ${b.d.name}, which joins the two.`,
+		);
+		if (oa === 'trunk' && ob === 'trunk') {
+			const [ta, tb] = [x.tagsNative, y.tagsNative];
+			if (ta.value !== tb.value) rows.add('Native VLAN tagged', cell(ta, yes), cell(tb, yes), 'fault', 'One end tags the native VLAN and drops untagged frames, and the other sends it untagged.');
+			else if (ta.value) rows.add('Native VLAN tagged', cell(ta, yes), cell(tb, yes), 'same');
+
+			const [va, vb] = [x.allowed, y.allowed];
+			const onlyA = [...va.value].filter((v) => !vb.value.has(v));
+			const onlyB = [...vb.value].filter((v) => !va.value.has(v));
+			const both = [...va.value].filter((v) => vb.value.has(v));
+			const parts = [onlyA.length && `${vlanText(onlyA)} only on ${a.d.name}`, onlyB.length && `${vlanText(onlyB)} only on ${b.d.name}`].filter(Boolean).join(', and ');
+			rows.add('Allowed VLANs', cell(va, vlanText), cell(vb, vlanText), !parts ? 'same' : both.length ? 'warning' : 'fault', parts && (both.length ? `Allowed at one end only: ${parts}. These VLANs do not pass.` : `The two ends allow no VLAN in common: ${parts}.`));
+
+			for (const [e, s, other] of [[a, x, y], [b, y, x]] as const) {
+				const created = vlansCreated(e.d);
+				// Only VLANs somebody named: a trunk that allows all is not a list of VLANs to create.
+				const named = s.allowed.line || other.allowed.line ? both : [];
+				const absentHere = created && named.length < ALL_VLANS ? named.filter((v) => !created.has(v)) : [];
+				if (!absentHere.length) continue;
+				const own: Cell = { text: `no VLAN ${vlanText(absentHere)}` };
+				rows.add('VLANs created', e === a ? own : EMPTY, e === a ? EMPTY : own, 'warning', `Both ends allow ${vlanText(absentHere)}, and the paste of ${e.d.name} creates other VLANs but not ${absentHere.length === 1 ? 'this one' : 'these'}. A VLAN that does not exist on a switch does not pass it.`);
+			}
+		}
+		return done(laneOf(a, oa), laneOf(b, ob));
+	}
+
+	const [la, lb] = [layerOf(a.d, a.logical).value, layerOf(b.d, b.logical).value];
+	if (la === 'unknown' || lb === 'unknown') {
+		rows.add('Mode', modeCell(a), modeCell(b), 'unknown', `Nothing in the paste says whether the port on ${listed([la === 'unknown' && a.d.name, lb === 'unknown' && b.d.name].filter(Boolean) as string[])} switches or routes${[a, b].some((e) => e.d.platform === 'nxos') ? ', and the default differs between Nexus models' : ''}. Add its “switchport” or “no switchport” line.`);
+		return done(nothing, nothing);
+	}
+	// One end routes, or both do: tagged packets belong to subinterfaces.
+	const lanes = { a: laneOf(a, soleMode(a)), b: laneOf(b, soleMode(b)) };
+	const switched = x ? a : y ? b : null;
+	rows.add('Mode', modeCell(a), modeCell(b), 'same', switched ? 'One end routes and the other switches, which works when the VLANs below line up.' : '');
+	if (!switched) {
+		for (const v of new Set([...lanes.a.tagged.keys(), ...lanes.b.tagged.keys()])) {
+			const [i, j] = [lanes.a.tagged.get(v) ?? null, lanes.b.tagged.get(v) ?? null];
+			rows.add(`Tag ${v}`, at(i, 'no subinterface'), at(j, 'no subinterface'), i && j ? 'same' : 'fault', i && j ? '' : `Only ${i ? a.d.name : b.d.name} has a subinterface for VLAN tag ${v}, so the other end drops its packets.`);
+		}
+		return done(lanes.a, lanes.b);
+	}
+	const router = switched === a ? b : a;
+	const s = switched.switching!;
+	const put = (setting: string, r: Cell, w: Cell, result: 'fault' | 'same', message = '') => rows.add(setting, router === a ? r : w, router === a ? w : r, result, message);
+	const trunk = operating(s, NO_DTP) === 'trunk';
+	for (const [v, i] of (router === a ? lanes.a : lanes.b).tagged) {
+		if (!trunk) put(`Tag ${v}`, at(i), { text: `${s.mode.value}, VLAN ${s.access.value}`, line: s.mode.line }, 'fault', `${router.d.name} tags these packets, and the port of ${switched.d.name} is not a trunk.`);
+		else if (!s.allowed.value.has(v)) put(`Tag ${v}`, at(i), cell(s.allowed, vlanText), 'fault', `${switched.d.name} does not allow VLAN ${v} on this trunk.`);
+		else if (v === s.native.value && !s.tagsNative.value) put(`Tag ${v}`, at(i), { text: `native VLAN ${v}`, line: s.native.line }, 'fault', `${router.d.name} tags VLAN ${v}, and it is the native VLAN of ${switched.d.name}, which sends it untagged. Add “native” to the subinterface, or change the native VLAN.`);
+		else put(`Tag ${v}`, at(i), { text: 'allowed', line: s.allowed.line }, 'same');
+	}
+	const untagged = router === a ? lanes.a.untagged : lanes.b.untagged;
+	const native = subinterfacesOf(router.d, router.logical).find((i) => tagOf(i)?.native);
+	if (native && trunk) {
+		const v = tagOf(native)!.vlan;
+		put('Native VLAN', { text: `${v} on ${native.name}`, line: tagOf(native)!.line }, cell(s.native), v === s.native.value ? 'same' : 'fault', v === s.native.value ? '' : 'The two ends name different native VLANs, so untagged packets of one arrive in the wrong VLAN of the other.');
+	} else if (untagged) put('Untagged VLAN', at(untagged), { text: `VLAN ${trunk ? s.native.value : s.access.value}`, line: (trunk ? s.native : s.access).line }, 'same');
+	return done(lanes.a, lanes.b);
+}
+
+const yes = (v: boolean) => (v ? 'yes' : 'no');
+const NO_DTP: Switching = { mode: { value: 'routed' }, access: { value: 1 }, native: { value: 1 }, allowed: { value: new Set() }, dtp: false, tagsNative: { value: false }, voice: null };
+const soleMode = (e: End) => (e.switching ? operating(e.switching, NO_DTP) : null);
+
+// The routed interfaces of one end by how their packets are tagged on the wire: an SVI where the
+// port switches, the port or its subinterfaces where it routes.
+interface Lane {
+	trunk: boolean;
+	untagged: Interface | null;
+	tagged: Map<number, Interface>;
+}
+
+function laneOf(e: End, mode: 'trunk' | 'access' | null): Lane {
+	const tagged = new Map<number, Interface>();
+	const s = e.switching;
+	if (!s) {
+		const subs = subinterfacesOf(e.d, e.logical);
+		for (const i of subs) {
+			const tag = tagOf(i);
+			if (tag && !tag.native && !tag.double) tagged.set(tag.vlan, i);
+		}
+		const native = subs.find((i) => tagOf(i)?.native);
+		const speaks = addressesOf(e.d, e.logical, 4).length || runsIpv6(e.logical) || !subs.length;
+		return { trunk: false, untagged: native ?? (speaks ? e.logical : null), tagged };
+	}
+	const svi = (v: number) => e.d.interfaces.get(`vlan${v}`) ?? null;
+	if (mode !== 'trunk') return { trunk: false, untagged: svi(s.access.value), tagged };
+	for (const i of e.d.interfaces.values()) {
+		const v = i.kind === 'svi' ? Number(i.id.slice(4)) : 0;
+		if (v && s.allowed.value.has(v) && v !== s.native.value) tagged.set(v, i);
+	}
+	return { trunk: true, untagged: s.allowed.value.has(s.native.value) ? svi(s.native.value) : null, tagged };
+}
+
+// --- Spanning tree
+
+interface Tree {
+	type: Value<string>;
+	assurance: boolean;
+	edge: boolean;
+	guard: Value<boolean>;
+	filter: Value<boolean>;
+}
+
+function treeOf(e: End, trunk: boolean): Tree {
+	const { lines } = e.logical;
+	const { tree } = e.d;
+	const own = find(lines, /^spanning-tree (?:port type|portfast)(?: (.+))?$/i);
+	const all = find(tree, e.d.platform === 'nxos' ? /^spanning-tree port type (edge|network) default$/i : /^spanning-tree portfast(?: (edge|network|normal))? default$/i);
+	const type: Value<string> = own ? { value: (own.m[1] ?? 'edge').toLowerCase(), line: own.line } : all ? { value: (all.m[1] ?? 'edge').toLowerCase(), line: all.line } : { value: 'normal' };
+	if (type.value === 'disable') type.value = 'normal';
+	if (type.value === 'trunk') type.value = 'edge trunk';
+	const edge = type.value === 'edge trunk' || (type.value === 'edge' && !trunk);
+	const off = flag(tree, 'spanning-tree bridge assurance')?.value === false || find(tree, /^spanning-tree mode (\S+)$/i)?.m[1].toLowerCase() === 'pvst';
+	const guard = find(lines, /^(no )?spanning-tree bpduguard(?: (enable|disable))?$/i);
+	const guards = find(tree, /^spanning-tree (?:port type edge|portfast(?: edge)?) bpduguard default$/i);
+	const filter = find(lines, /^spanning-tree bpdufilter enable$/i);
+	return {
+		type,
+		assurance: type.value === 'network' && !off,
+		edge,
+		guard: guard ? { value: !guard.m[1] && guard.m[2]?.toLowerCase() !== 'disable', line: guard.line } : guards && edge ? { value: true, line: guards.line } : { value: false },
+		filter: filter ? { value: true, line: filter.line } : { value: false },
+	};
+}
+
+function compareTree(a: End, b: End, trunks: { a: boolean; b: boolean }, out: Section[]) {
+	if (!a.switching || !b.switching) return;
+	const rows = new Rows('Spanning tree');
+	const [x, y] = [treeOf(a, trunks.a), treeOf(b, trunks.b)];
+	const type = (t: Tree) => cell(t.type);
+	if (x.assurance !== y.assurance) rows.add('Port type', type(x), type(y), 'fault', `Bridge Assurance runs on the network port of ${x.assurance ? a.d.name : b.d.name} only. It needs both ends, and Cisco’s guide says the port is blocked when the other end does not run it.`);
+	else if (x.edge || y.edge) rows.add('Port type', type(x), type(y), 'warning', `An edge port is meant for a host, and this one faces a switch (${listed([x.edge && a.d.name, y.edge && b.d.name].filter(Boolean) as string[])}). It forwards at once, so it can loop for a moment.`);
+	else rows.add('Port type', type(x), type(y), 'same');
+	const guarded = [x.guard.value && !y.filter.value && a.d.name, y.guard.value && !x.filter.value && b.d.name].filter(Boolean) as string[];
+	const on = (v: boolean) => (v ? 'on' : 'off');
+	if (x.guard.value || y.guard.value) rows.add('BPDU Guard', cell(x.guard, on), cell(y.guard, on), guarded.length ? 'fault' : 'same', guarded.length ? `BPDU Guard shuts the port of ${listed(guarded)} down when the switch at the other end sends a BPDU.` : '');
+	if (x.filter.value || y.filter.value) rows.add('BPDU filter', cell(x.filter, on), cell(y.filter, on), 'warning', 'A port that filters BPDUs takes no part in spanning tree, so a loop through this link is not seen.');
+	out.push(rows);
+}
+
+// --- MTU
+
+function compareMtu(a: End, b: End, out: Section[]) {
+	const rows = new Rows('MTU');
+	const read = (e: End) => {
+		const ports = e.ports.length ? e.ports : [e.logical];
+		const own = find(e.logical.lines, /^mtu \d+$/i);
+		return own ? { value: portMtu(e.d, e.logical), mixed: false } : shared(ports, (i) => portMtu(e.d, i));
+	};
+	const [x, y] = [read(a), read(b)];
+	const show = (r: ReturnType<typeof read>): Cell => (r.mixed ? { text: 'differs by member' } : cell(r.value));
+	if (x.mixed || y.mixed) rows.add('Port MTU', show(x), show(y), 'warning', 'The members of one port-channel do not have the same MTU.');
+	else {
+		const [m, n] = [x.value!.value, y.value!.value];
+		rows.add('Port MTU', show(x), show(y), m === n ? 'same' : 'warning', m === n ? '' : `${m < n ? a.d.name : b.d.name} drops frames larger than its MTU of ${Math.min(m, n)}, and nothing tells the sender. Small packets, such as a ping, still pass.`);
+	}
+	out.push(rows);
+}
+
+// --- Addresses and routing
+
+const family = (d: Device, i: Interface, f: 4 | 6) => addressesOf(d, i, f);
+const text = (s: Subnet) => `${formatAddress(s.address, s.family)}/${s.prefix}`;
+
+function compareRouted(da: Device, ia: Interface, db: Device, ib: Interface, title: string): Section {
+	const rows = new Rows(title);
+	const [sa, sb] = [shutdownOf(da, ia), shutdownOf(db, ib)];
+	const state = (s: Value<boolean> | null): Cell => (s ? { text: s.value ? 'shutdown' : 'not shut down', line: s.line } : { text: 'not known' });
+	if (ia.kind === 'svi' || ib.kind === 'svi' || ia.kind === 'sub' || ib.kind === 'sub') {
+		const off = [sa?.value && da.name, sb?.value && db.name].filter(Boolean) as string[];
+		const open = [!sa && da.name, !sb && db.name].filter(Boolean) as string[];
+		if (off.length) rows.add('State', state(sa), state(sb), 'fault', `The interface is shut down on ${listed(off)}.`);
+		else if (open.length) rows.add('State', state(sa), state(sb), 'unknown', `${ia.kind === 'svi' && !sa ? ia.name : ib.name} has no “no shutdown” line. A Nexus VLAN interface starts shut down, so check that it is up.`);
+	}
+
+	const [a4, b4] = [family(da, ia, 4), family(db, ib, 4)];
+	const list = (x: { subnet: Subnet; line: number }[], i: Interface): Cell => (x.length ? { text: `${x.map((o) => text(o.subnet)).join(', ')}${unnumbered(i) ? ' (unnumbered)' : ''}`, line: x[0].line } : { text: find(i.lines, /^ip address dhcp/i) ? 'from DHCP' : 'none' });
+	const show = [list(a4, ia), list(b4, ib)] as const;
+	if (unnumbered(ia) && unnumbered(ib)) rows.add('IPv4 address', ...show, a4[0] && b4[0] && a4[0].subnet.address === b4[0].subnet.address ? 'fault' : 'same', a4[0] && b4[0] && a4[0].subnet.address === b4[0].subnet.address ? 'Both ends use the same address.' : '');
+	else if (a4.length && b4.length) {
+		const [p, q] = [a4[0].subnet, b4[0].subnet];
+		if (p.address === q.address) rows.add('IPv4 address', ...show, 'fault', 'Both ends have the same address.');
+		else if (p.network === q.network && p.prefix === q.prefix) rows.add('IPv4 address', ...show, 'same');
+		else if (p.prefix !== q.prefix && ((p.address & q.netmask) === q.network || (q.address & p.netmask) === p.network)) rows.add('IPv4 address', ...show, 'fault', `The masks differ, /${p.prefix} and /${q.prefix}, so the two ends do not agree on the subnet.`);
+		else rows.add('IPv4 address', ...show, 'fault', `The addresses are in different subnets, ${cidr(p)} and ${cidr(q)}.`);
+	} else if (a4.length || b4.length) {
+		const dhcp = show.some((c) => c.text === 'from DHCP');
+		rows.add('IPv4 address', ...show, dhcp ? 'unknown' : 'warning', dhcp ? 'One end takes its address from DHCP, so the subnets cannot be compared.' : 'Only one end has an IPv4 address.');
+	}
+
+	const [a6, b6] = [family(da, ia, 6).filter(isGlobal), family(db, ib, 6).filter(isGlobal)];
+	const six = (x: typeof a6, i: Interface): Cell => (x.length ? { text: x.map((o) => text(o.subnet)).join(', '), line: x[0].line } : { text: runsIpv6(i) ? 'link-local only' : 'none' });
+	if (runsIpv6(ia) || runsIpv6(ib)) {
+		const cells = [six(a6, ia), six(b6, ib)] as const;
+		const same = a6.find((p) => b6.some((q) => p.subnet.address === q.subnet.address));
+		const common = a6.some((p) => b6.some((q) => p.subnet.network === q.subnet.network && p.subnet.prefix === q.subnet.prefix));
+		if (!runsIpv6(ia) || !runsIpv6(ib)) rows.add('IPv6 address', ...cells, 'warning', 'Only one end runs IPv6.');
+		else if (same && !/eui-64/i.test(lineAt(ia, same.line))) rows.add('IPv6 address', ...cells, 'fault', 'Both ends have the same address.');
+		else if (common || (!a6.length && !b6.length)) rows.add('IPv6 address', ...cells, 'same');
+		else if (!a6.length || !b6.length) rows.add('IPv6 address', ...cells, 'warning', 'One end has only a link-local address. Routing protocols can use it, but the two ends share no global prefix.');
+		else rows.add('IPv6 address', ...cells, 'fault', 'The two ends have no IPv6 prefix in common.');
+	}
+
+	// OSPF has its own row for the MTU, so this one is for a link without it.
+	for (const [f, on] of [[4, a4.length > 0 && b4.length > 0], [6, runsIpv6(ia) && runsIpv6(ib)]] as const) {
+		const version = f === 4 ? 2 : 3;
+		if (!on || (ospfOf(da, ia, version) && ospfOf(db, ib, version))) continue;
+		const [m, n] = [ipMtu(da, ia, f), ipMtu(db, ib, f)];
+		if (!m || !n || (m.value === n.value && m.line === undefined && n.line === undefined)) continue;
+		rows.add(`IPv${f} MTU`, cell(m), cell(n), m.value === n.value ? 'same' : 'warning', m.value === n.value ? '' : `Packets over ${Math.min(m.value, n.value)} bytes from the end with the larger MTU can be dropped at the other.`);
+	}
+	return rows;
+}
+
+const isGlobal = (o: { subnet: Subnet }) => o.subnet.network >> 118n !== 0x3fan;
+const lineAt = (i: Interface, line: number) => i.lines.find((l) => l.line === line)?.words.join(' ') ?? '';
+
+// --- What no row is about
+
+const COMPARED =
+	/^(no )?(description|shutdown|switchport$|switchport (mode|access vlan|nonegotiate|trunk (native|allowed) vlan)|channel-group|mtu|ip mtu|ipv6 mtu|speed|duplex|fec|ip address|ipv6 (address|enable)|ip unnumbered|(ip )?vrf forwarding|vrf member|encapsulation dot1q|vpc|spanning-tree (port type|portfast|bpduguard|bpdufilter)|ip (router )?ospf (\S+ area|network|hello-interval|dead-interval|authentication|message-digest-key|mtu-ignore|priority|passive-interface)|(ipv6 ospf|ospfv3|ipv6 router ospfv3)|negotiation auto|snmp trap link-status|load-interval|logging event)/i;
+
+function unreadOf(interfaces: Iterable<Interface>): Unread[] {
+	const out: Unread[] = [];
+	const add = (node: ConfigLine) => {
+		const line = node.words.join(' ');
+		if (!COMPARED.test(line)) out.push({ line: node.line, text: masked(line) });
+	};
+	for (const i of interfaces) i.lines.forEach(add);
+	return out.sort((x, y) => x.line - y.line);
+}
+
+// --- The whole comparison
+
+function endOf(d: Device, id: string): End {
+	const chosen = d.interfaces.get(id)!;
+	const { logical } = logicalOf(d, chosen);
+	return {
+		d,
+		ports: chosen.kind === 'channel' ? membersOf(d, chosen) : [chosen],
+		logical,
+		switching: layerOf(d, logical).value === 'switched' ? switchingOf(d, logical) : null,
+	};
+}
+
+export function compareLink(da: Device, ida: string, db: Device, idb: string): Comparison {
+	const [a, b] = [endOf(da, ida), endOf(db, idb)];
+	const sections: Section[] = [];
+	const absent: string[] = [];
+	comparePorts(a, b, sections);
+	compareChannel(a, b, sections, absent);
+	const lanes = compareVlans(a, b, sections);
+	compareTree(a, b, { a: lanes.a.trunk, b: lanes.b.trunk }, sections);
+	compareMtu(a, b, sections);
+
+	const used: { a: Set<Interface>; b: Set<Interface> } = { a: new Set([...a.ports, a.logical]), b: new Set([...b.ports, b.logical]) };
+	const routed = (i: Interface | null | undefined, j: Interface | null | undefined, how: string) => {
+		if (!i || !j) return;
+		used.a.add(i);
+		used.b.add(j);
+		const title = i.name.toLowerCase() === j.name.toLowerCase() ? i.name : `${i.name} and ${j.name}`;
+		const section = compareRouted(da, i, db, j, i.kind === 'physical' && j.kind === 'physical' ? 'Addresses' : `${title}, ${how}`);
+		if (section.rows.length) sections.push(section);
+		for (const version of [2, 3] as const) {
+			const ospf = new Rows(`${version === 2 ? 'OSPF' : 'OSPFv3'}${i.kind === 'physical' && j.kind === 'physical' ? '' : `, ${title}`}`);
+			compareOspf(ospf, da, i, db, j, version);
+			if (ospf.rows.length) sections.push(ospf);
+		}
+	};
+	// With different VLANs at the two ends of an untagged link, the rows above already say so, and
+	// their VLAN interfaces are not meant to meet.
+	const strangers = lanes.a.untagged?.kind === 'svi' && lanes.b.untagged?.kind === 'svi' && lanes.a.untagged.id !== lanes.b.untagged.id;
+	if (!strangers) routed(lanes.a.untagged, lanes.b.untagged, 'untagged');
+	for (const [v, i] of [...lanes.a.tagged].sort(([p], [q]) => p - q)) routed(i, lanes.b.tagged.get(v), `VLAN ${v}`);
+	if (!sections.some((s) => s.title.startsWith('OSPF'))) absent.push('OSPF on this link');
+
+	const bgp = compareBgp(da, db);
+	if (bgp.length) sections.push(...bgp);
+	else absent.push('a BGP neighbor line for the other end');
+	return { sections: sections.map(({ title, rows }) => ({ title, rows })), unread: { a: unreadOf(used.a), b: unreadOf(used.b) }, absent };
+}
