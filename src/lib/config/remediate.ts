@@ -788,7 +788,7 @@ function warnDeactivated(blocks: Block[], run: Node[], takers: Set<Node>, warnin
 		if (!names.length) continue;
 		const which = `neighbor${names.length > 1 ? 's' : ''} ${names.join(', ')}`;
 		const example = vrf
-			? 'Its example shows this for a neighbor of a VRF, and activating the neighbor again, as the undo commands do, did not bring back its weight and prefix-list.'
+			? 'Its example shows this for a neighbor of a VRF, and activating the neighbor again, as reversing this change does, did not bring back its weight and prefix-list.'
 			: 'Its example shows this for a neighbor of a VRF, but also has one outside a VRF that stays, so it is not clear what happens here.';
 		warnings.add(`In ${b.context.join(' > ')}, "no neighbor … activate" may remove all the configuration of ${which}, also outside this address family, as Cisco’s command reference says. ${example} Save the running configuration first and check the neighbor after.`);
 	}

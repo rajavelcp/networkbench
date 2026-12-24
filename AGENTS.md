@@ -1186,6 +1186,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   neighbor of a VRF, where activating again brings back `remote-as` and `version` but not `weight` and
   `prefix-list`; a neighbor outside a VRF stays in the same example. What is left is not known, so nothing
   is set again. No warning for a neighbor the commands create or set again (`warnDeactivated`).
+- The undo commands show their notes and warnings like the commands do, and the fold's title says when there
+  are warnings (2026-12-24). Warnings are read in both directions, so word them for both.
 - Order: features and definitions are added before the sections using them and removed after.
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a
@@ -1206,6 +1208,29 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   only when its command is there and printed nothing (an error message is not nothing).
 - The formats were read in the documents in `sources.ts`; the forms with no sample there are named
   at the top of `src/lib/show/parse.ts`. None was checked on a device.
+
+## Link config checker
+
+- `/tools/link-check/` ("Link config checker", 2026-12-25, Rajavel's choice from a list of ideas), in
+  "Configuration and automation"; logic in `src/lib/link/`, tests in `tests/link.test.ts`. The name
+  says "config" because "link checker" alone means a tool that finds broken web links.
+- It is not the compare tool: two ends of a link are meant to differ, so it compares settings by what
+  they do together, not lines.
+- Never fill in a missing fact. A default is shown as "(default)"; what the paste does not decide is
+  "Cannot tell": a Nexus port with neither `switchport` nor `no switchport` (its default differs by
+  model), a Nexus SVI without `no shutdown`, the MTU of a Nexus subinterface under a port with its
+  own, keys encrypted for their device, a peer group that was not pasted.
+- The link is offered only when the pastes point at one pair. With a tie, or when the visitor has
+  chosen one end, nothing is filled in.
+- An OSPF MTU mismatch is blamed on the end with the smaller MTU, the one that refuses the packets
+  (RFC 2328 10.6, and Cisco's Exstart document), so `mtu-ignore` helps only there.
+- PAgP on NX-OS, "on" with LACP, passive with passive, and Bridge Assurance at one end are mismatches
+  in Cisco's guides. The default port-channel mode is "on" when the line names none.
+- Different allowed VLANs are "Check", not a mismatch, as trunks are often pruned at one end; so is a
+  port MTU that differs without OSPF on it.
+- Keys and passwords are compared in the worker and never returned, shown or copied; tests hold this.
+- The answer must not depend on which end is pasted first (the random test).
+- Read from the documents under "Sources", not checked on a device.
 
 ## MTU and overhead calculator
 

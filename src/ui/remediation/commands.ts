@@ -9,6 +9,7 @@ interface Result {
 	fix: Remediation;
 	lines: ScriptLine[];
 	undo: Remediation;
+	undoLines: ScriptLine[];
 }
 
 // The commands, with each marked line's note under it. Each command has a number; a long
@@ -32,14 +33,21 @@ function script(lines: ScriptLine[]) {
 const plainScript = (text: string) => script(text.split('\n').map((line) => ({ text: line })));
 
 const headRow = (words: string, ...actions: Node[]) => make('div', 'head-row', make('span', 'muted', words), ...actions);
-const undoFold = (title: string, actions: Node, body: Node) =>
-	make('details', 'block undo', make('summary', '', title), headRow('From the intended configuration back to the running one', actions), body);
+// Folded, so its title says when there is a warning inside.
+const undoFold = (title: string, { undo, undoLines }: Result, actions: Node, ...body: Node[]) => {
+	const warned = undo.warnings.length > 0 || undoLines.some((l) => l.note?.level === 'warning');
+	return make('details', 'block undo', make('summary', '', warned ? `${title} (with warnings)` : title), headRow('From the intended configuration back to the running one', actions), ...body);
+};
 
-const commandsView = ({ fix, lines, undo }: Result): Node[] => [
-	headRow('Paste in configuration mode', copyButton(() => fix.text)),
-	script(lines),
-	undoFold('Commands to undo the change', copyButton(() => undo.text), plainScript(undo.text)),
-];
+const commandsView = (result: Result): Node[] => {
+	const { fix, lines, undo, undoLines } = result;
+	const warnings = undo.warnings.map((w) => make('p', 'note warn', w));
+	return [
+		headRow('Paste in configuration mode', copyButton(() => fix.text)),
+		script(lines),
+		undoFold('Commands to undo the change', result, copyButton(() => undo.text), ...(warnings.length ? [make('div', 'notes', ...warnings)] : []), script(undoLines)),
+	];
+};
 
 // A playbook shown with numbered lines, as the commands are, so a long line that wraps on a phone
 // is not cut off or read as two. Copy and Download take the text itself.
@@ -57,7 +65,8 @@ function playbook(fileName: string, render: () => string) {
 	};
 }
 
-function ansibleView({ fix, undo }: Result, options: AnsibleOptions): Node[] {
+function ansibleView(result: Result, options: AnsibleOptions): Node[] {
+	const { fix, undo } = result;
 	const apply = playbook('remediation.yml', () => toYaml(fix, options, 'Apply the remediation'));
 	const back = playbook('undo.yml', () => toYaml(undo, options, 'Undo the remediation'));
 	const hosts = make('input', 'mono-input');
@@ -95,7 +104,7 @@ function ansibleView({ fix, undo }: Result, options: AnsibleOptions): Node[] {
 		),
 		headRow(`${fix.platform === 'nxos' ? 'cisco.nxos.nxos_config' : 'cisco.ios.ios_config'}, match: none`, apply.actions),
 		apply.shown,
-		undoFold('Playbook to undo the change', back.actions, back.shown),
+		undoFold('Playbook to undo the change', result, back.actions, back.shown),
 	];
 }
 

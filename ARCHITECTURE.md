@@ -944,6 +944,48 @@ rules match a device. `tests/config-ansible.test.ts` covers the playbooks.
 other rather than a device; the page advises keeping the undo commands at hand and trying a change
 in a lab first.
 
+#### Link config checker
+
+- **Page:** `/tools/link-check/` (`src/pages/tools/link-check.astro`)
+- **Runs:** in the browser, in a Web Worker
+- **Logic:** `src/lib/link/`; tests in `tests/link.test.ts`. The result is drawn in
+  `src/ui/link/result.ts`
+- **What it does:** compares the configurations of the two ends of a link, IOS-XE or NX-OS on
+  either side, and names the settings that do not fit.
+
+**How it works.**
+
+1. **Input.** Two configurations, each with its own platform and interface. Samples
+   (`?example=simple`, two Catalysts; `?example=complex`, a Catalyst and a Nexus) are in
+   `examples.ts`. The work runs in a Web Worker (`link.worker.ts`, called through `report.ts`).
+2. **Choosing the link** (`pair.ts`). A pair is offered when the ports share a subnet, when their
+   descriptions name each other, or when each paste has one port. A tie offers none, and the
+   visitor chooses. Members that tie inside one port-channel become the port-channel.
+3. **Reading** (`read.ts`, on the tree of `config/tree.ts`). Each setting is a value with its line,
+   or without one when it is the platform's default, which the page shows as “(default)”. A member
+   uses its port-channel's lines for VLANs and MTU. Whether a port switches or routes comes from its
+   own lines; a Nexus port with none is “not known”, as the default differs by model.
+4. **Comparing** (`compare.ts`). Port, port-channel mode and members, trunk or access (with what DTP
+   makes of a dynamic mode), native, access and allowed VLANs, spanning tree, MTU. Then the routed
+   interfaces that meet on the wire: the port itself, subinterfaces by tag, and the VLAN interfaces
+   of each VLAN both ends carry. For each pair, addresses, OSPF and OSPFv3 (`ospf.ts`).
+5. **BGP** (`bgp.ts`). Sessions are found from neighbor lines that name an address of the other
+   device, on any interface, and paired by the address each end calls from. Peer groups, peer
+   templates, listen ranges, `local-as` and confederations are read.
+6. **Results** (`result.ts`, `words.ts`). Each row is a mismatch, something to check, “cannot tell”
+   or a fit. Lines on the compared interfaces that no row covers are listed as not compared.
+7. **Secrets** (`secret.ts`). Keys and passwords are compared when both are plain or type 7, and
+   never leave the worker: a row says only that they match, differ or cannot be compared, and lines
+   listed as not compared have theirs masked.
+
+**How it is tested.** `tests/link.test.ts` pins every finding of both samples, checks every pair of
+channel modes and the trunk modes against the tables in Cisco's guides, breaks each OSPF and BGP
+setting in turn, and compares 1,500 random links from both ends: swapping the two must give the
+same answer.
+
+**Not covered.** Spanning-tree modes and priorities, first-hop redundancy, EIGRP, IS-IS, BFD, UDLD,
+tunnels, private VLANs, VXLAN, interface templates and port profiles.
+
 #### Network automation playground
 
 - **Page:** `/tools/automation-playground/` (`src/pages/tools/automation-playground.astro`)

@@ -147,6 +147,16 @@ export const toolGroups: ToolGroup[] = [
 				keywords: 'remediation remediate show run running-config config diff delta change script commands negate no golden config intended running compliance drift hier_config ordered acl sequence vlan vrf rollback undo cisco ios ios-xe nx-os nexus change window ansible playbook ios_config nxos_config cisco.ios cisco.nxos',
 			},
 			{
+				href: '/tools/link-check/',
+				icon: 'link',
+				title: 'Link config checker',
+				text: 'Paste the configs of both ends of a link and see what does not match: VLANs, port-channel, MTU, addresses, OSPF and BGP. Cisco IOS-XE, NX-OS or one of each.',
+				short: 'What does not match between a link’s two ends',
+				takes: 'configs of both ends',
+				source: 'Follows Cisco’s IOS-XE and NX-OS guides for each setting, and RFC 2328 for OSPF neighbors.',
+				keywords: 'link check checker two ends both ends mismatch compare interface port trunk native vlan allowed vlan access vlan port-channel portchannel etherchannel lacp pagp vpc mtu jumbo speed duplex fec spanning-tree stp bridge assurance bpdu guard dtp ospf ospfv3 neighbor adjacency exstart hello dead area bgp session peer remote-as password subnet mask subinterface svi cisco ios ios-xe nx-os nexus catalyst running-config show run ipv4 ipv6',
+			},
+			{
 				href: '/tools/automation-playground/',
 				icon: 'automation',
 				title: 'Network automation playground',

@@ -501,6 +501,20 @@ describe('random BGP neighbors on a device that refuses a neighbor it does not h
 	});
 });
 
+describe('the undo commands', () => {
+	it('carry their own notes and warnings', async () => {
+		const { handle } = await import('../src/lib/config/remediate-job');
+		const config = (state: string) => `router bgp 64496\n address-family ipv4 vrf vrf1\n  neighbor 192.168.1.4 remote-as 100${state}`;
+		// Activating is safe; undoing it is what may take the neighbor away.
+		const r = handle({ running: config(''), intended: config('\n  neighbor 192.168.1.4 activate'), platform: 'ios' });
+		if (r.kind !== 'done') throw new Error(r.message);
+		expect(r.fix.warnings).toEqual([]);
+		expect(r.undo.warnings).toHaveLength(1);
+		expect(r.undoLines.map((l) => l.text).join('\n')).toBe(r.undo.text);
+		expect(r.undoLines.at(-1)).toMatchObject({ text: '  no neighbor 192.168.1.4 activate', note: { level: 'warning' } });
+	});
+});
+
 describe('the samples', () => {
 	it('give the commands their comments describe', async () => {
 		const { REMEDIATION_SAMPLES } = await import('../src/lib/config/remediate-examples');

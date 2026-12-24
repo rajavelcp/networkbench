@@ -16,12 +16,16 @@ const months: { name: string; entries: Entry[] }[] = [
 				html: 'The <a href="/tools/diff/">config and text compare</a> tool understands <code>show</code> output from before and after a change. It lists the routes, BGP and OSPF neighbors and interfaces that were lost, added or changed, on IOS-XE and NX-OS, and does not count ages and uptimes. I wrote it from the output Cisco’s documents print and have not checked it on a device.',
 			},
 			{
+				date: '2026-12-25',
+				html: 'New tool: the <a href="/tools/link-check/">link config checker</a>. Paste the configurations of both ends of a link, IOS-XE, NX-OS or one of each, and it names the settings that do not fit: VLANs, port-channel, spanning tree, MTU, addresses, OSPF and BGP. Its rules come from Cisco’s documents and RFC 2328, and I have not checked them on a device.',
+			},
+			{
 				date: '2026-12-24',
 				html: 'The site’s <a href="https://github.com/rajavelcp/networkbench" rel="noopener">source code</a> is public on GitHub, with its tests, for anyone who wants to check how a tool works or what it does with your data.',
 			},
 			{
 				date: '2026-12-24',
-				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> warns when its commands include <code>no neighbor … activate</code>. Cisco’s command reference says that line also removes the neighbor’s other configuration, and shows it for a neighbor of a VRF. Its example is less clear for other neighbors, and I have not checked either on a device.',
+				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> warns when its commands include <code>no neighbor … activate</code>. Cisco’s command reference says that line also removes the neighbor’s other configuration, and shows it for a neighbor of a VRF. Its example is less clear for other neighbors, and I have not checked either on a device. The commands to undo a change now show their warnings too.',
 			},
 			{
 				date: '2026-12-24',
