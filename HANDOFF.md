@@ -57,3 +57,6 @@ D. ~~**CAA.**~~ Done 2026-12-21: `0 issue "letsencrypt.org"` added; Cloudflare a
 - BGP best-path explainer: parser readings still to confirm on a device; never commit show output.
 - Packet capture builder: the list of ethanalyzer commands to try on a Nexus.
 - Port reachability check: on hold until it is wanted.
+- `package.json` overrides three packages under svgo (css-select, css-what, domutils; 2026-12-24), as
+  svgo 4.1.0 asks for versions with known security problems. Drop that override when svgo itself
+  asks for css-select 7, css-what 8.1 and domutils 4.1.2 or later.
