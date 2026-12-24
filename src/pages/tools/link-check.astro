@@ -1,0 +1,449 @@
+---
+import Outcome from '../../components/Outcome.astro';
+import Tool from '../../layouts/Tool.astro';
+
+const ends = [
+	{ id: 'a', label: 'End A' },
+	{ id: 'b', label: 'End B' },
+];
+---
+
+<Tool
+	title="Link config checker"
+	tabTitle="Cisco link config checker: compare both ends"
+	description="Paste the configs of both ends of a link and see what does not match: VLANs, port-channel, MTU, addresses, OSPF and BGP. Cisco IOS-XE and NX-OS, or one of each."
+>
+	<p class="lead">
+		Paste the configurations of the two devices on a link. The tool compares the settings both ends
+		must agree on, from the trunk and the port-channel to the MTU, OSPF and BGP, and names the
+		lines that do not fit. One end can be IOS-XE and the other NX-OS.
+	</p>
+
+	<div class="form breakout">
+		<div class="side-head">
+			<span class="actions">
+				<span>
+					<button class="link-btn" type="button" data-sample="simple">Simple example</button>
+					<button class="link-btn" type="button" data-sample="complex">Complex example</button>
+				</span>
+				<span>
+					<button class="link-btn" type="button" id="swap">Swap ends</button>
+					<button class="link-btn" type="button" id="clear">Clear</button>
+					<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
+				</span>
+			</span>
+		</div>
+		<div class="pair">
+			{
+				ends.map(({ id, label }) => (
+					<div class="end">
+						<div class="field">
+							<span class="side-head">
+								<label for={`config-${id}`}>{label}</label>
+								<button class="link-btn" type="button" data-open={id} aria-label={`Open a file for ${label}`}>Open a file</button>
+							</span>
+							<textarea id={`config-${id}`} rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste show running-config, or drop a file here" />
+						</div>
+						<div class="fields">
+							<label class="field port">
+								<span>Interface<span class="sr-only"> of {label}</span></span>
+								<select id={`port-${id}`} disabled>
+									<option value="">Paste a configuration first</option>
+								</select>
+							</label>
+							<label class="field">
+								<span>Platform<span class="sr-only"> of {label}</span></span>
+								<select id={`platform-${id}`}>
+									<option value="auto">Detect</option>
+									<option value="ios">Cisco IOS-XE</option>
+									<option value="nxos">Cisco NX-OS</option>
+								</select>
+							</label>
+						</div>
+						<p class="hint" id={`detected-${id}`} />
+					</div>
+				))
+			}
+		</div>
+		<input type="file" id="file" hidden accept=".txt,.cfg,.conf,.log,text/*" />
+		<Outcome />
+	</div>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>What it compares, and what the results mean</summary>
+		<div class="ref-body">
+			<h2>Results</h2>
+			<p>
+				<strong>Mismatch</strong>: the two ends do not work together on this setting.
+				<strong>Check</strong>: the link can work, but part of it does not, or it may not be what you
+				meant. <strong>Cannot tell</strong>: the pastes do not hold what decides it, or Cisco’s
+				documents do not say. <strong>Fits</strong>: the two ends agree. A value with “(default)” has
+				no line in the paste, so the tool uses the platform’s default.
+			</p>
+			<h2>What to paste</h2>
+			<p>
+				The whole running-config of both devices gives the most. The interface sections alone are
+				enough for the port and its VLANs, but the MTU of a Catalyst (<code>system mtu</code>), OSPF and
+				BGP are set elsewhere in the configuration. If the port is in a port-channel, paste the
+				port-channel interface too.
+			</p>
+			<h2>Which interfaces</h2>
+			<p>
+				The tool offers a pair when the two share a subnet, when their descriptions name each other, or
+				when each paste has only one. Otherwise choose the interface at each end. Choose a member to
+				compare one cable, or the port-channel to compare the whole bundle.
+			</p>
+			<h2>What it compares</h2>
+			<p>
+				<strong>Port</strong>: shutdown, speed, duplex and FEC. <strong>Port-channel</strong>: the LACP,
+				PAgP or “on” mode, the number of members, and members set unlike their port-channel.
+				<strong>VLANs</strong>: access or trunk, with what a port in a dynamic mode becomes, the access,
+				native and allowed VLANs, and the tags of a router’s subinterfaces.
+				<strong>Spanning tree</strong>: Bridge Assurance, edge ports, BPDU Guard and BPDU filter.
+				<strong>MTU</strong>: of the port, and of IPv4 and IPv6 packets.
+			</p>
+			<p>
+				<strong>Addresses</strong>: IPv4 and IPv6 subnets, on the port, on subinterfaces and on the VLAN
+				interfaces of every VLAN that passes. <strong>OSPF</strong> and <strong>OSPFv3</strong>: area and
+				its type, timers, network type, passive interfaces, MTU, authentication and router IDs.
+				<strong>BGP</strong>: sessions between any two addresses of the devices, loopbacks too, with their AS
+				numbers, source addresses, TTL, passwords and address families.
+			</p>
+			<p>
+				Passwords and keys are compared where both are plain text or type 7, and never shown. Two that
+				are encrypted for their own device cannot be compared.
+			</p>
+			<h2>What it does not compare</h2>
+			<p>
+				Spanning-tree modes and priorities, HSRP and VRRP, EIGRP, IS-IS, BFD, UDLD, MACsec, QoS, tunnels,
+				private VLANs and VXLAN are not compared. Other lines on the interfaces are listed under the
+				result. A setting that reaches a port through an interface template or a port profile is not
+				read. The tool reads configurations only, so it knows nothing of the cable, the optics or the
+				state of the devices. Its rules come from Cisco’s documents and have not been checked on a device.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		Both configurations are read in your browser, in a separate worker. They are not sent anywhere,
+		kept on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { tooLarge } from '../../lib/config-box';
+	import { receiveConfig } from '../../lib/config-share';
+	import { debounce } from '../../lib/debounce';
+	import { $, make, onDrop, onPick, params, setParams } from '../../lib/dom';
+	import { countsText, pluralCount } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
+	import { linkChecker } from '../../lib/link/client';
+	import { LINK_SAMPLES } from '../../lib/link/examples';
+	import type { EndReport } from '../../lib/link/report';
+	import { count } from '../../lib/link/words';
+	import { outcomeLine } from '../../lib/outcome';
+	import { type PlatformChoice, detectedText } from '../../lib/platform';
+	import { resultOf } from '../../lib/worker-client';
+	import { comparedSection, problemsSection, restSection, summary } from '../../ui/link/result';
+
+	const end = (id: 'a' | 'b') => ({
+		config: $<HTMLTextAreaElement>(`#config-${id}`),
+		port: $<HTMLSelectElement>(`#port-${id}`),
+		platform: $<HTMLSelectElement>(`#platform-${id}`),
+		detected: $(`#detected-${id}`),
+	});
+	const [a, b] = [end('a'), end('b')];
+	const both = [a, b];
+	const results = $('#results');
+	const picker = $<HTMLInputElement>('#file');
+	const outcome = outcomeLine('#results');
+	const job = linkChecker();
+	const updateLater = debounce(update, 300);
+	// The box the file picker fills: the one whose Open button was used.
+	let target = a;
+	// Whether the visitor chose the interfaces, rather than taking the pair the tool offers.
+	let chosen = false;
+
+	const NO_PORTS = 'Paste a configuration first';
+
+	function fillPorts(e: typeof a, report: EndReport | null) {
+		const list = report?.ports ?? [];
+		const first = report ? (list.length ? 'Choose the interface' : 'No port in this paste') : NO_PORTS;
+		e.port.replaceChildren(new Option(first, ''), ...list.map((p) => new Option(p.label, p.id)));
+		e.port.value = report?.port ?? '';
+		e.port.disabled = !list.length;
+		e.detected.textContent = report ? detectedText(e.platform.value, report.platform, { sure: report.sure }) : '';
+	}
+
+	const fail = (message: string) => {
+		for (const e of both) e.detected.textContent = '';
+		results.replaceChildren(make('p', 'note bad', message));
+		outcome.say('Not compared.');
+	};
+
+	async function update() {
+		if (!both.every((e) => e.config.value.trim())) {
+			for (const e of both) fillPorts(e, null);
+			results.replaceChildren(both.some((e) => e.config.value.trim()) ? make('p', 'muted', 'Paste both ends to compare them.') : '');
+			outcome.say('');
+			return;
+		}
+		const answer = await job.run({
+			a: a.config.value,
+			b: b.config.value,
+			platformA: a.platform.value as PlatformChoice,
+			platformB: b.platform.value as PlatformChoice,
+			portA: chosen ? a.port.value : '',
+			portB: chosen ? b.port.value : '',
+		});
+		const result = resultOf(answer, 'compared', { timeout: 'The comparison took too long and was stopped.', failed: 'The comparison failed.' });
+		if (result === undefined) return;
+		if (typeof result === 'string') return fail(result);
+		fillPorts(a, result.a);
+		fillPorts(b, result.b);
+		if (!result.comparison) {
+			const empty = [result.a, result.b].find((e) => !e.ports.length);
+			results.replaceChildren(
+				make('p', 'note', empty ? `No Ethernet or port-channel interface was found for ${empty.name}. Paste its lines from “interface …” on.` : 'Nothing in the pastes says which interfaces are connected. Choose the interface at each end above.'),
+			);
+			outcome.say(empty ? 'No interface to compare.' : 'Choose the interface at each end.');
+			return;
+		}
+		const { sections } = result.comparison;
+		const [nameA, nameB] = [result.a.name, result.b.name];
+		const link = make('p', 'link-line', make('b', '', nameA), ' ', make('code', '', result.a.portName), ' to ', make('b', '', nameB), ' ', make('code', '', result.b.portName));
+		if (result.found) link.append(make('span', 'muted', `. Taken as the link because ${result.found}${result.found.startsWith('each') ? ' port or port-channel' : ''}; choose others above if it is not.`));
+		results.replaceChildren(link, make('div', 'summary', summary(sections)), problemsSection(sections, nameA, nameB), comparedSection(sections, nameA, nameB), restSection(result.comparison, nameA, nameB));
+		outcome.say(
+			`${pluralCount(count(sections), 'setting')} compared. ${countsText([
+				['Mismatches', count(sections, 'fault')],
+				['To check', count(sections, 'warning')],
+				['Cannot tell', count(sections, 'unknown')],
+			])}`,
+		);
+	}
+
+	// --- Input
+
+	const isSample = () => LINK_SAMPLES.some((s) => s.a === a.config.value && s.b === b.config.value);
+	const kept = keepText({
+		fields: [a.config, b.config, a.platform, b.platform],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => both.some((e) => e.config.value.trim()) && !isSample(),
+		restored: () => {
+			chosen = false;
+			setParams({ example: '' });
+			update();
+		},
+	});
+
+	// Fills both boxes, and names the sample in the address, or none for the visitor's own text.
+	function replace(textA: string, textB: string, example = '') {
+		a.config.value = textA;
+		b.config.value = textB;
+		chosen = false;
+		setParams({ example });
+		update();
+	}
+
+	function loadSample(id: string) {
+		const sample = LINK_SAMPLES.find((s) => s.id === id);
+		if (!sample) return;
+		kept.save();
+		for (const e of both) e.platform.value = 'auto';
+		replace(sample.a, sample.b, sample.id);
+	}
+
+	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-sample]')) {
+		button.addEventListener('click', () => {
+			outcome.expect();
+			loadSample(button.dataset.sample!);
+		});
+	}
+	$('#swap').addEventListener('click', () => {
+		kept.edited();
+		[a.platform.value, b.platform.value] = [b.platform.value, a.platform.value];
+		replace(b.config.value, a.config.value);
+	});
+	$('#clear').addEventListener('click', () => {
+		kept.save(CLEARED);
+		replace('', '');
+		a.config.focus();
+	});
+	const loadFile = async (e: typeof a, file: File) => {
+		const problem = tooLarge(file);
+		if (problem) return fail(problem);
+		const text = await file.text();
+		if (e.config.value.trim()) kept.save();
+		else kept.edited();
+		outcome.expect();
+		e.config.value = text;
+		chosen = false;
+		setParams({ example: '' });
+		update();
+	};
+	for (const button of document.querySelectorAll<HTMLButtonElement>('[data-open]')) {
+		button.addEventListener('click', () => {
+			target = button.dataset.open === 'b' ? b : a;
+			picker.click();
+		});
+	}
+	onPick(picker, (file) => loadFile(target, file));
+	for (const e of both) {
+		onDrop(e.config, (file) => loadFile(e, file));
+		e.config.addEventListener('input', () => {
+			// The address names the sample only while it is unchanged; pasted text never goes there.
+			kept.edited();
+			if (!isSample()) setParams({ example: '' });
+			updateLater();
+		});
+		e.platform.addEventListener('change', update);
+		e.port.addEventListener('change', () => {
+			chosen = both.some((x) => x.port.value);
+			update();
+		});
+	}
+
+	receiveConfig((config) => {
+		a.config.value = config.text;
+		a.platform.value = config.platform;
+		update();
+		b.config.focus();
+	});
+
+	const linked = params().get('example');
+	if (linked) loadSample(linked);
+</script>
+
+<style>
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 1rem;
+	}
+	.end {
+		min-width: 0;
+	}
+	.end .fields {
+		margin-top: 0.8rem;
+	}
+	.end .port {
+		flex: 1 1 14rem;
+		min-width: 0;
+	}
+	.end .port select {
+		width: 100%;
+	}
+	.end .hint {
+		min-height: 1.4rem;
+		margin: 0.4rem 0 0;
+	}
+	textarea {
+		min-height: 18rem;
+		white-space: pre;
+		overflow: auto;
+	}
+	textarea.drop {
+		border-color: var(--accent);
+		outline: 1px solid var(--accent);
+	}
+	.results :global(.link-line) {
+		max-width: none;
+		margin: 0 0 1rem;
+	}
+	.results :global(code) {
+		font-size: 0.86rem;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.block) {
+		margin-top: 2rem;
+	}
+	.results :global(.block h2) {
+		margin: 0 0 0.8rem;
+		font-size: 1.05rem;
+	}
+	.results :global(.found) {
+		margin: 0;
+		padding: 0;
+		border-top: 1px solid var(--rule);
+		list-style: none;
+	}
+	.results :global(.found li) {
+		padding: 0.8rem 0;
+		border-bottom: 1px solid var(--rule);
+	}
+	.results :global(.found h3) {
+		margin: 0 0 0.35rem;
+		font-size: 0.95rem;
+		font-weight: 600;
+	}
+	.results :global(.found p) {
+		margin: 0.35rem 0 0;
+		font-size: 0.92rem;
+	}
+	.results :global(.ends) {
+		display: grid;
+		grid-template-columns: fit-content(14rem) minmax(0, 1fr);
+		gap: 0.1rem 1rem;
+		margin: 0;
+		font-size: 0.88rem;
+	}
+	.results :global(.ends dt) {
+		color: var(--muted);
+		overflow-wrap: anywhere;
+	}
+	.results :global(.ends dd) {
+		margin: 0;
+	}
+	.results :global(.at) {
+		color: var(--faint);
+		font-size: 0.8rem;
+	}
+	.results :global(.compared th.part) {
+		padding: 1.1rem 0 0.4rem;
+		color: var(--text);
+		font-size: 0.88rem;
+		font-weight: 600;
+		white-space: normal;
+	}
+	.results :global(.compared td.setting) {
+		width: 22%;
+	}
+	.results :global(.compared td.value) {
+		width: 27%;
+	}
+	.results :global(.compared .why) {
+		display: block;
+		margin-top: 0.25rem;
+		color: var(--muted);
+		font-size: 0.82rem;
+	}
+	.results :global(.block h3) {
+		margin: 0.8rem 0 0.3rem;
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+	.results :global(.unread) {
+		margin: 0;
+		padding-left: 1.1rem;
+		font-size: 0.88rem;
+	}
+
+	@media (max-width: 700px) {
+		.pair {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		textarea {
+			min-height: 12rem;
+		}
+	}
+	@media (max-width: 560px) {
+		.results :global(.compared th.part) {
+			display: block;
+			border: none;
+		}
+	}
+</style>
