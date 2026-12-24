@@ -13,6 +13,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-25',
+				html: 'New tool: the <a href="/tools/config-sanitizer/">config sanitizer</a>. It removes passwords and keys from a Cisco IOS-XE or NX-OS configuration and replaces its names, addresses and AS numbers the same way on every line, so you can share it. Any word it does not know is replaced and listed for you to check. It cannot promise that nothing is left, so read the output before you send it. I have not checked it on a device.',
+			},
+			{
+				date: '2026-12-25',
 				html: 'New tool: the <a href="/tools/link-check/">link config checker</a>. Paste the configurations of both ends of a link, IOS-XE, NX-OS or one of each, and it names the settings that do not fit: VLANs, port-channel, spanning tree, MTU, addresses, OSPF and BGP. Its rules come from Cisco’s documents and RFC 2328, and I have not checked them on a device.',
 			},
 			{

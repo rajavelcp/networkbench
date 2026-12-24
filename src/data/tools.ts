@@ -157,6 +157,16 @@ export const toolGroups: ToolGroup[] = [
 				keywords: 'link check checker two ends both ends mismatch compare interface port trunk native vlan allowed vlan access vlan port-channel portchannel etherchannel lacp pagp vpc mtu jumbo speed duplex fec spanning-tree stp bridge assurance bpdu guard dtp ospf ospfv3 neighbor adjacency exstart hello dead area bgp session peer remote-as password subnet mask subinterface svi cisco ios ios-xe nx-os nexus catalyst running-config show run ipv4 ipv6',
 			},
 			{
+				href: '/tools/config-sanitizer/',
+				icon: 'sanitizer',
+				title: 'Config sanitizer',
+				text: 'Remove passwords and keys from a Cisco IOS-XE or NX-OS configuration and replace its names and addresses before you share it. Lists what you should check yourself.',
+				short: 'Takes secrets and names out before you share',
+				takes: 'running-config',
+				source: 'Follows Cisco’s IOS-XE and NX-OS guides for the usual places of a secret, and RFC 9637 for IPv6.',
+				keywords: 'sanitize sanitise sanitizer anonymize anonymise redact scrub mask clean hide remove password secret key community snmp type 7 tacacs radius hostname username ip address public as number share forum tac support case ticket privacy show run running-config config cisco ios ios-xe nx-os nexus ipv4 ipv6',
+			},
+			{
 				href: '/tools/automation-playground/',
 				icon: 'automation',
 				title: 'Network automation playground',

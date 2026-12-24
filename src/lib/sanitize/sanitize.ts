@@ -1,0 +1,627 @@
+// Hides the passwords, keys, names and addresses of a Cisco IOS-XE or NX-OS configuration, so that it
+// can be shared, and keeps it readable: the same name or address gets the same replacement on every
+// line (addresses.ts keeps subnets together).
+//
+// A missed secret is the worst fault here, so the tool does not only look for the lines known to hold
+// one. It works from what may stay: a command word it knows (vocabulary.ts), a number, a mask, an
+// interface name. Everything else is replaced, and what no rule accounts for is listed for the visitor
+// to check. What can still get through is a number, or a secret that is itself a command word, in a
+// command no rule knows; the page says so, and never calls the output safe.
+import { type Kind, namesIn } from '../config/references';
+import { parseTree } from '../config/tree';
+import { parseAddress } from '../ip';
+import { otherVendor } from '../vendor';
+import { AddressMap, isMask, maskLength } from './addresses';
+import { KEY_WORDS, LAST_RESORT, NO_SECRET, SECRET_RULES, SECTION_KEY } from './secrets';
+import { VOCABULARY } from './vocabulary';
+
+export const REMOVED = '<removed>';
+
+export interface Options {
+	// Names of objects, users and devices.
+	names: boolean;
+	// IP and MAC addresses and public AS numbers.
+	addresses: boolean;
+	// Descriptions and remarks.
+	text: boolean;
+	// Words the visitor chose to keep, and words of their own to hide wherever they appear.
+	keep: string[];
+	hide: string[];
+}
+
+export type Change = 'secret' | 'name' | 'address' | 'text' | 'word';
+
+// A piece of an output line, and what it replaced when it is not as pasted.
+export type Piece = [text: string, change?: Change];
+
+export interface OutputLine {
+	// The number of the line in the paste.
+	line: number;
+	pieces: Piece[];
+}
+
+export type CheckKind = 'secret' | 'word' | 'left' | 'kept' | 'block';
+
+// Something the visitor should look at.
+export interface Check {
+	kind: CheckKind;
+	lines: number[];
+	message: string;
+	// For a word that was replaced because it is not a command word, or that the visitor kept.
+	word?: string;
+	alias?: string;
+}
+
+export interface Sanitized {
+	lines: OutputLine[];
+	counts: { secrets: number; names: number; addresses: number; texts: number; words: number };
+	checks: Check[];
+}
+
+// --- Names
+
+const KIND_ALIAS: Partial<Record<Kind, string>> = {
+	acl4: 'ACL',
+	acl6: 'ACL',
+	prefix4: 'PFX',
+	prefix6: 'PFX',
+	'route-map': 'RMAP',
+	'as-path': 'ASPATH',
+	'community-list': 'COMM',
+	'object-group': 'OBJ',
+	'class-map': 'CLASS',
+	'policy-map': 'POLICY',
+	vrf: 'VRF',
+	'key-chain': 'KEYS',
+	ospf: 'PROC',
+	'peer-group': 'PEERS',
+	'peer-template': 'PEERS',
+	'peer-session': 'PEERS',
+	'peer-policy': 'PEERS',
+};
+
+// Names that come with the device, not from its owner.
+const BUILT_IN = /^(default|management|class-default|Mgmt-vrf|Mgmt-intf|global|mgmt|copp-system-[\w-]+|system-cpp-[\w-]+|[A-Z_0-9]+_(INTERFACE_TEMPLATE|AUTO_SMARTPORT)|network-(admin|operator)|vdc-(admin|operator)|priv-\d+|radius|tacacs\+|ldap|any|all|none|in|out|autoconf|kod|multi-area|route-map|advertise-vpn|allow-vpn|Cisco-IOS-XE-[\w-]+)$/;
+
+// Other places where a name is, by the command around it. Most would be replaced anyway, being no
+// command word; here the name is hidden when it is one too, and gets a telling replacement.
+const NAME_RULES: [RegExp, string][] = [
+	[/^(?:hostname|switchname)\s+(?<n>\S+)/di, 'device'],
+	[/^vdc\s+(?<n>\S+)/di, 'device'],
+	[/^username\s+(?<n>\S+)/di, 'user'],
+	[/^(?:test|automate-tester)\s+username\s+(?<n>\S+)/di, 'user'],
+	[/\bsent-username\s+(?<n>\S+)/di, 'user'],
+	[/^ip\s+(?:ftp|http\s+client|ssh)\s+username\s+(?<n>\S+)/di, 'user'],
+	[/^snmp-server\s+user\s+(?<n>\S+)/di, 'user'],
+	[/^snmp-server\s+(?:group|user\s+\S+)\s+(?!auth\b|priv\b|enforcePriv\b|use-ipv)(?<n>\S+)/di, 'group'],
+	[/^snmp-server\s+view\s+(?<n>\S+)/di, 'view'],
+	[/^snmp-server\s+community\s.*\sview\s+(?<n>\S+)/di, 'view'],
+	[/^router\s+(?:eigrp|isis|lisp|ospf)\s+(?!\d+$)(?<n>\S+)/di, 'PROC'],
+	[/^(?:ip|ipv6)\s+router\s+(?:eigrp|isis)\s+(?!\d+$)(?<n>\S+)/di, 'PROC'],
+	[/^vtp\s+domain\s+(?<n>\S+)/di, 'domain'],
+	[/^(?:ip\s+)?domain[\s-]+(?:name|list)\s+(?:vrf\s+\S+\s+)?(?<n>\S+)$/di, 'domain'],
+	[/^domain\s+(?!\d+$)(?<n>\S+)$/di, 'domain'],
+	[/^ip\s+host\s+(?:vrf\s+\S+\s+)?(?<n>\S+)/di, 'host'],
+	[/^crypto\s+pki\s+(?:trustpoint|certificate\s+chain)\s+(?<n>\S+)/di, 'TRUST'],
+	[/^ip\s+(?:nat|local|dhcp)\s+pool\s+(?<n>\S+)/di, 'POOL'],
+	[/^zone\s+security\s+(?<n>\S+)/di, 'ZONE'],
+	[/^zone-member\s+security\s+(?<n>\S+)/di, 'ZONE'],
+	[/^role\s+name\s+(?!network-|vdc-)(?<n>\S+)/di, 'role'],
+	[/^event\s+manager\s+applet\s+(?<n>\S+)/di, 'APPLET'],
+	[/^wlan\s+(?<n>\S+)\s+\d+/di, 'WLAN'],
+	[/^wlan\s+\S+\s+\d+\s+(?<n>\S+)/di, 'SSID'],
+	[/^ssid\s+(?<n>\S+)/di, 'SSID'],
+	[/^name\s+(?<n>\S+)$/di, 'NAME'],
+	[/^standby\s+(?:\d+\s+)?name\s+(?<n>\S+)/di, 'NAME'],
+];
+
+// Free text to the end of the line.
+const DESCRIPTION = /^(?:(?:\d+\s+|sequence\s+\d+\s+|(?:ip\s+|ipv6\s+)?(?:access-list|prefix-list)\s+\S+\s+(?:seq\s+\d+\s+)?)?(?:remark|description)|neighbor\s+\S+\s+description)\s+(?<s>\S.*)$/di;
+// Text about the owner, hidden even when descriptions are kept.
+const OWNER = /^(?:snmp-server\s+(?:contact|location|chassis-id)|contact|location|(?:street-?address|email-contact|phone-contact|phone-number|contact-(?:name|email-addr)|contact-email-addr|customer-id|contract-id|site-id|sender\s+from|subject-name|fqdn|email|distribution-list)|name(?=\s+\S+\s+\S))\s+(?<s>\S.*)$/di;
+
+// --- Words
+
+const INTERFACE =
+	/^(?:FastEthernet|GigabitEthernet|TwoGigabitEthernet|FiveGigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|TwentyFiveGigabitEthernet|FortyGigabitEthernet|FiftyGigE|HundredGigE|TwoHundredGigE|FourHundredGigE|AppGigabitEthernet|Ethernet|Embedded-Service-Engine|Loopback|Vlan|Tunnel|Port-channel|Serial|Cellular|Dialer|Multilink|Virtual-Template|VirtualPortGroup|Virtual-Access|BDI|BVI|Bluetooth|Null|Async|ATM|pseudowire|nve|mgmt|sup-eth|cmp-mgmt|fc|vfc|san-port-channel|LISP|Overlay|vasileft|vasiright|wlan|Wlan-GigabitEthernet|capwap|Ac|Fa|Gi|Tw|Fi|Te|Twe|Fo|Hu|Eth|Et|Lo|Vl|Tu|Po|Se)(?:\d[\d/.:,-]*)?$/i;
+const ENCAPSULATION = /^dot1q$/i;
+// Numbers, versions, times, ranges: 10,20-30, 1/0/1, 17.9, 10.4(3), 00:05:00, 100m, -80.
+const NUMBER = /^[-+]?\d[\d.,/:()%-]*[kmgsx]?$/i;
+const HEX = /^0x[0-9a-f]{1,8}$/i;
+// An AS-path expression: digits and operators.
+const EXPRESSION = /^[\^$_.*+?()[\]\d|\\-]+$/;
+const PUNCTUATION = /^[^\p{L}\p{N}]+$/u;
+const MAC = /^(?:[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})$/i;
+const NET = /^(\d\d(?:\.[0-9a-f]{4}){0,6})\.([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\.00$/i;
+// A DHCP client identifier or another long identifier, which often holds a MAC address.
+const DOTTED_HEX = /^[0-9a-f]{2,4}(?:\.[0-9a-f]{4}){2,}(?:\.[0-9a-f]{1,4})?$/i;
+// Digests, keys and certificates.
+const LONG_HEX = /^(?:0x)?[0-9a-f]{16,}$/i;
+const HASH = /^\$\d+\$/;
+// Every address in a text, with its prefix length.
+const ADDRESS = /(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)|(?=[0-9a-f]*:[0-9a-f:]*:)[0-9a-f:]*(?:\d{1,3}(?:\.\d{1,3}){3})?(?![\w:]|\.\d))(?:\/(\d{1,3})(?!\d))?/gi;
+// An object identifier, not an address, though 1.3.6.1 would pass for one.
+const OID = /^\.?1\.3\.6\.1(\.|$)/;
+// Four numbers with zeros in front, which this site does not read as an address.
+const QUAD = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const HEX_LINE = /^[0-9a-f]{8}(?:\s+[0-9a-f]{2,8}){2,}$/i;
+// Models, as in "license udi pid C9300-48P".
+const MODEL = /^(?:C9\d{3}|C8\d{3}|C11\d{2}|WS-C\d{4}|N[3579]K-|ISR\d{4}|ASR-?\d{4}|CSR\d{4})[A-Z0-9/+-]{0,16}$/;
+// Image files named as Cisco names them, which say the release.
+const IMAGE = /^(?:bootflash:|flash:|\/)*(?:packages\.conf|(?:nxos|cat9k|c\d{3,4}|isr|asr|csr|ie3x|n\d000)[\w.()-]*\.(?:bin|pkg|conf))$/i;
+const KEPT_LINES = /^(?:Building configuration\.\.\.|Current configuration\s*:\s*\d+ bytes|!Command: show (?:running|startup)-config(?: all)?|end)$/i;
+
+const PRIVATE_AS = (n: number) => n === 0 || (n >= 64496 && n <= 65551) || n >= 4200000000 || n === 23456;
+const AS_POSITION = /^(?:router\s+bgp|.*\b(?:remote-as|local-as|redistribute\s+bgp|confederation\s+identifier|rmt-as))\s+(\d+(?:\.\d+)?)/di;
+const AS_LISTS = /\b(?:confederation\s+peers|(?:prepend|replace)(?!\s+last-as)|as-path\s+access-list\s+\S+(?:\s+seq\s+\d+)?\s+(?:permit|deny))\s+(\S.*)$/di;
+const COMMUNITY_LINE = /\b(?:\S*community\S*|route-target|rd|rt|soo|comm-list)\b/i;
+const PROMPT = /^([A-Za-z][\w.-]*)((?:\([\w-]+\))?[#>]\s*)(.*)$/;
+
+interface Token {
+	text: string;
+	at: number;
+	out?: string;
+	change?: Change;
+	// Not to be looked at again.
+	done?: boolean;
+}
+
+const tokensOf = (line: string): Token[] => [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], at: m.index }));
+
+const EDGES = /^([("'[{]*)(.*?)([)"'\]},;]*)$/;
+
+export class Sanitizer {
+	private addresses: AddressMap;
+	constructor(addresses = new AddressMap()) {
+		this.addresses = addresses;
+	}
+
+	run(source: string, options: Options): Sanitized {
+		// Characters nobody sees could hide a word from the rules.
+		const text = source.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, '').replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g, ' ');
+		const raw = text.split(/\r\n|\r|\n/);
+		const keep = new Set(options.keep);
+		const checks: Check[] = [];
+		const counts = { secrets: 0, names: 0, addresses: 0, texts: 0, words: 0 };
+		const secrets = new Map<string, number>();
+
+		// Names, by the lines that define or use them.
+		const aliases = new Map<string, string>();
+		const numberOf = new Map<string, number>();
+		const taken = new Set<string>(text.match(/[A-Za-z0-9]+-\d+/g));
+		const nextAlias = (prefix: string) => {
+			let alias: string;
+			do {
+				numberOf.set(prefix, (numberOf.get(prefix) ?? 0) + 1);
+				alias = `${prefix}-${numberOf.get(prefix)}`;
+			} while (taken.has(alias));
+			taken.add(alias);
+			return alias;
+		};
+		const byLetters = new Map<string, string>();
+		const bare = (word: string) => EDGES.exec(word)![2];
+		const name = (word: string, prefix: string) => {
+			if (!word || BUILT_IN.test(word)) return;
+			if (aliases.has(word)) return;
+			// A name that differs from another only in its capitals is a fault to keep visible: ACL-1 and acl-1.
+			const like = byLetters.get(word.toLowerCase());
+			const variant = like && [like.toLowerCase(), like.toUpperCase()].find((v) => !taken.has(v));
+			if (variant) taken.add(variant);
+			const alias = variant || nextAlias(prefix);
+			aliases.set(word, alias);
+			if (!like) byLetters.set(word.toLowerCase(), alias);
+		};
+		const namedAt = new Map<number, Set<string>>();
+		const addName = (line: number, word: string, prefix: string) => {
+			name(word, prefix);
+			if (aliases.has(word)) namedAt.set(line, (namedAt.get(line) ?? new Set()).add(word));
+		};
+		raw.forEach((line, i) => {
+			const prompt = PROMPT.exec(line.trim());
+			if (prompt) addName(i, prompt[1], 'device');
+			const command = prompt ? prompt[3] : line.trim().replace(/^no\s+/i, '');
+			for (const [pattern, prefix] of NAME_RULES) {
+				const found = pattern.exec(command)?.groups?.n;
+				if (found) addName(i, bare(found), prefix);
+			}
+		});
+		for (const { kind, name: word, line } of namesIn(parseTree(text))) if (!parseAddress(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+
+		if (options.addresses) {
+			const found: string[] = [];
+			for (const line of raw) for (const m of line.matchAll(ADDRESS)) if (!isMask(m[0])) found.push(m[0].split('/')[0]);
+			if (this.addresses.prepare(found)) checks.push({ kind: 'block', lines: [], message: 'There are addresses from so many public blocks that public prefixes shorter than /16 may no longer cover the addresses they covered.' });
+		}
+
+		// AS numbers: a public one names its owner. Each gets one from the ranges for documentation.
+		const asNumbers = new Map<string, string>();
+		const numbers = new Set(text.match(/\d+/g));
+		let nextAs = 64496;
+		const asn = (n: string) => {
+			const value = n.includes('.') ? Number(n.split('.')[0]) * 65536 + Number(n.split('.')[1]) : Number(n);
+			if (!options.addresses || PRIVATE_AS(value)) return n;
+			if (!asNumbers.has(n)) {
+				while (numbers.has(String(nextAs))) nextAs++;
+				if (nextAs === 64512) nextAs = 65536;
+				asNumbers.set(n, String(nextAs++));
+			}
+			return asNumbers.get(n)!;
+		};
+		// IS-IS system IDs, which are often made from an address or a MAC address.
+		const systems = new Map<string, string>();
+		const system = (id: string) => {
+			if (!systems.has(id)) systems.set(id, (systems.size + 1).toString(16).padStart(12, '0').replace(/(.{4})(?=.)/g, '$1.'));
+			return systems.get(id)!;
+		};
+		const macs = new Map<string, string>();
+		const mac = (value: string) => {
+			const digits = value.toLowerCase().replace(/[^0-9a-f]/g, '');
+			// Group addresses, and those of HSRP and VRRP, are the protocol's.
+			if (Number.parseInt(digits[1], 16) & 1 || /^(0*f*|f*0*)$/.test(digits) || /^(00000c07ac|00000c9ff|00005e000|0+$)/.test(digits)) return value;
+			if (!macs.has(digits)) macs.set(digits, `0200${(macs.size + 1).toString(16).padStart(8, '0')}`);
+			const out = macs.get(digits)!;
+			return value.includes('.') ? out.replace(/(.{4})(?=.)/g, '$1.') : out.replace(/(.{2})(?=.)/g, value.includes(':') ? '$1:' : '$1-');
+		};
+
+		const unknown = new Map<string, { alias: string; lines: Set<number> }>();
+		const kept = new Map<string, Set<number>>();
+		const out: OutputLine[] = [];
+		const secret = (value: string, line: number) => {
+			counts.secrets++;
+			for (const part of value.split(/\s+/)) if (bare(part) && !secrets.has(bare(part))) secrets.set(bare(part), line);
+		};
+
+		const mapAddresses = (word: string, next?: string) =>
+			word.replace(ADDRESS, (whole, length?: string) => {
+				const address = length === undefined ? whole : whole.slice(0, whole.lastIndexOf('/'));
+				if (!parseAddress(address) || isMask(address)) return whole;
+				const mask = length === undefined && next ? maskLength(next) : null;
+				const to = this.addresses.map(address, length !== undefined ? Number(length) : (mask ?? undefined));
+				return length === undefined ? to : `${to}/${length}`;
+			});
+
+		// One word that no rule has accounted for.
+		const readWord = (token: Token, i: number, tokens: Token[], line: number, freeText: boolean) => {
+			const [, head, word, tail] = EDGES.exec(token.text)!;
+			const put = (to: string, change: Change) => {
+				if (to === word) return;
+				token.out = head + to + tail;
+				token.change = change;
+				if (change === 'address') counts.addresses++;
+				if (change === 'name') counts.names++;
+			};
+			if (!word || word === REMOVED) return;
+			// A name that is also a command word, or a number, is only a name where a rule found one.
+			const common = VOCABULARY.has(word) || NUMBER.test(word);
+			if (aliases.has(word) && (!common || namedAt.get(line)?.has(word))) {
+				if (!options.names) return;
+				if (!common || lastOf(tokens, word) === i) return put(aliases.get(word)!, 'name');
+			}
+			if (keep.has(word)) {
+				kept.set(word, (kept.get(word) ?? new Set()).add(line));
+				return;
+			}
+			const scheme = /^([a-z][a-z0-9+.-]*:\/\/)(.+)$/i.exec(word);
+			if (scheme) {
+				secret(scheme[2], line);
+				return put(`${scheme[1]}${REMOVED}`, 'secret');
+			}
+			if (LONG_HEX.test(word) || HASH.test(word)) {
+				secret(word, line);
+				return put(REMOVED, 'secret');
+			}
+			if (options.addresses) {
+				if (MAC.test(word)) return put(mac(word), 'address');
+				const net = NET.exec(word);
+				if (net) return put(`${net[1]}.${system(net[2].toLowerCase())}.00`, 'address');
+			} else if (MAC.test(word) || NET.test(word)) return;
+			// "network 10.1.0.0 mask 255.255.0.0"
+			const next = tokens[/^(?:net)?mask$/i.test(tokens[i + 1]?.text) ? i + 2 : i + 1]?.text;
+			const mapped = OID.test(word) ? word : mapAddresses(word, next);
+			const rest = OID.test(word) ? '' : word.replaceAll('\\', '').replace(ADDRESS, (whole) => (parseAddress(whole.split('/')[0]) ? ' ' : whole));
+			// Addresses with nothing but numbers around them: a prefix, a range, a port.
+			if (rest.includes(' ') && !/[a-z]/i.test(rest)) {
+				if (!options.addresses || rest === ' ' && isMask(word)) return;
+				if (!word.includes('\\')) return put(mapped, 'address');
+			} else if ((NUMBER.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) || HEX.test(word) || PUNCTUATION.test(word) || EXPRESSION.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) return;
+			if (VOCABULARY.has(word) || (i === 0 && VOCABULARY.has(word.toLowerCase())) || INTERFACE.test(word) || ENCAPSULATION.test(word) || BUILT_IN.test(word) || IMAGE.test(word) || MODEL.test(word)) return;
+			// "10,Vlan20" and other lists of what may stay.
+			if (/^[\w./-]+(,[\w./-]+)+$/.test(word) && word.split(',').every((part) => NUMBER.test(part) || INTERFACE.test(part) || VOCABULARY.has(part))) return;
+			if (freeText && !options.text) return;
+			if (!unknown.has(word)) unknown.set(word, { alias: nextAlias('word'), lines: new Set() });
+			unknown.get(word)!.lines.add(line);
+			counts.words++;
+			put(unknown.get(word)!.alias, 'word');
+		};
+
+		// Marks what a rule found, whole words at a time.
+		const hide = (tokens: Token[], from: number, to: number, change: Change) => {
+			let first: Token | null = null;
+			let last: Token | null = null;
+			for (const token of tokens) {
+				if (token.at + token.text.length <= from || token.at >= to || token.done) continue;
+				const lead = token.at < from ? token.text.slice(0, from - token.at) : '';
+				token.out = first ? '' : lead + REMOVED;
+				token.change = change;
+				token.done = true;
+				first ??= token;
+				last = token;
+			}
+			// The quote that closes a command written in quotes stays.
+			if (first && last!.text.endsWith('"') && !first.text.slice(Math.max(0, from - first.at)).startsWith('"')) first.out += '"';
+			return !!first;
+		};
+
+		const write = (line: number, indent: string, body: string, tokens: Token[]) => {
+			const pieces: Piece[] = indent ? [[indent]] : [];
+			let at = 0;
+			const plain = (s: string) => {
+				if (!s) return;
+				const last = pieces.at(-1);
+				if (last && !last[1]) last[0] += s;
+				else pieces.push([s]);
+			};
+			for (const token of tokens) {
+				if (token.out !== '') plain(body.slice(at, token.at));
+				if (token.out === undefined) plain(token.text);
+				else if (token.out) pieces.push([token.out, token.change]);
+				at = token.at + token.text.length;
+			}
+			out.push({ line: line + 1, pieces });
+		};
+		const whole = (line: number, words: string, change: Change = 'text') => out.push({ line: line + 1, pieces: [[words, change]] });
+
+		// The section a line is in, for "key", which is a secret or a number by it.
+		let inKeyChain = false;
+		for (let i = 0; i < raw.length; i++) {
+			const rawLine = raw[i].replace(/\s+$/, '');
+			const indent = /^\s*/.exec(rawLine)![0];
+			const trimmed = rawLine.trim();
+			if (!trimmed || /^[!#\s]+$/.test(trimmed) || KEPT_LINES.test(trimmed)) {
+				out.push({ line: i + 1, pieces: rawLine ? [[rawLine]] : [] });
+				continue;
+			}
+
+			// Blocks: a banner, a certificate, a public key.
+			const banner = /^(banner\s+(?!\^C)\S+\s+|banner\s+(?=\^C)|aaa\s+authentication\s+(?:banner|fail-message)\s+|menu\s+\S+\s+title\s+)(\^C|\S)(.*)$/i.exec(trimmed);
+			if (banner) {
+				const [, start, mark, rest] = banner;
+				let last = i;
+				if (!rest.includes(mark)) {
+					last = raw.findIndex((l, n) => n > i && l.includes(mark));
+					if (last < 0) {
+						last = i;
+						checks.push({ kind: 'block', lines: [i + 1], message: 'The end of this banner was not found, so the lines after it were read as commands.' });
+					}
+				}
+				counts.texts++;
+				out.push({ line: i + 1, pieces: [[`${indent}${start}${mark}`], [REMOVED, 'text'], [mark]] });
+				i = last;
+				continue;
+			}
+			if (/-----BEGIN /.test(trimmed)) {
+				const last = raw.findIndex((l, n) => n >= i && /-----END /.test(l));
+				if (last < 0) checks.push({ kind: 'block', lines: [i + 1], message: 'The end of this certificate or key was not found, so the lines after it were read as commands.' });
+				counts.secrets++;
+				whole(i, REMOVED, 'secret');
+				if (last >= 0) i = last;
+				continue;
+			}
+			if (/^[!#]/.test(trimmed)) {
+				counts.texts++;
+				out.push({ line: i + 1, pieces: [[`${indent}${trimmed[0]} `], [REMOVED, 'text']] });
+				continue;
+			}
+
+			if (HEX_LINE.test(trimmed)) {
+				counts.secrets++;
+				whole(i, indent + REMOVED, 'secret');
+				continue;
+			}
+
+			const prompt = PROMPT.exec(trimmed);
+			const lead = prompt ? prompt[1] + prompt[2] : (/^(?:no|default)\s+(?=\S)/i.exec(trimmed)?.[0] ?? '');
+			const command = trimmed.slice(lead.length);
+			const tokens = tokensOf(trimmed);
+			if (prompt && aliases.has(prompt[1])) {
+				tokens[0] = { ...tokens[0], text: prompt[1] + prompt[2].trimEnd() };
+				if (options.names) Object.assign(tokens[0], { out: aliases.get(prompt[1])! + prompt[2].trimEnd(), change: 'name' });
+				tokens[0].done = true;
+				const rest = tokensOf(trimmed.slice(lead.length)).map((t) => ({ ...t, at: t.at + lead.length }));
+				tokens.splice(1, tokens.length, ...rest);
+				if (options.names) counts.names++;
+			}
+
+			// Lines of hexadecimal or of a key, until "quit" or "exit".
+			if (/^(?:certificate\s|key-string$)/i.test(command)) {
+				const last = raw.findIndex((l, n) => n > i && /^\s*(?:quit|exit)\s*$/i.test(l));
+				const next = raw.findIndex((l, n) => n > i && /^\S/.test(l) && !/^(?:[0-9A-F\s]+|\S+)$/i.test(l));
+				tokens.forEach((t, n) => readWord(t, n, tokens, i, false));
+				write(i, indent, trimmed, tokens);
+				if (last > i && (next < 0 || last <= next) && raw.slice(i + 1, last).every((l) => /^\s*(?:\S+|[0-9A-F\s]*)\s*$/i.test(l))) {
+					counts.secrets++;
+					whole(i + 1, `${indent} ${REMOVED}`, 'secret');
+					i = last - 1;
+				}
+				continue;
+			}
+
+			if (/^key\s+chain\s/i.test(command)) inKeyChain = true;
+			else if (inKeyChain && !/^(?:key\s|key-string|key-octet-string|accept-lifetime|send-lifetime|cryptographic-algorithm|send-id|recv-id|include-tcp-options|accept-ao-mismatch|description|lifetime|exit)/i.test(command)) inKeyChain = false;
+
+			const mark = (pattern: RegExp, change: Change) => {
+				const range = pattern.exec(command)?.indices?.groups?.s;
+				if (!range) return false;
+				const value = command.slice(range[0], range[1]);
+				if (!hide(tokens, range[0] + lead.length, range[1] + lead.length, change)) return false;
+				if (value === REMOVED) return true;
+				if (change === 'secret') secret(value, i);
+				else counts.texts++;
+				return true;
+			};
+
+			const description = DESCRIPTION.test(command);
+			if (description && options.text) mark(DESCRIPTION, 'text');
+			else if (OWNER.test(command)) mark(OWNER, 'text');
+			else if (!NO_SECRET.some((pattern) => pattern.test(command))) {
+				let known = false;
+				for (const pattern of SECRET_RULES) known = mark(pattern, 'secret') || known;
+				if (/^key\s/i.test(command) && !/^key\s+(chain|config-key)\s/i.test(command) && !(inKeyChain && /^key\s+[0-9a-f]{1,10}$/i.test(command))) known = mark(SECTION_KEY, 'secret') || known;
+				if (!known && mark(LAST_RESORT, 'secret')) checks.push({ kind: 'secret', lines: [i + 1], message: 'No rule knows this command. It has a word such as “password”, so everything after that word was removed.' });
+			}
+
+			// The old way to write a community: the AS number in the upper 16 bits of one number.
+			if (options.addresses && /^(?:set\s+community|ip\s+community-list|\d+\s+(?:permit|deny))\b.*\s\d{6,10}\b/i.test(command) && COMMUNITY_LINE.test(command))
+				for (const token of tokens)
+					if (!token.done && /^\d{5,10}$/.test(token.text) && Number(token.text) > 65535) {
+						const value = Number(token.text);
+						Object.assign(token, { out: `${asn(String(Math.floor(value / 65536)))}:${value % 65536}`, change: 'address', done: true });
+						counts.addresses++;
+					}
+			if (options.addresses) {
+				const replaceAt = (from: number, value: string) => {
+					const token = tokens.find((t) => !t.done && t.at === from + lead.length);
+					if (!token) return;
+					const to = token.text.replace(/^\d+(?:\.\d+)?/, asn(value));
+					if (to !== token.text) {
+						Object.assign(token, { out: to, change: 'address' });
+						counts.addresses++;
+					}
+					token.done = true;
+				};
+				const position = AS_POSITION.exec(command);
+				if (position) replaceAt(position.indices![1]![0], position[1]);
+				const list = AS_LISTS.exec(command);
+				const community = COMMUNITY_LINE.test(command);
+				for (const token of tokens) {
+					if (token.done) continue;
+					let to = token.text;
+					if (list && token.at >= list.indices![1]![0] + lead.length && EXPRESSION.test(bare(to))) to = to.replace(/(?<![\d[-])\d+(?![\d\]-])/g, (n) => asn(n));
+					else if (community && /^\W*\d+(?:\.\d+)?(?::\d+){1,2}\W*$/.test(to)) to = to.replace(/\d+(?:\.\d+)?/, (n) => (parseAddress(n) ? n : asn(n)));
+					else continue;
+					if (to !== token.text) {
+						Object.assign(token, { out: to, change: 'address' });
+						counts.addresses++;
+					}
+					token.done = true;
+				}
+			}
+
+			tokens.forEach((token, n) => {
+				if (!token.done) readWord(token, n, tokens, i, description);
+			});
+			// A number where a key may be.
+			tokens.forEach((token, n) => {
+				if (token.done || token.out !== undefined || !n || inKeyChain || !/^\d{4,}$/.test(token.text) || !KEY_WORDS.has(tokens[n - 1].text.toLowerCase())) return;
+				Object.assign(token, { out: REMOVED, change: 'secret' });
+				secret(token.text, i);
+				checks.push({ kind: 'secret', lines: [i + 1], message: `The number after “${tokens[n - 1].text}” may be a key, so it was removed.` });
+			});
+			write(i, indent, trimmed, tokens);
+		}
+
+		this.secondLook(out, { secrets, aliases, options, checks, counts });
+
+		for (const [word, { alias, lines }] of unknown) checks.push({ kind: 'word', lines: [...lines].map((l) => l + 1), word, alias, message: '' });
+		for (const [word, lines] of kept) checks.push({ kind: 'kept', lines: [...lines].map((l) => l + 1), word, message: '' });
+		counts.names = options.names ? new Set([...aliases.keys()]).size : 0;
+		return { lines: out, counts, checks };
+	}
+
+	// Reads the output once more for anything already hidden elsewhere: a password repeated in a
+	// description, a host name inside another word.
+	private secondLook(out: OutputLine[], { secrets, aliases, options, checks, counts }: { secrets: Map<string, number>; aliases: Map<string, string>; options: Options; checks: Check[]; counts: Sanitized['counts'] }) {
+		const quoted = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		const plain = (word: string) => VOCABULARY.has(word) || NUMBER.test(word) || INTERFACE.test(word);
+		// Names and secrets have no spaces, so each distinct word is looked through once.
+		const swap = (words: string[], flags: string, whole: boolean, to: (found: string) => string, change: Change) => {
+			if (!words.length) return;
+			// The longest first, so that a name inside another is not taken for it.
+			const any = [...words].sort((a, b) => b.length - a.length).map(quoted).join('|');
+			const pattern = new RegExp(whole ? `(?<![\\w-])(?:${any})(?![\\w-])` : any, flags);
+			const spaced = words.some((word) => /\s/.test(word));
+			const seen = new Map<string, Piece[] | null>();
+			const read = (text: string): Piece[] | null => {
+				if (whole && plain(text)) return null;
+				const parts: Piece[] = [];
+				let at = 0;
+				for (const m of text.matchAll(pattern)) {
+					if (m.index > at) parts.push([text.slice(at, m.index)]);
+					parts.push([to(m[0]), change]);
+					at = m.index + m[0].length;
+				}
+				if (at && at < text.length) parts.push([text.slice(at)]);
+				return at ? parts : null;
+			};
+			for (const row of out) {
+				row.pieces = row.pieces.flatMap((piece): Piece[] => {
+					if (piece[1]) return [piece];
+					const parts: Piece[] = [];
+					for (const text of spaced ? [piece[0]] : piece[0].split(/(\s+)/)) {
+						if (!text) continue;
+						if (!seen.has(text)) seen.set(text, /\S/.test(text) ? read(text) : null);
+						const found = seen.get(text);
+						const last = parts.at(-1);
+						if (found) {
+							parts.push(...found.map((p): Piece => [...p]));
+							if (change === 'secret') counts.secrets += found.filter((p) => p[1]).length;
+						} else if (last && !last[1]) last[0] += text;
+						else parts.push([text]);
+					}
+					return parts;
+				});
+			}
+		};
+		swap(options.hide.map((w) => w.trim()).filter((w) => w.length > 1), 'gi', false, () => 'hidden', 'name');
+		const strong = [...secrets.keys()].filter((s) => s.length > 3 && !plain(s) && s !== REMOVED);
+		const all = [...VOCABULARY].join(' ');
+		// "inter" is part of "interface": such a secret is only looked for as a word of its own.
+		swap(strong.filter((s) => !all.includes(s)), 'g', false, () => REMOVED, 'secret');
+		swap(strong.filter((s) => all.includes(s)), 'g', true, () => REMOVED, 'secret');
+		if (options.names) {
+			const names = [...aliases.keys()].filter((word) => word.length > 2 && !plain(word));
+			const lower = new Map([...aliases].reverse().map(([word, alias]) => [word.toLowerCase(), alias]));
+			swap(names.filter((n) => !VOCABULARY.has(n.toLowerCase())), 'gi', true, (found) => aliases.get(found) ?? lower.get(found.toLowerCase())!, 'name');
+			swap(names.filter((n) => VOCABULARY.has(n.toLowerCase())), 'g', true, (found) => aliases.get(found)!, 'name');
+		}
+
+		// A secret that is a command word or a number, still standing somewhere else: it may be
+		// the secret again, or only the word.
+		const weak = [...secrets.keys()].filter((s) => (VOCABULARY.has(s) || /^\d{4,}$/.test(s)) && s.length > 2);
+		const names = options.names ? [...aliases.keys()].filter((n) => VOCABULARY.has(n)) : [];
+		const wordsOf = new Map<string, number[]>();
+		const wanted = new Set([...weak, ...names]);
+		if (wanted.size) for (const row of out) for (const [text, change] of row.pieces) if (!change) for (const word of text.split(/\s+/)) if (wanted.has(word)) wordsOf.set(word, [...(wordsOf.get(word) ?? []), row.line]);
+		for (const word of weak) if (wordsOf.has(word)) checks.push({ kind: 'left', lines: [...new Set(wordsOf.get(word))], word, message: 'was removed as a secret on another line. Here it looks like an ordinary word or number, so it was left.' });
+		for (const word of names) if (wordsOf.has(word) && !weak.includes(word)) checks.push({ kind: 'left', lines: [...new Set(wordsOf.get(word))], word, message: 'is a name on another line and also a command word. Here it was read as the command word, so it was left.' });
+	}
+}
+
+function lastOf(tokens: Token[], word: string) {
+	const at = tokens.flatMap((t, i) => (t.text === word || EDGES.exec(t.text)![2] === word ? [i] : []));
+	// "route-map in in": the name, then the direction.
+	return at.length > 1 && at.at(-1) === tokens.length - 1 && at.at(-2) === tokens.length - 2 ? at.at(-2) : at.at(-1);
+}
+
+export const outputText = (lines: OutputLine[]) => lines.map(({ pieces }) => pieces.map(([text]) => text).join('')).join('\n');
+
+export const DEFAULTS: Options = { names: true, addresses: true, text: true, keep: [], hide: [] };
+
+export interface SanitizeRequest {
+	text: string;
+	options: Options;
+}
+export type SanitizeResult = { kind: 'sanitized'; result: Sanitized } | { kind: 'error'; message: string };
+
+// The rules are Cisco's, so another platform's configuration would come out half done.
+export function refusalFor(text: string): string {
+	const other = otherVendor(text);
+	return other ? `This looks like ${other.name}, from line ${other.line}. The rules here are for Cisco IOS-XE and NX-OS and would miss secrets in it, so nothing was changed.` : '';
+}
+
+// What the page's worker answers. The sanitizer lives as long as the worker, so the addresses stay
+// the same while the visitor changes an option or keeps a word.
+export function handleWith(sanitizer: Sanitizer, { text, options }: SanitizeRequest): SanitizeResult {
+	const refused = refusalFor(text);
+	return refused ? { kind: 'error', message: refused } : { kind: 'sanitized', result: sanitizer.run(text, options) };
+}

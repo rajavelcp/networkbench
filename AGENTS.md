@@ -1218,6 +1218,29 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The answer must not depend on which end is pasted first (the random test).
 - Read from the documents under "Sources", not checked on a device.
 
+## Config sanitizer
+
+- `/tools/config-sanitizer/` (2026-12-25, Rajavel's choice from a list of ideas), in "Configuration and
+  automation"; logic in `src/lib/sanitize/`, tests in `tests/sanitize.test.ts` and
+  `tests/sanitize-secrets.test.ts`.
+- A missed secret is the worst fault. So a word stays only when the tool can say why it may; one it does
+  not know is replaced and listed. Never turn this into a list of things to look for.
+- Never write that the output is safe, clean or anonymous. The page asks the visitor to read it.
+- Secrets have no option to keep them, encrypted ones included.
+- Before adding a word to `vocabulary.ts`, ask whether it could be a password, a company or a
+  person. No "cisco", "admin", "public" or "lab"; a test holds some of these. Most of the
+  words are from Cisco's IOS-XE YANG models, the rest were added by hand from command guides.
+- A new command that holds a secret needs a rule in `secrets.ts` and a line in
+  `tests/sanitize-secrets.test.ts`, which plants command words and numbers too: only a rule catches those.
+- Replacements are random and not kept, so there is no table to turn the output back.
+- Public IPv4 addresses go to 240.0.0.0/4, not to the documentation blocks: three /24s cannot hold a
+  network's subnets apart.
+- The words a visitor keeps or hides are never stored or put in the address bar.
+- It is not in "Open this configuration in": those tools read a configuration, this one is for giving
+  it away.
+- Real configurations are never committed, not even sanitized ones.
+- Read from the documents under "Sources", not checked on a device.
+
 ## MTU and overhead calculator
 
 - `/tools/mtu/`, in "Network design"; logic in `src/lib/mtu.ts` (the packet, header by header) and

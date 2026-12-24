@@ -986,6 +986,45 @@ same answer.
 **Not covered.** Spanning-tree modes and priorities, first-hop redundancy, EIGRP, IS-IS, BFD, UDLD,
 tunnels, private VLANs, VXLAN, interface templates and port profiles.
 
+#### Config sanitizer
+
+- **Page:** `/tools/config-sanitizer/` (`src/pages/tools/config-sanitizer.astro`)
+- **Runs:** in the browser, in a Web Worker
+- **Logic:** `src/lib/sanitize/`; tests in `tests/sanitize.test.ts` and
+  `tests/sanitize-secrets.test.ts`. The result is drawn in `src/ui/sanitize/result.ts`
+- **What it does:** takes the secrets out of an IOS-XE or NX-OS configuration and replaces its names,
+  addresses and texts, so that it can be shared and still be followed.
+
+**How it works.**
+
+1. **Input.** One configuration, or several one after the other. Three groups can be left alone: names,
+   addresses with AS numbers, and descriptions. Secrets cannot. The visitor can add words of their own
+   to hide. Samples (`?example=simple`, IOS-XE; `?example=complex`, NX-OS) are in `examples.ts`.
+   Another vendor's configuration is refused, as the rules would miss its secrets.
+2. **Names** (`sanitize.ts`). Every name that `namesIn()` of `config/references.ts` finds, and those
+   of users, devices, domains and the like, get a replacement such as `ACL-1`, one for the whole paste.
+3. **Addresses** (`addresses.ts`). Each bit of the network part is kept or flipped by a random choice
+   made once for the bits before it, so two addresses share as many leading bits afterwards as before.
+   Private addresses stay in their block; public ones move to 240.0.0.0/4 and 3fff::/20. Masks,
+   multicast, loopback and documentation addresses stay.
+4. **Line by line.** Banners, certificates and comments go whole. `SECRET_RULES` (`secrets.ts`) mark
+   the secret in the commands known to hold one, and `LAST_RESORT` removes all that follows a word such
+   as "password" in a command no rule knows. Each word left must then be a command word
+   (`vocabulary.ts`), a number, a mask or an interface name, or it is replaced and listed.
+5. **A second look.** The output is searched once more for every secret and name found, in case one
+   stands inside a kept description. One that is also a command word or a number is only listed.
+6. **Results.** The list of what to check, then the output with each replaced part marked. A word the
+   visitor chooses to keep is kept for that paste only.
+
+**How it is tested.** `tests/sanitize-secrets.test.ts` plants six kinds of secret, among them command
+words and plain numbers, in about 190 forms of command, and none may be in the output.
+`tests/sanitize.test.ts` checks that random addresses share as many leading bits as before, that nothing
+of the owner is left in the samples, and that the reference audit finds the same faults in the output as
+in the configuration.
+
+**Not covered.** A secret made only of digits, or one that is a command word, in a command no rule
+knows. The page says so, and never calls the output safe.
+
 #### Network automation playground
 
 - **Page:** `/tools/automation-playground/` (`src/pages/tools/automation-playground.astro`)

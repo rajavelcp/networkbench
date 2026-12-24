@@ -25,6 +25,7 @@ const NX_QOS = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/qos/cisc
 const NX_ACL = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/security/cisco-nexus-9000-series-nx-os-security-configuration-guide-release-104x/m-configuring-ip-acls.html`;
 const NX_VXLAN = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/vxlan/cisco-nexus-9000-series-nx-os-vxlan-configuration-guide-release-104x`;
 const NX_INTERFACES = `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/interfaces/cisco-nexus-9000-series-nx-os-interfaces-configuration-guide-release-104x`;
+const NX_SECURITY_103 = `${CISCO}/td/docs/dcn/nx-os/nexus9000/103x/configuration/security/cisco-nexus-9000-nx-os-security-configuration-guide-103x`;
 const ANSIBLE = 'https://docs.ansible.com/projects/ansible/latest';
 
 const rfc = (number: number, title: string): SourceDoc => ({ name: `RFC ${number}, ${title}`, href: `https://www.rfc-editor.org/rfc/rfc${number}` });
@@ -110,6 +111,17 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'Cisco: Troubleshoot OSPF Neighbor Problems', href: `${CISCO}/support/docs/ip/open-shortest-path-first-ospf/13699-29.html` },
 		{ name: 'Cisco: Troubleshoot Border Gateway Protocol Basic Issues', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/218027-troubleshoot-border-gateway-protocol-bas.html` },
 		{ name: 'IOS XE 17: Configuring BGP Neighbor Session Options', href: `${IOS_ROUTING}/m_irg-neighbor-0.html`, use: 'TTL security' },
+	],
+	'/tools/config-sanitizer/': [
+		{ name: 'Cisco: Understand Cisco IOS Password Encryption', href: `${CISCO}/support/docs/ios-feature-sets/ios-security-feature-sets/220127-understand-cisco-ios-password-encryption.html`, use: 'why encrypted passwords are removed too' },
+		{ name: 'IOS XE 16.10: Controlling Switch Access with Passwords and Privilege Levels', href: `${CISCO}/td/docs/ios-xml/ios/sec_usr_cfg/configuration/xe-16-10/sec-usr-cfg-xe-16-10-book/sec-cfg-sec-4cli.html`, use: 'enable, user and line passwords' },
+		{ name: 'IOS XE 17: Configuring SNMP Support', href: `${CISCO}/td/docs/ios-xml/ios/snmp/configuration/xe-17-x/snmp-xe-17-book/nm-snmp-cfg-snmp-support.html` },
+		{ name: 'IOS XE 17: Encrypted Preshared Key', href: `${CISCO}/td/docs/ios-xml/ios/sec_conn_ikevpn/configuration/xe-17/sec-ike-for-ipsec-vpns-xe-17-book/sec-encrypt-preshare.html`, use: 'VPN keys' },
+		{ name: 'Nexus 9000 10.4(x): Configuring SNMP', href: `${CISCO}/td/docs/switches/datacenter/nexus9000/sw/104x/config-guides/cisco-nexus-9000-series-nx-os-system-management-configuration-guide-release-104x/m-configuring-snmp-10x.html` },
+		{ name: 'Nexus 9000 10.4(x): Configuring TACACS+', href: `${CISCO}/td/docs/dcn/nx-os/nexus9000/104x/configuration/security/cisco-nexus-9000-series-nx-os-security-configuration-guide-release-104x/m-configuring-tacacs.html` },
+		{ name: 'Nexus 9000 10.3(x): Configuring Keychain Management', href: `${NX_SECURITY_103}/m-configuring-keychain-management.html` },
+		{ name: 'Nexus 9000 10.3(x): Configuring Password Encryption', href: `${NX_SECURITY_103}/m-configuring-password-encryption.html` },
+		rfc(9637, 'Expanding the IPv6 Documentation Space'),
 	],
 	'/tools/automation-playground/': [
 		{ name: 'Jinja: Template Designer Documentation', href: 'https://jinja.palletsprojects.com/en/stable/templates/' },
