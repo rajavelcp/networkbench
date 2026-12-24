@@ -83,8 +83,6 @@ export function intersect(a: Box[], b: Box[]): Box[] {
 
 export const complement = (a: Box[]): Box[] => subtract([ALL], a);
 export const isEmpty = (a: Box[]) => a.length === 0;
-// Whether a and b hold the same packets.
-export const same = (a: Box[], b: Box[]) => isEmpty(subtract(a, b)) && isEmpty(subtract(b, a));
 
 // An ACL's lines as a set. IOS-XE counts permit lines only, and one with a deny or log line is
 // not modelled; NX-OS counts every line (classify.ts). Lines with conditions, lines not analyzed

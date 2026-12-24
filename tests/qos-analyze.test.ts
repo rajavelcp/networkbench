@@ -292,6 +292,28 @@ describe('the findings agree with classifying every packet', () => {
 		return [acl('R4', 4), acl('R6', 6), ...maps, policy, child].join('\n');
 	}
 
+	// Every way a packet's unknown lines can turn out: lines naming the same thing turn out alike,
+	// and CoS or precedence lines follow one value (or none) between them.
+	const resolutions = (lines: ClassResult['lines']): Truth[][] => {
+		const thing = ({ line: { criterion: c, text } }: ClassResult['lines'][number]) =>
+			c.kind === 'cos' || c.kind === 'precedence' ? c.kind : c.kind === 'unknown' ? text.replace('match not ', 'match ') : JSON.stringify(c);
+		const things = [...new Set(lines.filter((l) => l.truth === 'unknown').map(thing))];
+		let picks: Map<string, number>[] = [new Map()];
+		for (const t of things) {
+			const values = t === 'cos' || t === 'precedence' ? [-1, 0, 1, 2, 3, 4, 5, 6, 7] : [0, 1];
+			picks = picks.flatMap((p) => values.map((v) => new Map([...p, [t, v]])));
+		}
+		return picks.map((p) =>
+			lines.map((l): Truth => {
+				if (l.truth !== 'unknown') return l.truth;
+				const v = p.get(thing(l))!;
+				const c = l.line.criterion;
+				const holds = c.kind === 'cos' || c.kind === 'precedence' ? c.values.includes(v) : v === 1;
+				return holds !== l.line.not ? 'yes' : 'no';
+			}),
+		);
+	};
+
 	// Whether class i of a policy may get the packet: it may match, and no earlier class surely does.
 	const reaches = (t: Truth[], i: number) => t[i] !== 'no' && t.slice(0, i).every((x) => x !== 'yes');
 	const show = (p: QosPacket) => JSON.stringify({ ...p, src: String(p.src), dst: String(p.dst) });
@@ -355,15 +377,20 @@ describe('the findings agree with classifying every packet', () => {
 						});
 					}
 
-					// A line changes nothing exactly when removing it changes no packet's answer: the
-					// class's answer from its other lines is the same as from all of them.
+					// A line is said to change nothing only when removing it changes no packet's answer,
+					// whatever the lines that cannot tell turn out to match; and always, when every line tells.
 					for (const map of config.classMaps.values()) {
 						if (map.matches.length < 2 || analysis.tooComplex.includes(map.name)) continue;
 						const results = resultsOf(map.name);
+						// Packets whose lines come out alike have the same resolutions.
+						const answers = [...new Map(results.map((r) => [r.lines.map((l) => l.truth).join(), r.lines])).values()].flatMap(resolutions);
+						const known = results.every((r) => r.lines.every((l) => l.truth !== 'unknown'));
 						map.matches.forEach((m, k) => {
-							const unchanged = results.every((r) => combine(map.mode, r.lines.filter((_, j) => j !== k).map((l) => l.truth)) === r.truth);
+							const unchanged = answers.every((a) => combine(map.mode, a.filter((_, j) => j !== k)) === combine(map.mode, a));
 							const found = analysis.lines.some((l) => l.classMap === map.name && l.line === m);
-							expect(found, `${text}\n${map.name}: ${m.text}`).toBe(unchanged);
+							const context = `${text}\n${map.name}: ${m.text}`;
+							if (known) expect(found, context).toBe(unchanged);
+							else if (found) expect(unchanged, context).toBe(true);
 							if (found) count.line++;
 						});
 					}

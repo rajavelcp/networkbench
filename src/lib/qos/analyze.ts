@@ -3,8 +3,9 @@
 //   - a policy class that never matches, because earlier classes surely take everything it
 //     might match ("covered"), or because it matches no packet at all ("empty"; for a match-all,
 //     the first line, or pair of lines, that cannot hold together is named);
-//   - a match line that changes nothing in its class-map: without it, the class surely and maybe
-//     matches exactly the same packets;
+//   - a match line that changes nothing in its class-map: the other lines settle it for every
+//     packet, whatever the lines that cannot be read turn out to match. Two lines that cannot be
+//     read (“match protocol http”, “match protocol dns”) never make each other needless;
 //   - a child policy's class that never sees traffic under one parent class;
 //   - references that cannot be read (missing, a near miss in case, another type, loops), and
 //     notes from Cisco's documents on how a line is read.
@@ -15,7 +16,7 @@
 import { type Box, type Family, TooComplex, overlaps, subtract } from '../acl/space';
 import type { ClassMap, MatchLine, QosConfig } from './cisco';
 import { aclLookup, classMapProblem } from './classify';
-import { ALL, type Sets, FAMILIES, classSets, combineSets, intersect, isEmpty, matchSets, same } from './sets';
+import { ALL, type Sets, FAMILIES, classSets, combineSets, intersect, isEmpty, matchSets } from './sets';
 
 export type ClassStatus = 'ok' | 'covered' | 'empty' | 'too complex';
 
@@ -80,6 +81,35 @@ function reach(classes: Sets[], within: Sets) {
 		}
 		return { left: out, by: [...by].sort((a, b) => a - b) };
 	});
+}
+
+// What a match line says, for comparing two of them: a line that cannot be read by its own words.
+const saying = ({ criterion, not, text }: MatchLine) => (criterion.kind === 'unknown' ? text.toLowerCase().split(/\s+/).join(' ') : JSON.stringify({ not, criterion }));
+
+// Whether a line's values are settled by the class-map's other lines of its kind, for a packet no
+// document places (an untagged frame's CoS, an IPv6 packet's precedence): “cos 5” beside “cos 5 6”.
+function valuesSettled(mode: 'any' | 'all', m: MatchLine, others: MatchLine[]): boolean {
+	const c = m.criterion;
+	if (c.kind !== 'cos' && c.kind !== 'precedence') return false;
+	const lists = others.flatMap((o) => {
+		const d = o.criterion;
+		const alike = d.kind === c.kind && o.not === m.not && (d.kind === 'cos' || (c.kind === 'precedence' && d.ipv4Only === c.ipv4Only));
+		return alike ? [d.values] : [];
+	});
+	if (!lists.length) return false;
+	// “not” turns any into all: either every value is in some other line, or what all the other
+	// lines share is in this one.
+	if ((mode === 'any') !== m.not) return c.values.every((v) => lists.some((l) => l.includes(v)));
+	return lists[0].filter((v) => lists.every((l) => l.includes(v))).every((v) => c.values.includes(v));
+}
+
+// Whether the class-map matches the same packets without line k, whatever its unknown lines match.
+function changesNothing(map: ClassMap, k: number, sets: Sets[]): boolean {
+	const m = map.matches[k];
+	const others = map.matches.filter((_, j) => j !== k);
+	if (others.some((o) => saying(o) === saying(m)) || valuesSettled(map.mode, m, others)) return true;
+	const rest = combineSets(map.mode, sets.filter((_, j) => j !== k));
+	return FAMILIES.every((f) => (map.mode === 'any' ? isEmpty(subtract(sets[k][f].maybe, rest[f].sure)) : isEmpty(subtract(rest[f].maybe, sets[k][f].sure))));
 }
 
 // The first line of a match-all class-map that matches nothing, or the first pair that cannot
@@ -191,13 +221,8 @@ export function analyzeQos(config: QosConfig): QosAnalysis {
 		if (map.matches.length < 2) continue;
 		try {
 			const all = map.matches.map((m) => matchSets(config, m, memo));
-			const whole = combineSets(map.mode, all);
 			map.matches.forEach((m, k) => {
-				const without = combineSets(
-					map.mode,
-					all.filter((_, j) => j !== k),
-				);
-				if (FAMILIES.every((f) => same(whole[f].sure, without[f].sure) && same(whole[f].maybe, without[f].maybe))) result.lines.push({ classMap: map.name, line: m });
+				if (changesNothing(map, k, all)) result.lines.push({ classMap: map.name, line: m });
 			});
 		} catch (error) {
 			if (!(error instanceof TooComplex)) throw error;

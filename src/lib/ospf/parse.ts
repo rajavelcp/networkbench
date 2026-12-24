@@ -31,7 +31,8 @@
 //   out, with a note, as the calculation here is the base topology's.
 // - NSSA external LSAs: the reference has no sample of "show ip ospf database nssa-external".
 //   They are read as external LSAs in a section "Type-7 AS External Link States (Area X)", with
-//   the P-bit read from "Type 7/5 translation" in the Options line.
+//   the P-bit read from "Type 7/5 translation" in the Options line ("No Type 7/5 translation"
+//   when it is clear, as Cisco's document 212608 prints it).
 // - A summary or external metric's "TOS: 0" and "Metric: N" may stand on one line or two, and
 //   "MTID: 0" in place of "TOS: 0".
 //
@@ -53,7 +54,7 @@ function maskLength(text: string): number | null {
 	return /^1*0*$/.test(bits) ? bits.replaceAll('0', '').length : null;
 }
 
-const IGNORED_V2 = [...IGNORED, /^Options:/i, /^Number of (TOS|MTID) metrics:/i, /^LS Seq/i, /^Virtual Link Endpoint$/i];
+const IGNORED_V2 = [...IGNORED, /^Options:/i, /^Number of (TOS|MTID) metrics:/i, /^LS Seq/i, /^Virtual Link Endpoint\b/i];
 
 type Section = 'router' | 'network' | 'summary' | 'asbr' | 'external' | 'nssa';
 
@@ -329,7 +330,7 @@ export function parseDatabase(text: string): ParsedDatabase {
 		if (!line) return;
 
 		let m: RegExpExecArray | null;
-		if ((m = /OSPF Router with ID \((\S+)\)/i.exec(line))) {
+		if ((m = /OSPF Router with ID\s*\((\S+)\)/i.exec(line))) {
 			endLsa();
 			out.router(m[1], n);
 			return;
@@ -358,8 +359,8 @@ export function parseDatabase(text: string): ParsedDatabase {
 			return;
 		}
 		if (/^Options:/i.test(line) && /Type 7\/5 translation/i.test(line)) {
-			translate = true;
-			if (route) route.translate = true;
+			translate = !/No Type 7\/5 translation/i.test(line);
+			if (route) route.translate = translate;
 			return;
 		}
 		if ((m = /^LS Type:\s*(.*)$/i.exec(line))) {
