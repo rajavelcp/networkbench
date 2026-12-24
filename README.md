@@ -48,6 +48,7 @@ only in your browser.
 | [Config reference audit](https://networkbench.net/tools/config-references/) | Missing, misspelled and unused objects |
 | [Config remediation](https://networkbench.net/tools/config-remediation/) | Commands from running to intended config |
 | [Link config checker](https://networkbench.net/tools/link-check/) | What does not match between a link’s two ends |
+| [Config sanitizer](https://networkbench.net/tools/config-sanitizer/) | Takes secrets and names out before you share |
 | [Network automation playground](https://networkbench.net/tools/automation-playground/) | Jinja-style templates, one file per device |
 | [Config and text compare](https://networkbench.net/tools/diff/) | Two configs, or show output before and after |
 | **Network design** | |

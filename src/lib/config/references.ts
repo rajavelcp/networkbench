@@ -535,6 +535,16 @@ function scanLine(node: ConfigLine, out: Scan) {
 	}
 }
 
+// Every place a line defines or uses a named object, for the config sanitizer, which gives each name
+// another one. Numbered objects, interfaces and VLANs have no name to hide.
+export function namesIn(tree: ConfigLine[]): { kind: Kind; name: string; line: number }[] {
+	const scan: Scan = { defs: [], refs: [] };
+	for (const node of walk(tree)) scanLine(node, scan);
+	return [...scan.defs, ...scan.refs.map((r) => ({ kind: r.kinds[0], name: r.name, line: r.line }))]
+		.filter(({ kind, name }) => !['interface', 'vlan', 'vni', 'track', 'ip-sla'].includes(kind) && !/^\d+$/.test(name))
+		.map(({ kind, name, line }) => ({ kind, name, line }));
+}
+
 // --- Checking
 
 // Catalyst switches come with interface templates that the running configuration does not show, such
