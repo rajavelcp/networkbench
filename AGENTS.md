@@ -1707,8 +1707,9 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
 
 ## Public repository
 
-- The repository is being made ready to be public (2026-12-08), so people can check the privacy
-  claims and the answers; Rajavel will choose when to switch it. There is no license on purpose:
+- The repository is meant to be read by the public (2026-12-08), so people can check the privacy
+  claims and the answers. Its history starts on 2026-12-24 with one commit; the earlier history is
+  in a private archive and is never pushed here. There is no license on purpose:
   the source is shown for review, all rights reserved (README "License"). Issues are welcome,
   pull requests are not taken. Security reports go privately through GitHub's Security tab or
   the contact form (`SECURITY.md`), never an email address in the repo. The README's
