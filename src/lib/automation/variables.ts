@@ -41,8 +41,9 @@ export function detectFormat(text: string): 'yaml' | 'json' {
 export function parseVariables(text: string, format: Format = 'auto'): Parsed {
 	const actual = format === 'auto' ? detectFormat(text) : format;
 	// js-yaml refuses an empty document, but an empty file, or one with only comments, simply
-	// means no variables.
-	if (/^(\s*(#.*)?(\r?\n|$))*$/.test(text)) return { ok: true, format: actual, data: {} };
+	// means no variables. Read line by line: one expression over the whole text took seconds on a
+	// few dozen blank lines.
+	if (text.split(/\r\n?|\n/).every((line) => /^\s*(#|$)/.test(line))) return { ok: true, format: actual, data: {} };
 	let data: unknown;
 	try {
 		data = actual === 'json' ? (text.trim() ? JSON.parse(text) : {}) : load(text, { schema: SCHEMA });
