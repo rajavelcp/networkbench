@@ -1,0 +1,569 @@
+// Reads the tables in show output for the compare tool: routes, BGP and OSPF neighbors, and
+// interface status, from Cisco IOS-XE and NX-OS. A text can hold the output of several commands,
+// with or without the prompts.
+//
+// Each line that is read is recorded, and the rest is left for the line by line comparison, so
+// nothing in the text goes unseen because this file does not know it.
+//
+// Formats, from Cisco's own samples (the documents are linked in src/data/sources.ts):
+// - IOS "show ip route": code letters, the prefix, then "[distance/metric] via" or "is directly
+//   connected". A prefix without a length takes it from the "is subnetted" line above it. A long
+//   line can break after the prefix, and further next hops have lines of their own.
+// - NX-OS "show ip route": a prefix line with "ubest/mbest", then a "via" line for each next hop.
+// - "show ip bgp summary", the same table on both; the last column is a state, or the number of
+//   prefixes received once the session is Established.
+// - "show ip ospf neighbor": IOS counts the dead time down, NX-OS shows how long it has been up.
+// - IOS "show interfaces status" and NX-OS "show interface brief".
+// IPv6 routes on IOS, OSPFv3, the "ip interface brief" tables, NX-OS "show interface status" and
+// IOS "show interfaces description" follow the forms the open source ntc-templates read, or the
+// IPv4 form next to them, as no sample was found in the documents above.
+import { isNoise } from '../diff';
+import { formatAddress, parseAddress } from '../ip';
+
+export type Kind = 'route4' | 'route6' | 'bgp' | 'ospf' | 'ospf3' | 'status' | 'brief' | 'ip' | 'ip6' | 'description';
+export type Format = 'ios' | 'nxos';
+export type Field = [label: string, value: string];
+
+export interface Item {
+	name: string;
+	// What is compared. Ages, timers and message counters are left out here.
+	fields: Field[];
+	// Whether the neighbor or interface is up, where the output says so.
+	up?: boolean;
+	// How long it has been up, in seconds and as written.
+	uptime?: { seconds: number; text: string };
+	run: Run;
+}
+
+// One command and its output. Text before the first command is a run without one.
+export interface Run {
+	device: string | null;
+	command: string | null;
+	line: number;
+	// Lines of output that no table took, other than blank ones.
+	other: number;
+	tables: Set<ShowTable>;
+}
+
+export interface ShowTable {
+	kind: Kind;
+	// The VRF, address family or OSPF process; null when the output does not say.
+	scope: string | null;
+	device: string | null;
+	format: Format;
+	items: Map<string, Item>;
+	runs: Set<Run>;
+	// The same command was run again, so its first output was dropped.
+	rerun: boolean;
+	// Names that came twice in one output.
+	repeated: number;
+}
+
+export interface Reading {
+	tables: ShowTable[];
+	runs: Run[];
+	// Line numbers, from 1, that were read into a table or say nothing on their own.
+	read: Set<number>;
+}
+
+const V4 = String.raw`\d{1,3}(?:\.\d{1,3}){3}`;
+const ADDRESS = String.raw`(?:${V4}|[0-9A-Fa-f]*:[0-9A-Fa-f:]*(?:${V4})?)`;
+
+const PROMPT = /^([\w.\-:/@]+(?:\([\w.\-/]+\))?)[#>]\s*(.*)$/;
+const SHOW = /^(?:do\s+)?(sh(?:o|ow)?\s+\S.*)$/i;
+const MORE = /^\s*-{1,2}\s?more\s?-{1,2}\s*/i;
+
+// "00:12:33", "2d03h", "5w2d", "never": how long, never what.
+const AGE = /^(?:\d+:\d{2}:\d{2}|(?:\d+[ywdhms])+|\d+\.\d+|never)$/;
+const UNIT = { y: 31_536_000, w: 604_800, d: 86_400, h: 3600, m: 60, s: 1 };
+
+export function ageSeconds(text: string): number | null {
+	const clock = text.match(/^(\d+):(\d{2}):(\d{2})$/);
+	if (clock) return Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+	if (!/^(?:\d+[ywdhms])+$/.test(text)) return null;
+	return [...text.matchAll(/(\d+)([ywdhms])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * UNIT[unit as keyof typeof UNIT], 0);
+}
+
+const uptimeOf = (text: string) => {
+	const seconds = ageSeconds(text);
+	return seconds === null ? undefined : { seconds, text };
+};
+
+// Two ways to type one command: "sh ip ro" and "show ip route".
+export function sameCommand(a: string | null, b: string | null): boolean {
+	if (a === null || b === null) return a === b;
+	const left = a.toLowerCase().trim().split(/\s+/);
+	const right = b.toLowerCase().trim().split(/\s+/);
+	return left.length === right.length && left.every((word, i) => word.startsWith(right[i]) || right[i].startsWith(word));
+}
+
+const canonical = (text: string) => {
+	const address = parseAddress(text);
+	return address && formatAddress(address.value, address.family);
+};
+
+const vrfName = (name: string) => (name === 'default' ? '' : `VRF ${name}`);
+
+// "vrf BLUE" in a command, for output that does not repeat it.
+const commandVrf = (command: string | null) => {
+	const name = command?.match(/\svrf\s+(\S+)/i)?.[1];
+	return name && name !== 'all' ? vrfName(name) : '';
+};
+
+// The address family a BGP summary command asks for, as the output of others writes it.
+function commandFamily(command: string | null): string | null {
+	if (!command || !/\bbgp\b/i.test(command)) return null;
+	const words = command.toLowerCase().split(/\s+/);
+	const family = words.find((word) => /^(ipv[46]|vpnv[46]|l2vpn)$/.test(word)) ?? 'ipv4';
+	const name = { ipv4: 'IPv4', ipv6: 'IPv6', vpnv4: 'VPNv4', vpnv6: 'VPNv6', l2vpn: 'L2VPN' }[family];
+	if (family === 'l2vpn') return `${name} ${words.includes('vpls') ? 'VPLS' : 'EVPN'}`;
+	return `${name} ${words.some((word) => word.length > 1 && 'multicast'.startsWith(word)) ? 'Multicast' : 'Unicast'}`;
+}
+
+const scopeOf = (...parts: string[]) => parts.filter(Boolean).join(', ');
+
+// Text between commas, without the ages.
+const parts = (text: string) =>
+	text
+		.split(',')
+		.map((part) => part.trim())
+		.filter((part) => part && !AGE.test(part));
+
+const BGP_COUNTERS =
+	/^(?:BGP (?:table version|using|activity|attribute|community|AS-path|route-map|extended)|Bitfield cache|Dampening|\d+ (?:network|networks|path|multipath|received|identical|BGP)\b|.*\bbytes of memory$|\d+\/\d+ )/i;
+
+const HEAD = {
+	bgp: /^Neighbor\s+V\s+AS\s+MsgRcvd\s+MsgSent\s+TblVer\s+InQ\s+OutQ\s+Up\/Down\s+State\/PfxRcd$/i,
+	ospf: /^Neighbor ID\s+Pri\s+State\s+(Dead|Up) Time\s+(Address|Interface ID)\s+Interface$/i,
+	status: /^Port\s+Name\s+Status\s+Vlan\s+Duplex\s+Speed\s+Type$/i,
+	ip: /^Interface\s+IP-Address\s+OK\?\s+Method\s+Status\s+Protocol$/i,
+	ipNx: /^Interface\s+IP Address\s+Interface Status$/i,
+	description: /^Interface\s+Status\s+Protocol\s+Description$/i,
+	mgmt: /^Port\s+VRF\s+Status\s+IP Address\s+Speed\s+MTU$/i,
+	eth: /^(?:Ethernet|Port-channel)\s+VLAN\S*\s+(?:Encap\s+)?Type\s+Mode\s+Status\s+Reason\s+Speed\s+(?:Port|Protocol)$/i,
+	svi: /^Interface\s+Secondary VLAN\(Type\)\s+Status\s+Reason$/i,
+	loopback: /^Interface\s+Status\s+Description$/i,
+};
+
+const IOS_ROUTE = new RegExp(String.raw`^([A-Za-z][A-Za-z0-9*%+& ]{0,9}?)\s+(${ADDRESS})(?:\/(\d{1,3}))?(?:\s+(.*))?$`);
+const NX_ROUTE = new RegExp(String.raw`^(${ADDRESS})\/(\d{1,3}), ubest\/mbest: \d+\/\d+\b.*$`);
+const BGP_ROW = new RegExp(String.raw`^\*?(${ADDRESS})\s+\d\s+([\d.]+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\S+)\s+(\S.*)$`);
+const BGP_START = new RegExp(String.raw`^\*?${ADDRESS}(?:\s+\d\s+[\d.]+)?$`);
+const OSPF_ROW = new RegExp(String.raw`^(${V4})\s+(\d+)\s+([A-Z0-9]+)\/\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)$`);
+const STATUS_WORD = 'connected|notconnect|notconnec|disabled|err-disabled|inactive|monitoring|suspended|suspnd|sfpAbsent|xcvrAbsen|noOperMem|channelDo|down|up';
+const IPV6_BRIEF = /^(\S+)\s+\[(administratively down|[\w-]+)\/([\w-]+)\]$/i;
+
+interface Route {
+	table: ShowTable;
+	key: string;
+	name: string;
+	sources: Set<string>;
+	metrics: Set<string>;
+	hops: Set<string>;
+}
+
+export const textLines = (text: string) => text.replace(/\r\n?/g, '\n').split('\n');
+
+export function readShow(text: string): Reading {
+	const tables = new Map<string, ShowTable>();
+	const read = new Set<number>();
+	let run: Run = { device: null, command: null, line: 0, other: 0, tables: new Set() };
+	const runs = [run];
+
+	// What the lines being read belong to.
+	let section: Kind | 'bgp-head' | null = null;
+	let table: ShowTable | null = null;
+	let legend = false;
+	let vrf = '';
+	let vrfNamed = false;
+	let family: string | null = null;
+	let familyFormat: Format = 'ios';
+	let process = '';
+	let groupLength: string | null = null;
+	let route: Route | null = null;
+	let ipv6Interface: Item | null = null;
+	let half: { line: number; text: string } | null = null;
+	let columns: 'mgmt' | 'eth' | 'svi' | 'loopback' = 'eth';
+	let statusAt = -1;
+
+	function open(kind: Kind, scope: string | null, format: Format): ShowTable {
+		const id = JSON.stringify([run.device, kind, scope]);
+		let found = tables.get(id);
+		if (!found) tables.set(id, (found = { kind, scope, device: run.device, format, items: new Map(), runs: new Set(), rerun: false, repeated: 0 }));
+		if (!found.runs.has(run)) {
+			// The same command once more: its earlier output is out of date.
+			for (const earlier of found.runs) {
+				if (run.command === null || !sameCommand(earlier.command, run.command)) continue;
+				for (const [key, item] of found.items) if (item.run === earlier) found.items.delete(key);
+				found.runs.delete(earlier);
+				found.rerun = true;
+			}
+			found.runs.add(run);
+			run.tables.add(found);
+			if (run.line) read.add(run.line);
+		}
+		return found;
+	}
+
+	function put(into: ShowTable, key: string, item: Omit<Item, 'run'>): Item {
+		if (into.items.get(key)?.run === run) into.repeated++;
+		const kept = { ...item, run };
+		into.items.set(key, kept);
+		return kept;
+	}
+
+	// A route is complete when the next one starts, as its next hops can take several lines.
+	function endRoute() {
+		if (!route) return;
+		const { table: into, key, name, sources, metrics, hops } = route;
+		const joined = (set: Set<string>, by = ', ') => [...set].sort().join(by);
+		const fields: Field[] = [['Source', joined(sources)]];
+		if (metrics.size) fields.push(['Distance/metric', joined(metrics)]);
+		if (hops.size) fields.push(['Next hop', joined(hops, '; ')]);
+		put(into, key, { name, fields });
+		route = null;
+	}
+
+	function startRoute(address: string, length: string, source: string | null, format: Format): boolean {
+		const plain = canonical(address);
+		if (!plain || Number(length) > (plain.includes(':') ? 128 : 32)) return false;
+		endRoute();
+		const name = `${plain}/${Number(length)}`;
+		const kind = plain.includes(':') ? 'route6' : 'route4';
+		route = { table: open(kind, vrf, format), key: name, name, sources: new Set(source ? [source] : []), metrics: new Set(), hops: new Set() };
+		return true;
+	}
+
+	// What follows an IOS prefix, on its line or the next.
+	function iosHop(text: string): boolean {
+		if (!route) return false;
+		const metric = text.match(/^\[(\d+\/\d+)\](?:\s+via\s+|,\s*)?(.*)$/);
+		const connected = text.match(/^is (directly connected|a summary)(?:,\s*(.*))?$/);
+		const via = text.match(/^via\s+(.+)$/);
+		if (!metric && !connected && !via) return false;
+		if (metric) route.metrics.add(metric[1]);
+		const hop = parts(metric?.[2] ?? connected?.[2] ?? via?.[1] ?? '');
+		if (connected) hop.unshift(connected[1] === 'a summary' ? 'summary' : 'connected');
+		if (hop.length) route.hops.add(hop.join(', '));
+		return true;
+	}
+
+	function nxHop(text: string): boolean {
+		const via = text.match(/^(\*{0,2})via\s+(.+)$/);
+		if (!route || !via) return false;
+		const all = parts(via[2]);
+		const at = all.findIndex((part) => /^\[\d+\/\d+\]$/.test(part));
+		if (at < 0) return false;
+		route.metrics.add(all[at].slice(1, -1));
+		route.hops.add(all.slice(0, at).join(', ') + (via[1] ? '' : ' (not best)'));
+		const source = all.slice(at + 1).join(', ');
+		if (source) route.sources.add(source);
+		return true;
+	}
+
+	function routeLine(line: string): boolean {
+		const nx = line.match(NX_ROUTE);
+		if (nx) {
+			section = 'route4';
+			return startRoute(nx[1], nx[2], null, 'nxos');
+		}
+		if (section === 'route4') {
+			if (/^'.+' denotes /.test(line) || /^'%<string>'/.test(line)) return true;
+			const group = line.match(/^\S+?\/(\d+) is (variably )?subnetted\b/);
+			if (group) {
+				endRoute();
+				groupLength = group[2] ? null : group[1];
+				return true;
+			}
+			if (route && (route.table.format === 'nxos' ? nxHop(line) : iosHop(line))) return true;
+		}
+		const ios = line.match(IOS_ROUTE);
+		if (!ios) return false;
+		const [, code, address, length = groupLength, tail = ''] = ios;
+		// Without a table around it, only a whole route line counts as one.
+		if (section !== 'route4' && !(ios[3] && /^(?:\[\d+\/\d+\]|is directly connected|is a summary)/.test(tail))) return false;
+		if (length === null || (tail && !/^(?:\[\d+\/\d+\]|is directly connected|is a summary)/.test(tail))) return false;
+		if (!startRoute(address, length, code.replace(/\s+/g, ' '), 'ios')) return false;
+		section = 'route4';
+		if (tail) iosHop(tail);
+		return true;
+	}
+
+	function bgpRow(line: string): boolean {
+		const row = line.match(BGP_ROW);
+		const name = row && canonical(row[1]);
+		if (!row || !name) return false;
+		const [, , as, age, last] = row;
+		const established = /^\d+$/.test(last);
+		const fields: Field[] = [
+			['State', established ? 'Established' : last],
+			['AS', as],
+		];
+		if (established) fields.push(['Prefixes received', last]);
+		put(table!, name, { name, fields, up: established, uptime: established ? uptimeOf(age) : undefined });
+		return true;
+	}
+
+	function ospfRow(line: string): boolean {
+		const row = line.match(OSPF_ROW);
+		if (!row) return false;
+		const [, id, priority, state, role, time, address, port] = row;
+		const plain = state.replace('TWOWAY', '2WAY');
+		const up = plain === 'FULL' || plain === '2WAY';
+		const fields: Field[] = [
+			['State', role === '-' ? plain : `${plain}/${role}`],
+			['Priority', priority],
+		];
+		// OSPFv3 has the neighbor's interface number here, which says nothing on its own.
+		if (section === 'ospf') fields.push(['Address', address]);
+		put(table!, `${id} ${port}`, { name: `${id} on ${port}`, fields, up, uptime: up && table!.format === 'nxos' ? uptimeOf(time) : undefined });
+		return true;
+	}
+
+	// "show interfaces status". The name can hold spaces and any word, so the status is taken from
+	// its column; a table that lost its spacing falls back to the last status word.
+	function statusRow(raw: string): boolean {
+		const line = raw.trimStart();
+		const at = statusAt - (raw.length - line.length);
+		const aligned = statusAt > 0 && /\s/.test(raw[statusAt - 1] ?? '') && /^[A-Za-z]\S*\s+\S/.test(raw.slice(statusAt)) ? [line.slice(0, at), raw.slice(statusAt)] : null;
+		const loose = line.match(new RegExp(String.raw`^(\S+\s+(?:.*\s)?)((?:${STATUS_WORD})\s.*)$`));
+		const [front, back] = aligned ?? (loose ? [loose[1], loose[2]] : []);
+		const rest = back?.trim().match(/^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);
+		const port = front?.match(/^\S+/)?.[0];
+		if (!rest || !port || !/\d/.test(port)) return false;
+		const fields: Field[] = [
+			['Status', rest[1]],
+			['VLAN', rest[2]],
+			['Duplex', rest[3]],
+			['Speed', rest[4]],
+			['Name', front!.slice(port.length).trim()],
+			['Type', rest[5]?.trim() ?? ''],
+		];
+		put(table!, port, { name: port, fields, up: rest[1] === 'connected' });
+		return true;
+	}
+
+	function ipRow(line: string): boolean {
+		const nx = line.match(/^(\S+)\s+(\S+)\s+(protocol-\S+)$/);
+		if (nx) {
+			put(table!, nx[1], { name: nx[1], fields: [['Status', nx[3]], ['Address', nx[2]]], up: nx[3].startsWith('protocol-up') });
+			return true;
+		}
+		const ios = line.match(/^(\S+)\s+(\S+)\s+(?:YES|NO)\s+\S+\s+(administratively down|\S+)\s+(\S+)$/i);
+		if (!ios) return false;
+		put(table!, ios[1], { name: ios[1], fields: [['Status', ios[3]], ['Protocol', ios[4]], ['Address', ios[2]]], up: ios[3] === 'up' && ios[4] === 'up' });
+		return true;
+	}
+
+	function descriptionRow(line: string): boolean {
+		const row = line.match(/^(\S+)\s+(admin down|\S+)\s+(up|down)(?:\s+(.*))?$/);
+		if (!row) return false;
+		put(table!, row[1], { name: row[1], fields: [['Status', row[2]], ['Protocol', row[3]], ['Description', row[4] ?? '']], up: row[2] === 'up' && row[3] === 'up' });
+		return true;
+	}
+
+	// NX-OS "show interface brief": a table for each kind of interface.
+	function briefRow(line: string): boolean {
+		if (/^Interface(?:\s+Ch #)?$/i.test(line)) return true;
+		const row = line.match(
+			{
+				mgmt: /^(\S+)\s+(?<vrf>\S+)\s+(?<status>up|down)\s+(?<address>\S+)\s+(?<speed>\S+)\s+(?<mtu>\d+)$/,
+				eth: /^(\S+)\s+(?<vlan>\S+)\s+\S+\s+(?<mode>\S+)\s+(?<status>up|down)\s+(?<reason>\S.*?)\s+(?<speed>\S+)\s+(?<group>\S+)$/,
+				svi: /^(\S+)\s+(?<vlan>\S+)\s+(?<status>up|down)\s+(?<reason>\S.*)$/,
+				loopback: /^(\S+)\s+(?<status>up|down)\s+(?<description>\S.*)$/,
+			}[columns],
+		);
+		if (!row) return false;
+		const labels = { status: 'Status', reason: 'Reason', vlan: 'VLAN', mode: 'Mode', speed: 'Speed', group: /^po/i.test(row[1]) ? 'Protocol' : 'Port channel', vrf: 'VRF', address: 'Address', mtu: 'MTU', description: 'Description' };
+		const groups = row.groups!;
+		const fields = Object.entries(labels).flatMap(([key, label]): Field[] => (groups[key] === undefined ? [] : [[label, groups[key]]]));
+		put(table!, row[1], { name: row[1], fields, up: groups.status === 'up' });
+		return true;
+	}
+
+	// The lines that say which table follows. True when the line is one.
+	function heading(raw: string, line: string): boolean {
+		const start = (kind: Kind, scope: string | null, format: Format) => {
+			endRoute();
+			half = null;
+			section = kind;
+			table = open(kind, scope, format);
+			return true;
+		};
+		const vrfLine = line.match(/^Routing Table:\s+(\S+)$/) ?? line.match(/^IPv6 Routing Table - (?:(\S+) - )?\d+ entries$/);
+		if (vrfLine) {
+			endRoute();
+			vrf = vrfName(vrfLine[1] ?? 'default');
+			vrfNamed = true;
+			groupLength = null;
+			start(line.startsWith('IPv6') ? 'route6' : 'route4', vrf, 'ios');
+			section = 'route4';
+			return true;
+		}
+		if (/^Codes:.*\b(?:connected|local)\b/i.test(line)) {
+			endRoute();
+			if (!vrfNamed) {
+				vrf = '';
+				start('route4', vrf, 'ios');
+			}
+			vrfNamed = false;
+			groupLength = null;
+			section = 'route4';
+			legend = true;
+			return true;
+		}
+		const nxRoutes = line.match(/^(IP|IPv6) Rout(?:e|ing) Table for VRF "(.+)"$/);
+		if (nxRoutes) {
+			endRoute();
+			vrf = vrfName(nxRoutes[2]);
+			start(nxRoutes[1] === 'IPv6' ? 'route6' : 'route4', vrf, 'nxos');
+			section = 'route4';
+			return true;
+		}
+
+		const nxBgp = line.match(/^BGP summary information for VRF (\S+), address family (.+)$/);
+		if (nxBgp) {
+			endRoute();
+			family = scopeOf(nxBgp[2].trim(), vrfName(nxBgp[1]));
+			familyFormat = 'nxos';
+			section = 'bgp-head';
+			return true;
+		}
+		const iosFamily = line.match(/^For address family: (.+)$/);
+		if (iosFamily) {
+			endRoute();
+			family = scopeOf(iosFamily[1].trim().replace('E-VPN', 'EVPN'), commandVrf(run.command));
+			familyFormat = 'ios';
+			section = 'bgp-head';
+			return true;
+		}
+		if (HEAD.bgp.test(line)) {
+			const asked = commandFamily(run.command);
+			start('bgp', family ?? (asked && scopeOf(asked, commandVrf(run.command))), family === null ? 'ios' : familyFormat);
+			family = null;
+			return true;
+		}
+
+		const nxOspf = line.match(/^OSPF(?:v3)? Process ID (\S+) VRF (\S+)$/);
+		if (nxOspf) {
+			process = scopeOf(`process ${nxOspf[1]}`, vrfName(nxOspf[2]));
+			return true;
+		}
+		if (process && /^Total number of neighbors: \d+$/.test(line)) {
+			const v3 = /ospfv3|ipv6/i.test(run.command ?? '');
+			return start(v3 ? 'ospf3' : 'ospf', process, 'nxos');
+		}
+		const ospf = line.match(HEAD.ospf);
+		if (ospf) {
+			const nxos = ospf[1].toLowerCase() === 'up';
+			return start(ospf[2].toLowerCase() === 'address' ? 'ospf' : 'ospf3', nxos ? process : '', nxos ? 'nxos' : 'ios');
+		}
+
+		if (HEAD.status.test(line)) {
+			statusAt = raw.search(/\bStatus\b/i);
+			return start('status', '', 'ios');
+		}
+		if (HEAD.ip.test(line)) return start('ip', '', 'ios');
+		const nxIp = line.match(/^IP Interface Status for VRF "(.+)"/);
+		if (nxIp) {
+			vrf = vrfName(nxIp[1]);
+			return start('ip', vrf, 'nxos');
+		}
+		if (HEAD.ipNx.test(line)) return section === 'ip' || start('ip', '', 'nxos');
+		if (HEAD.description.test(line)) return start('description', '', 'ios');
+		for (const kind of ['mgmt', 'eth', 'svi'] as const) {
+			if (!HEAD[kind].test(line)) continue;
+			columns = kind;
+			return start('brief', '', 'nxos');
+		}
+		if (section === 'brief' && HEAD.loopback.test(line)) {
+			columns = 'loopback';
+			return true;
+		}
+		return false;
+	}
+
+	function row(raw: string, line: string, n: number): boolean {
+		if (section === 'bgp-head') return BGP_COUNTERS.test(line);
+		if (section === 'bgp') {
+			// A long neighbor address or AS number pushes the rest of its row to the next line.
+			if (half && bgpRow(`${half.text} ${line}`)) {
+				read.add(half.line);
+				half = null;
+				return true;
+			}
+			half = BGP_START.test(line) ? { line: n, text: line } : null;
+			return bgpRow(line);
+		}
+		if (section === 'ospf' || section === 'ospf3') return ospfRow(line) || /^Neighbor address\s/i.test(line);
+		if (section === 'status') return statusRow(raw);
+		if (section === 'ip') return ipRow(line);
+		if (section === 'description') return descriptionRow(line);
+		if (section === 'brief') return briefRow(line);
+
+		const brief = line.match(IPV6_BRIEF);
+		if (brief) {
+			const [, name, status, protocol] = brief;
+			section = 'ip6';
+			table = open('ip6', '', 'ios');
+			ipv6Interface = put(table, name, { name, fields: [['Status', status], ['Protocol', protocol], ['Address', '']], up: status === 'up' && protocol === 'up' });
+			return true;
+		}
+		if (section === 'ip6' && ipv6Interface) {
+			const address = canonical(line) ?? line.match(/^(unassigned|unnumbered.*)$/i)?.[1];
+			if (!address) return false;
+			const field = ipv6Interface.fields[2];
+			field[1] = [...(field[1] ? field[1].split(', ') : []), address].sort().join(', ');
+			return true;
+		}
+		return routeLine(line);
+	}
+
+	textLines(text).forEach((written, i) => {
+		const n = i + 1;
+		const raw = written.replace(/\x08/g, '').replace(MORE, '');
+		const line = raw.trim();
+
+		const prompt = line.match(PROMPT);
+		// After a prompt any command starts a new output; without one, only "show" is told from text.
+		const command = (prompt ? prompt[2] : line).match(SHOW)?.[1] ?? prompt?.[2];
+		if (command !== undefined) {
+			endRoute();
+			section = null;
+			table = null;
+			legend = false;
+			vrf = '';
+			vrfNamed = false;
+			family = null;
+			process = '';
+			groupLength = null;
+			half = null;
+			if (command) {
+				run = { device: prompt ? prompt[1].replace(/\(.*$/, '') : run.device, command, line: n, other: 0, tables: new Set() };
+				runs.push(run);
+			} else read.add(n);
+			return;
+		}
+		if (!line) {
+			legend = false;
+			if (section || raw !== written) read.add(n);
+			return;
+		}
+		if (isNoise(line)) {
+			if (section) read.add(n);
+			return;
+		}
+		// "E1 - OSPF external type 1": the legend runs up to the first line of another form. IOS leaves
+		// no blank line after it in the IPv6 table.
+		legend &&= / - /.test(line);
+		if (legend || heading(raw, line) || (section && /^-{5,}$/.test(line)) || row(raw, line, n)) {
+			if (!/^BGP router identifier/.test(line)) read.add(n);
+			return;
+		}
+		// The counters under this line belong to the summary; the line itself has the local AS.
+		if (/^BGP router identifier/.test(line)) section = 'bgp-head';
+		run.other++;
+	});
+	endRoute();
+	return { tables: [...tables.values()], runs, read };
+}

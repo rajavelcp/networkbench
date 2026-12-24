@@ -1018,8 +1018,10 @@ syntax it does not support.
 
 - **Page:** `/tools/diff/` (`src/pages/tools/diff.astro`)
 - **Runs:** in the browser
-- **Logic:** `src/lib/diff.ts`; tests in `tests/diff.test.ts`
-- **What it does:** compares two configurations or texts line by line, ignoring timestamps.
+- **Logic:** `src/lib/diff.ts` and, for show output, `src/lib/show/` (`parse.ts`, `compare.ts`), drawn by
+  `src/ui/diff/show.ts`; tests in `tests/diff.test.ts`, `tests/show-parse.test.ts` and `tests/show-compare.test.ts`
+- **What it does:** compares two configurations or texts line by line, ignoring timestamps. With
+  Cisco `show` output, lists the routes, neighbors and interfaces lost, added or changed.
 
 **How it works.**
 
@@ -1040,10 +1042,27 @@ syntax it does not support.
    (`changedParts`), the section line above each change (`visibleRows`), counts of added and
    removed lines, and the result as unified text to copy (`toText`).
 
-**How it is tested.** `tests/diff.test.ts` covers the preparation rules, the anchoring, the edit
-limit and the visible rows.
+**Show output.** When both texts hold a table it knows, the page compares the tables first.
 
-**Not covered.** It compares lines, not what the configuration means. For the commands that turn
+1. **Reading** (`readShow`). A text is split into runs, one for each prompt and command, and its
+   tables are found by their heading lines (routes also by their shape). Each row becomes a name
+   and labeled fields; ages, timers, counters and the order of next hops are dropped there. The
+   numbers of the lines read are kept.
+2. **Matching** (`compareShow`). Tables are matched by kind and VRF, address family or OSPF process,
+   and by device when a text has several; rows by name. A command that ran and printed nothing is
+   an empty table. A table found on one side only is named and not compared.
+3. **Output.** Lost, went down, changed, came up and added rows, with only the fields that differ.
+   Notes say when the two commands differ, or when a neighbor is up on both sides but for a shorter
+   time after. Every line not read into a table goes through the line by line comparison above and
+   is shown as "Other lines". "Plain text" (`?read=text`) compares every line instead.
+
+**How it is tested.** `tests/diff.test.ts` covers the preparation rules, the anchoring, the edit
+limit and the visible rows. `tests/show-parse.test.ts` holds each form of output, and
+`tests/show-compare.test.ts` prints random route tables with random ages and order and expects
+exactly the changes made to them; it also checks that no example configuration is taken for show
+output.
+
+**Not covered.** Show output is read for IOS-XE and NX-OS only. For a configuration it compares lines, not what the configuration means. For the commands that turn
 one configuration into the other, the page links to Config remediation.
 
 ### Network design

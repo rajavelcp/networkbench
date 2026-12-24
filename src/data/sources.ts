@@ -103,7 +103,16 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'Ansible: Using filters to manipulate data', href: `${ANSIBLE}/playbook_guide/playbooks_filters.html` },
 		{ name: 'Ansible: Using the ipaddr filter', href: `${ANSIBLE}/collections/ansible/utils/docsite/filters_ipaddr.html` },
 	],
-	'/tools/diff/': [],
+	'/tools/diff/': [
+		{ name: 'Catalyst 1000 15.2(7)E: Configuring IP Unicast Routing', href: `${CISCO}/td/docs/switches/lan/catalyst1000/software/releases/15_2_7_e/configuration_guides/rtng/b_1527e_routing_c1000_cg/configuring_ip_unicast_routing.html`, use: 'show ip route' },
+		{ name: 'Configure VRF Leaks on IOS XE', href: `${CISCO}/support/docs/ip/ip-routing/216541-vrf-configuration-examples-on-ios-xe.html`, use: 'show ip route vrf' },
+		{ name: 'IOS XE 17: BGP Dynamic Neighbors', href: `${IOS_ROUTING}/m_irg-bgp-dynamic-neighbors.html`, use: 'show ip bgp summary' },
+		{ name: 'Understand Show IP OSPF Neighbor Command Output', href: `${CISCO}/support/docs/ip/open-shortest-path-first-ospf/13688-16.html` },
+		{ name: 'Catalyst 9400 17.12: Checking Port Status and Connectivity', href: `${CISCO}/td/docs/switches/lan/catalyst9400/software/release/17-12/configuration_guide/int_hw/b_1712_int_and_hw_9400_cg/checking_port_status_and_connectivity.html`, use: 'show interfaces status' },
+		{ name: 'Configure VXLAN eBGP Peering with External Node on Nexus 9000', href: `${CISCO}/support/docs/switches/nexus-9000-series-switches/221712-configure-vxlan-ebgp-peering-with-extern.html`, use: 'NX-OS show ip route and show ip bgp summary' },
+		{ name: 'Nexus 9000 10.4(x): Configuring the Underlay', href: `${NX_VXLAN}/m_configuring_the_underlay.html`, use: 'NX-OS show ip ospf neighbors' },
+		{ name: 'Nexus 7000: Interfaces Command Reference, Show Commands', href: `${CISCO}/td/docs/switches/datacenter/nexus7000/sw/interfaces/command/cisco_nexus7000_interfaces_command_ref/show_commands.html`, use: 'show interface brief' },
+	],
 	'/tools/mtu/': [
 		rfc(2784, 'GRE'),
 		rfc(7348, 'VXLAN'),

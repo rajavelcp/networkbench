@@ -48,7 +48,7 @@ only in your browser.
 | [Config reference audit](https://networkbench.net/tools/config-references/) | Missing, misspelled and unused objects |
 | [Config remediation](https://networkbench.net/tools/config-remediation/) | Commands from running to intended config |
 | [Network automation playground](https://networkbench.net/tools/automation-playground/) | Jinja-style templates, one file per device |
-| [Config and text compare](https://networkbench.net/tools/diff/) | Two configs or texts, line by line |
+| [Config and text compare](https://networkbench.net/tools/diff/) | Two configs, or show output before and after |
 | **Network design** | |
 | [MTU and overhead calculator](https://networkbench.net/tools/mtu/) | Tunnel overhead, and the packet size that fits |
 | [Throughput calculator](https://networkbench.net/tools/throughput/) | TCP window, loss limits and transfer times |
