@@ -38,6 +38,17 @@ describe('variables', () => {
 		expect(parseVariables('# only a comment\n')).toMatchObject({ ok: true, data: {} });
 	});
 
+	it('reads variables after many blank lines or comments without stalling', () => {
+		for (const above of ['\n', '\r\n', '  \n', '# note\n']) {
+			const started = performance.now();
+			expect(parseVariables(`${above.repeat(5000)}hostname: sw1`)).toMatchObject({ ok: true, data: { hostname: 'sw1' } });
+			expect(parseVariables(above.repeat(5000))).toMatchObject({ ok: true, data: {} });
+			expect(performance.now() - started).toBeLessThan(1000);
+		}
+		// A lone carriage return ends a comment too, as YAML has it.
+		expect(parseVariables('# note\rhostname: sw1')).toMatchObject({ ok: true, data: { hostname: 'sw1' } });
+	});
+
 	it('reports where a YAML error is, 1-based', () => {
 		const parsed = parseVariables('a: 1\n  b: 2\n');
 		expect(parsed.ok).toBe(false);
