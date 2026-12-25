@@ -14,11 +14,6 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
-				html: 'I searched the two BGP tools for wrong answers. The <a href="/tools/route-policy/">route policy simulator</a> dropped the rest of a sequence after a <code>!</code> comment, skipped route-map lines it could not read without saying so, ran numbered AS-path and community lists in the order of the paste, ignored <code>no</code> lines, and applied <code>set community</code> before <code>set comm-list delete</code> when it was written first; Cisco does the delete first. The <a href="/tools/bgp-best-path/">best-path explainer</a> could choose a dampened path, ignored RPKI states, left out paths with <code>(via default)</code> or a VRF after the next hop, and moved the router’s best mark to another path when one was left out. For IOS-XE multipath it asked only for the same neighboring AS; Cisco asks for the same AS path. If one of these fits your configuration or output, run it again.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
 				html: 'I searched the four calculators for wrong answers. The <a href="/tools/vlsm/">VLSM planner</a> read “Users 1,500” as 500 hosts and “VLAN20” as 20, and could give twice the size needed with 10% growth (a /20 for 1860 hosts, which fit a /21). In what is already in use, it took the masks in lines such as <code>10.0.0.0 255.255.255.0 10.0.1.0 255.255.255.0</code> for addresses, and could plan over those subnets. From a pasted route table it took the default route and the “is variably subnetted” heading for subnets in use. If you planned around a list like that, run it again.',
 			},
 			{
