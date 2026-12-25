@@ -12,6 +12,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-25',
+				html: 'The <a href="/tools/subnet/">subnet calculator</a> and the <a href="/tools/vlsm/">VLSM planner</a> can follow the Google Cloud subnet rules too: the first two and the last two addresses reserved in each primary IPv4 range, and no subnet smaller than a /29.',
+			},
+			{
+				date: '2026-12-25',
 				html: 'New tool: <a href="/tools/route-lookup/">route lookup</a>. Paste <code>show ip route</code> from IOS-XE or NX-OS, type an address, and it shows the route the address takes, the interface the packet leaves by, and why the other routes are not used. When routes seem to be missing from the paste, it says the answer is not certain. I have not checked it on a device.',
 			},
 			{

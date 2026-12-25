@@ -1288,7 +1288,7 @@ and other congestion control behave differently under loss.
 
 - **Page:** `/tools/subnet/` (`src/pages/tools/subnet.astro`)
 - **Runs:** in the browser
-- **Logic:** `src/lib/ip.ts` (the maths), `src/lib/cloud.ts` (the Azure and AWS rules) and
+- **Logic:** `src/lib/ip.ts` (the maths), `src/lib/cloud.ts` (the Azure, AWS and Google Cloud rules) and
   `src/lib/subnet-view.ts` (what the page shows); tests in `tests/ip.test.ts`,
   `tests/cloud.test.ts` and `tests/subnet-view.test.ts`
 - **What it does:** IPv4 and IPv6 subnet details, with a visual divider to split a block into
@@ -1318,8 +1318,8 @@ and other congestion control behave differently under loss.
 4. **Address bar and Copy.** The typed text and the tree, written compactly in pre-order
    (`encodeTree`), go into the address bar as `s`, so a layout can be shared. Copy gives the
    current subnets, one per line.
-5. **Subnet rules.** With Azure or AWS chosen (`c` in the address bar), the hosts leave out the five
-   IPv4 addresses the cloud reserves, a Reserved fact lists each with its use, and a size the cloud
+5. **Subnet rules.** With Azure, AWS or Google Cloud chosen (`c` in the address bar), the hosts leave
+   out the IPv4 addresses the cloud reserves (five, or four for Google Cloud), a Reserved fact lists each with its use, and a size the cloud
    does not take says so in the facts, the divider and "Split into" (`sizeFault`, `hostsIn`).
 
 **How it is tested.** `tests/cloud.test.ts` covers the cloud rules. `tests/ip.test.ts` covers the maths, parsing and the reverse zones;
@@ -1391,8 +1391,8 @@ been checked on a device.
    list (`src/lib/prefix-entries.ts`), less a default route (`readInUse`).
 2. **Sizing.** Each need, plus the headroom, is rounded up to the smallest subnet that holds that
    many hosts plus the network and broadcast addresses, at most a /30. Point-to-point links stay
-   at two hosts, without headroom: a /30, or a /31 if chosen. By the Azure or AWS rules, five
-   addresses are left out instead of two, the smallest subnet is a /29 or a /28, there is no /31,
+   at two hosts, without headroom: a /30, or a /31 if chosen. By the Azure, AWS or Google Cloud
+   rules, five addresses (four for Google Cloud) are left out instead of two, the smallest subnet is a /29 (a /28 for AWS), there is no /31,
    every need gets the headroom, and one larger than the cloud's largest subnet is reported.
 3. **Allocation** (`planSubnets` in `src/lib/vlsm.ts`). The subnets are allocated largest
    first, each in the smallest free block that holds it, and the lowest of those. In an empty

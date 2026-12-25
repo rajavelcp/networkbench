@@ -690,12 +690,18 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   status line says "Copied" to screen readers. The hex has none: it shows two forms, and as the
   widest paired value its icon sat 2 to 4px from the "Decimal" label.
 
-- "Subnet rules" (2026-12-24, here and in the VLSM planner): Standard, Azure or AWS, Standard by
+- "Subnet rules" (2026-12-24, here and in the VLSM planner): Standard, Azure, AWS or Google Cloud, Standard by
   default (Rajavel's choice), kept in the URL as `c`. The rules are in `src/lib/cloud.ts`, tests in
   `tests/cloud.test.ts`. A size the cloud does not take gives no host count. Left out on purpose:
   the sizes single services need (gateways, firewalls), which change, and a separate cloud
   calculator. For IPv6, Azure's planning page names only the first four addresses as reserved, so
   the last is listed for AWS alone.
+- Google Cloud (2026-12-25, Rajavel's ask; `c=gcp`) reserves four IPv4 addresses, not five: the first
+  two and the last two of the primary range. A secondary range (GKE pods, for example) reserves none,
+  and both pages say so, as no choice for it is offered. Its document allows a /4 but says most
+  ranges that large are refused and advises /8, so a /4 to /7 gets a note, not a refusal. Its IPv6
+  reservations are ranges: the first and last /96 of an internal /64 (told by the ULA address). For
+  an external /64 the document reserves nothing but gives the second /65 to load balancers.
 
 ## Prefix calculator
 

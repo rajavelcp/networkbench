@@ -1,7 +1,7 @@
 // Dividing an IPv4 block among subnets of different sizes, for the VLSM planner. Tests:
 // tests/vlsm.test.ts.
 
-import { type Cloud, RESERVED, cloudName, cloudSizes } from './cloud';
+import { type Cloud, cloudName, cloudSizes, reservedCount, reservedEnds } from './cloud';
 import { plural } from './format';
 import { type Prefix, type Range, type Subnet, cidr, formatAddress, maskFromPrefix, mergeRanges, prefixToRange, rangeSize, rangeToPrefixes, subtractRanges } from './ip';
 import { readEntries } from './prefix-entries';
@@ -51,7 +51,7 @@ export function readNeeds(text: string, { growth, p2p, cloud = null }: NeedOptio
 	const needs: Need[] = [];
 	const oversized: string[] = [];
 	const sizes = cloud ? cloudSizes(cloud) : { largest: 0, smallest: 30 };
-	const reserved = cloud ? RESERVED : 2;
+	const reserved = cloud ? reservedCount(cloud) : 2;
 	const skipped: string[] = [];
 	text.split('\n').forEach((raw, i) => {
 		const line = raw.trim();
@@ -153,19 +153,19 @@ export function planSubnets(block: Subnet, needs: Need[], inUse: Range[] = []): 
 const text = (value: bigint) => formatAddress(value, 4);
 
 // An allocation as the table and the CSV show it. A /31 or /32 has no network or broadcast
-// address of its own, so every address in it can be used. A cloud keeps the first four and the last.
+// address of its own, so every address in it can be used. A cloud keeps some at each end (reservedEnds).
 export function describeAllocation({ name, hosts, prefix, subnet }: Allocation, cloud: Cloud | null = null) {
 	const range = prefixToRange(subnet);
 	const tiny = prefix >= 31;
-	const reserved = tiny ? 0 : cloud ? RESERVED : 2;
+	const { start, end } = tiny ? { start: 0, end: 0 } : cloud ? reservedEnds(cloud) : { start: 1, end: 1 };
 	return {
 		name,
 		hosts,
 		subnet: cidr(subnet),
 		mask: text(maskFromPrefix(prefix, 32)),
-		first: text(tiny ? range.start : range.start + BigInt(reserved - 1)),
-		last: text(tiny ? range.end : range.end - 1n),
+		first: text(range.start + BigInt(start)),
+		last: text(range.end - BigInt(end)),
 		broadcast: tiny ? '' : text(range.end),
-		usable: 2 ** (32 - prefix) - reserved,
+		usable: 2 ** (32 - prefix) - start - end,
 	};
 }
