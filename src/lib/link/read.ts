@@ -8,7 +8,7 @@
 //   only read from the port's own lines or "system default switchport", never assumed.
 // - The MTU is 1500; "system mtu" sets it for a whole Catalyst 9000, and a port's own "mtu" wins.
 
-import { type Subnet, parseSubnet } from '../ip';
+import { type Subnet, formatAddress, parseAddress, parseSubnet } from '../ip';
 import { type Platform, type PlatformChoice, readPlatform } from '../platform';
 import { interfaceName, vlanList } from '../config/references';
 import { type ConfigLine, parseTree, walk } from '../config/tree';
@@ -35,6 +35,8 @@ export interface Interface {
 	kind: InterfaceKind;
 	lines: ConfigLine[];
 	vrf: string;
+	// Interface templates and port profiles it takes lines from that the paste does not hold.
+	missing: string[];
 }
 
 export interface Device {
@@ -56,19 +58,83 @@ const kindOf = (id: string): InterfaceKind => {
 	return /ethernet|gige|^mgmt/.test(id) ? 'physical' : 'other';
 };
 
+// The interfaces an "interface" line names: one, or the ports of "range Gi1/0/1 - 4, Gi1/0/7" and
+// NX-OS's "Ethernet1/1-4".
+function namesOf(node: ConfigLine): string[] {
+	const range = node.lower[1] === 'range';
+	const words = node.words.slice(range ? 2 : 1).filter((w) => !/^(point-to-point|multipoint|l2transport)$/i.test(w));
+	return words
+		.join('')
+		.split(',')
+		.flatMap((part) => {
+			const m = /^([a-z-]+[\d/.]*?)(\d+)-(?:[a-z\d/]*[a-z/])?(\d+)$/i.exec(part);
+			if (!m) return part ? [part] : [];
+			const [lo, hi] = [Number(m[2]), Number(m[3])];
+			return hi < lo || hi - lo > 1000 ? [part] : Array.from({ length: hi - lo + 1 }, (_, n) => `${m[1]}${lo + n}`);
+		});
+}
+
+// The lines that hold once each has been typed: "no mtu" takes "mtu 9216" back, and "switchport"
+// takes "no switchport" back.
+function settled(lines: ConfigLine[]): ConfigLine[] {
+	let out: ConfigLine[] = [];
+	for (const node of lines) {
+		const command = node.lower.join(' ');
+		const undone = command.startsWith('no ') ? command.slice(3) : null;
+		out = out.filter((o) => {
+			const earlier = o.lower.join(' ');
+			return undone === null ? earlier !== `no ${command}` : earlier !== undone && !earlier.startsWith(`${undone} `);
+		});
+		out.push(node);
+	}
+	return out;
+}
+
+const TEMPLATE = /^(?:source template|inherit port-profile) (\S+)/i;
+
+// The lines of an interface with those of its templates and port profiles before them, as its own
+// lines win.
+function withTemplates(lines: ConfigLine[], templates: Map<string, ConfigLine>, missing: string[], seen = new Set<string>()): ConfigLine[] {
+	const from = lines.flatMap((node) => {
+		const name = TEMPLATE.exec(node.words.join(' '))?.[1];
+		if (!name || seen.has(name)) return [];
+		seen.add(name);
+		const template = templates.get(name);
+		if (!template) missing.push(name);
+		return template ? withTemplates(template.children, templates, missing, seen) : [];
+	});
+	return [...from, ...lines];
+}
+
+// A line that only exists under an interface but stands at the left margin after one: the paste has
+// lost its indentation, or has the prompts of a session in it, so no line can be given to its interface.
+export function strayLine(text: string): { line: number; text: string } | null {
+	let after = false;
+	for (const node of parseTree(text)) {
+		const command = node.words.join(' ').replace(/^\S+\(config[^)]*\)#\s*/i, '');
+		if (/^interface \S/i.test(command)) after = true;
+		else if (after && /^(no )?(switchport|ip address|ipv6 address|channel-group \d|encapsulation dot1q|shutdown$|ip (router )?ospf \S+ area|vrf member)\b/i.test(command)) return { line: node.line, text: command };
+	}
+	return null;
+}
+
 export function readDevice(text: string, choice: PlatformChoice, side: Side): Device {
 	const tree = parseTree(text);
 	const read = readPlatform(text);
 	const interfaces = new Map<string, Interface>();
+	const templates = new Map<string, ConfigLine>();
 	for (const node of walk(tree)) {
-		if (node.lower[0] !== 'interface' || node.words.length < 2 || node.lower[1] === 'range') continue;
-		if (node.parent) continue;
-		const name = node.words.slice(1).filter((w) => !/^(point-to-point|multipoint|l2transport)$/i.test(w)).join('');
-		const id = interfaceName(name);
-		const known = interfaces.get(id);
-		if (known) known.lines.push(...node.children);
-		else interfaces.set(id, { id, name, line: node.line, kind: kindOf(id), lines: [...node.children], vrf: 'default' });
+		const template = /^(?:template|port-profile(?: type \S+)?) (\S+)$/i.exec(node.words.join(' '));
+		if (template && !node.parent) templates.set(template[1], node);
+		if (node.lower[0] !== 'interface' || node.words.length < 2 || node.parent) continue;
+		for (const name of namesOf(node)) {
+			const id = interfaceName(name);
+			const known = interfaces.get(id);
+			if (known) known.lines.push(...node.children);
+			else interfaces.set(id, { id, name, line: node.line, kind: kindOf(id), lines: [...node.children], vrf: 'default', missing: [] });
+		}
 	}
+	for (const i of interfaces.values()) i.lines = settled(withTemplates(i.lines, templates, i.missing));
 	for (const i of interfaces.values()) i.vrf = find(i.lines, /^(?:(?:ip )?vrf forwarding|vrf member) (\S+)$/i)?.m[1] ?? 'default';
 	const hostname = find(tree, /^(?:hostname|switchname) (\S+)$/i)?.m[1] ?? '';
 	return { side, name: hostname || `End ${side.toUpperCase()}`, hostname, platform: choice === 'auto' ? read.platform : choice, sure: choice !== 'auto' || read.sure, tree, interfaces };
@@ -197,7 +263,7 @@ export function switchingOf(d: Device, i: Interface): Switching {
 		native: number(i.lines, /^switchport trunk native vlan (\d+)$/i) ?? { value: 1 },
 		allowed: allowedVlans(i),
 		dtp: d.platform === 'ios' && !flag(i.lines, 'switchport nonegotiate')?.value,
-		tagsNative: own ?? flag(d.tree, 'vlan dot1q tag native') ?? { value: false },
+		tagsNative: own ?? flag(d.tree, 'vlan dot1q tag native(?: exclude control)?') ?? { value: false },
 		voice: number(i.lines, /^switchport voice vlan (\d+)$/i),
 	};
 }
@@ -251,30 +317,52 @@ export function addressesOf(d: Device, i: Interface, family: 4 | 6): Address[] {
 }
 
 export const unnumbered = (i: Interface) => !!find(i.lines, /^ip unnumbered /i);
-export const runsIpv6 = (i: Interface) => !!find(i.lines, /^ipv6 (enable|address .+)$/i);
+export const runsIpv6 = (i: Interface) => !!find(i.lines, /^ipv6 (enable|address .+|link-local .+)$/i);
+
+// The link-local address a line sets; without one the interface makes its own.
+export function linkLocalOf(i: Interface): string | null {
+	const found = find(i.lines, /^ipv6 (?:address ([\da-f:.]+)(?:\/\d+)? link-local|link-local ([\da-f:.]+))/i);
+	const a = found && parseAddress(found.m[1] ?? found.m[2]);
+	return a ? formatAddress(a.value, a.family) : null;
+}
+
+// Whether an address comes from somewhere the paste does not show: another device, a prefix
+// delegated to the router, or an interface that was not pasted.
+export function learned(d: Device, i: Interface, family: 4 | 6): boolean {
+	if (family === 6) return !!find(i.lines, /^ipv6 address (?!use-link-local-only)[a-z][\w.-]*( |$)/i) && !find(i.lines, /^ipv6 address [\da-f]*:/i);
+	return !!find(i.lines, /^ip address (dhcp|negotiated|pool)\b/i) || (unnumbered(i) && !addressesOf(d, i, 4).length);
+}
 
 // --- MTU
 
 export function portMtu(d: Device, i: Interface): Value<number> {
 	const own = number(i.lines, /^mtu (\d+)$/i);
 	if (own) return own;
-	return (d.platform === 'ios' && number(d.tree, /^system mtu (\d+)$/i)) || { value: 1500 };
+	if (d.platform === 'ios') {
+		// Catalyst 3750 and the like: "system mtu" is for the 10/100 ports and "jumbo" for the rest.
+		const jumbo = /^fastethernet/.test(i.id) ? null : number(d.tree, /^system mtu jumbo (\d+)$/i);
+		return jumbo ?? number(d.tree, /^system mtu (\d+)$/i) ?? { value: 1500 };
+	}
+	return { value: 1500 };
 }
 
 // The largest IP packet an interface sends, or null where the guides read do not say.
 export function ipMtu(d: Device, i: Interface, family: 4 | 6): Value<number> | null {
 	const own = d.platform === 'ios' ? number(i.lines, family === 4 ? /^ip mtu (\d+)$/i : /^ipv6 mtu (\d+)$/i) : null;
 	if (own) return own;
+	if (d.platform === 'ios' && !find(i.lines, /^mtu \d+$/i) && find(d.tree, /^system mtu (jumbo|routing) \d+$/i)) return number(d.tree, /^system mtu routing (\d+)$/i) ?? number(d.tree, /^system mtu (\d+)$/i) ?? { value: 1500 };
 	if (i.kind !== 'sub' || find(i.lines, /^mtu \d+$/i)) return portMtu(d, i);
 	const parent = d.interfaces.get(i.id.replace(/\.\d+$/, ''));
 	const above = parent ? portMtu(d, parent) : { value: 1500 };
 	return d.platform === 'nxos' && above.line ? null : above;
 }
 
-// Whether an interface is switched off, or null when a Nexus SVI has neither line: it starts
-// shut down, and the paste may have left "no shutdown" out.
+// Whether an interface is switched off, or null when a Nexus port or SVI has neither line: both start
+// shut down (Nexus 9000 interfaces guide), and the paste may have left "no shutdown" out.
 export function shutdownOf(d: Device, i: Interface): Value<boolean> | null {
 	const found = flag(i.lines, 'shutdown');
 	if (found) return found;
-	return d.platform === 'nxos' && i.kind === 'svi' ? null : { value: false };
+	if (d.platform === 'ios' || !(i.kind === 'svi' || i.kind === 'physical') || i.id.startsWith('mgmt')) return { value: false };
+	const up = i.kind === 'physical' && layerOf(d, i).value === 'switched' ? flag(d.tree, 'system default switchport shutdown') : null;
+	return up && !up.value ? up : null;
 }

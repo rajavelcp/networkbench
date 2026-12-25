@@ -1234,7 +1234,12 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Never fill in a missing fact. A default is shown as "(default)"; what the paste does not decide is
   "Cannot tell": a Nexus port with neither `switchport` nor `no switchport` (its default differs by
   model), a Nexus SVI without `no shutdown`, the MTU of a Nexus subinterface under a port with its
-  own, keys encrypted for their device, a peer group that was not pasted.
+  own, keys encrypted for their device, a peer group that was not pasted. Since the bug search of
+  2026-12-25 also: a Nexus port without `no shutdown` (its guide's default is shut down), and a
+  routing process, template, port profile or port-channel interface the paste does not hold.
+- A paste that lost its indentation is refused (`strayLine`), as every setting would read as a default
+  and two such ends would fit.
+- A line hidden from "Not compared" (`COMPARED` in `compare.ts`) must be one a row is about.
 - The link is offered only when the pastes point at one pair. With a tie, or when the visitor has
   chosen one end, nothing is filled in.
 - An OSPF MTU mismatch is blamed on the end with the smaller MTU, the one that refuses the packets

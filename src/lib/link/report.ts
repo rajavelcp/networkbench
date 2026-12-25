@@ -5,7 +5,8 @@ import { refusal } from '../vendor';
 import { interfaceName } from '../config/references';
 import { type Comparison, compareLink } from './compare';
 import { guessPair, ports } from './pair';
-import { type Device, bundleOf, readDevice } from './read';
+import { type Device, bundleOf, readDevice, strayLine } from './read';
+import { masked } from './secret';
 
 export interface LinkRequest {
 	a: string;
@@ -47,6 +48,10 @@ function portList(d: Device): Port[] {
 export function handle(request: LinkRequest): LinkResult {
 	const refused = refusal(request.a, request.platformA, 'End A') || refusal(request.b, request.platformB, 'End B');
 	if (refused) return { kind: 'refused', message: refused };
+	for (const [text, end] of [[request.a, 'End A'], [request.b, 'End B']]) {
+		const stray = strayLine(text);
+		if (stray) return { kind: 'error', message: `${end} has “${masked(stray.text)}” on line ${stray.line} without the spaces that put it under its interface, so this tool cannot tell which lines belong together. Paste the output of “show running-config” as the device prints it.` };
+	}
 	const [da, db] = [readDevice(request.a, request.platformA, 'a'), readDevice(request.b, request.platformB, 'b')];
 	// Two devices with one name, or one paste twice, would make every sentence unclear.
 	if (da.name === db.name) {

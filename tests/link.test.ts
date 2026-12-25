@@ -16,7 +16,7 @@ function run(a: string, b: string, more: Partial<LinkRequest> = {}): Compared {
 // Each end as IOS-XE ("ios") or NX-OS ("nx"), with the lines of one port.
 const ios = (lines: string, rest = '') => `hostname R1\nservice timestamps log datetime\ninterface GigabitEthernet1/0/1\n${indent(lines)}\n${rest}`;
 const ios2 = (lines: string, rest = '') => ios(lines, rest).replace('hostname R1', 'hostname R2');
-const nx = (lines: string, rest = '') => `hostname N1\nfeature lacp\ninterface Ethernet1/1\n${indent(lines)}\n${rest}`;
+const nx = (lines: string, rest = '') => `hostname N1\nfeature lacp\ninterface Ethernet1/1\n no shutdown\n${indent(lines)}\n${rest}`;
 const indent = (lines: string) =>
 	lines
 		.split('\n')
@@ -252,7 +252,7 @@ describe('MTU and addresses', () => {
 describe('OSPF', () => {
 	const A = 'no switchport\nip address 192.0.2.1 255.255.255.252\nip ospf 1 area 0';
 	const B = 'no switchport\nip address 192.0.2.2/30\nip router ospf 1 area 0.0.0.0';
-	const pair = (a = '', b = '', restA = '', restB = '') => run(ios(`${A}\n${a}`, restA), nx(`${B}\n${b}`, restB));
+	const pair = (a = '', b = '', restA = 'router ospf 1', restB = 'router ospf 1') => run(ios(`${A}\n${a}`, restA), nx(`${B}\n${b}`, restB));
 
 	it('fits with defaults, and reads network lines', () => {
 		expect(results(pair())).toEqual([]);
