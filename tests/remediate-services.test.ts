@@ -69,7 +69,8 @@ const SPELLINGS: [string, string][] = [
 	['area 1', 'area 0.0.0.1'],
 	[' vrf management', ''],
 ];
-const respell = (line: string) => SPELLINGS.reduce((t, [typed, shown]) => t.replace(new RegExp(`${typed.replace(/\./g, '\\.')}(?= |\\n|$)`, 'g'), shown).replace('permit 89 ', 'permit ospf '), line);
+const literal = (t: string) => t.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+const respell = (line: string) => SPELLINGS.reduce((t, [typed, shown]) => t.replace(new RegExp(`${literal(typed)}(?= |\\n|$)`, 'g'), shown).replace('permit 89 ', 'permit ospf '), line);
 
 class Switch extends Modes {
 	over = /^(role priority|system-priority|delay restore|system-mac|auto-recovery|peer-keepalive|priority|timers|service-policy type (queuing|network-qos)|action|router-id|autonomous-system|ip (hello-interval|hold-time|authentication (mode|key-chain)) eigrp|is-type|isis (metric|circuit-type|priority)|ip access-group|ip pim (dr-priority|hello-interval|ssm)|ip igmp|ospfv3|ipv6 router ospfv3|variance|mtu|set |bandwidth|hsrp version)/;
@@ -268,7 +269,7 @@ function nxos(r: Rand): { shown: string; typed: string } {
 	const shown = text(sections, '  ');
 	const loose = text(shuffle(sections).map((s): Section => (/^(interface|router|vpc)/.test(s[0]) ? [s[0], ...shuffle(s.slice(1))] : s)), '  ');
 	const typed = SPELLINGS.slice(0, 8)
-		.reduce((t, [hand, device]) => t.replace(new RegExp(`(?<!match dscp |[\\d.])${device.replace(/[./]/g, '\\$&')}(?= |\\n|$)`, 'g'), () => (n(2) ? hand : device)), loose)
+		.reduce((t, [hand, device]) => t.replace(new RegExp(`(?<!match dscp |[\\d.])${literal(device)}(?= |\\n|$)`, 'g'), () => (n(2) ? hand : device)), loose)
 		.replace(/^( +hsrp \d+)$/gm, (all) => (n(2) ? `${all} ipv4` : all))
 		.replace(/^(class-map) type qos match-all/gm, '$1')
 		.replace(/^policy-map type qos/gm, 'policy-map')
