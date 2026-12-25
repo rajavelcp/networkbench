@@ -12,7 +12,7 @@ describe('lines', () => {
 	});
 
 	it('treats "no X" and "X" as the two states of one setting', () => {
-		expect(fix('interface Gi1\n shutdown\n no ip redirects', 'interface Gi1\n no shutdown\n ip redirects', 'ios')).toBe('interface Gi1\n no shutdown\n ip redirects');
+		expect(fix('interface Gi1\n shutdown\n no ip redirects', 'interface Gi1\n no shutdown\n ip redirects', 'ios')).toBe('interface Gi1\n ip redirects\n no shutdown');
 		expect(fix('interface Ethernet1/1\n  no shutdown', 'interface Ethernet1/1', 'nxos')).toBe('interface Ethernet1/1\n  shutdown');
 		// IOS does not show "no shutdown", so without the line the port is up as well.
 		expect(fix('interface Gi1\n no shutdown', 'interface Gi1', 'ios')).toBe('');
@@ -453,7 +453,7 @@ describe('random BGP neighbors on a device that refuses a neighbor it does not h
 	};
 	const make = () => {
 		const groups = ['G1', 'G2'].filter(() => rand(2));
-		const peers = ['192.0.2.1', '192.0.2.2', '2001:db8::1'].filter(() => rand(3));
+		const peers = ['192.0.2.1', '192.0.2.2', '2001:DB8::1'].filter(() => rand(3));
 		const out = ['router bgp 65000', ...groups.flatMap((g) => [` neighbor ${g} peer-group`, ` neighbor ${g} remote-as 65001`])];
 		for (const p of peers) {
 			const group = groups.length && rand(2) ? groups[rand(groups.length)] : null;
@@ -536,7 +536,6 @@ describe('the samples', () => {
 				'route-map TO-WAN permit 10',
 				' match ip address prefix-list LAN',
 				' no match ip address prefix-list LAN-OLD',
-				'no interface Loopback9',
 				'interface GigabitEthernet0/0/0',
 				' no ip verify unicast source reachable-via rx  [check]',
 				' description WAN uplink, circuit ABC-123',
@@ -545,6 +544,7 @@ describe('the samples', () => {
 				' no ip helper-address 10.20.1.10',
 				' ip helper-address 10.20.1.20',
 				' no shutdown',
+				'no interface Loopback9',
 				'no ip prefix-list LAN-OLD seq 5 permit 10.20.0.0/16 le 24',
 			],
 			warnings: [],

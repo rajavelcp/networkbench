@@ -106,7 +106,9 @@ function oncePerKey(nodes: Node[]): Node[] {
 }
 
 // The same line, but for how an interface in it is spelled and the case of the words a rule reads.
-const sameText = (a: string, b: string) => a === b || fullNames(a) === fullNames(b);
+// "force" is only for the moment a channel-group is set: NX-OS does not show it.
+const plain = (text: string) => fullNames(text).replace(/^(channel-group \d+) force\b/i, '$1');
+const sameText = (a: string, b: string) => a === b || plain(a) === plain(b);
 // Whether two lines with one key are about the same thing: names are case-sensitive.
 const sameName = (a: Node, b: Node) => a.key.startsWith('=') || sameInterface(a, b) || sameText(a.text.replace(/^no /, ''), b.text.replace(/^no /, ''));
 
@@ -209,6 +211,8 @@ interface Replace {
 	removeWhole?: boolean;
 	// The matched text holds a name, and names are case-sensitive.
 	cased?: boolean;
+	// An option that a new line without it may leave in place, so the old line goes first then.
+	option?: RegExp;
 	// What the line sets, when that is not the matched text itself (an ACL's direction, not its name).
 	slot?: (m: RegExpExecArray) => string;
 }
@@ -239,10 +243,20 @@ const REPLACE: Replace[] = [
 	{ re: /^channel-group\b/i, negateWords: 1, removeFirst: true },
 	{ re: /^vrf member\b/i },
 	{ re: /^(ip )?vrf forwarding\b/i },
-	{ re: /^ip router ospf \S+ area\b/i },
+	{ re: /^(ip router ospf|ipv6 router ospfv3) \S+ area\b/i },
 	{ re: /^ip ospf network\b/i, negateWords: 3 },
-	{ re: /^ip ospf cost\b/i, negateWords: 3 },
+	{ re: /^(ip ospf|ospfv3|ipv6 ospf) (cost|hello-interval|dead-interval|priority|retransmit-interval|transmit-delay)\b/i },
 	{ re: /^router-id\b/i, negateWords: 1 },
+	// Process settings with one value, set over the old one: "no" first would reset every session, or run
+	// the process on its defaults in between.
+	{ re: /^(bgp router-id|(bgp )?cluster-id|timers (bgp|throttle spf|throttle lsa)|auto-cost reference-bandwidth|default-metric|distance bgp|maximum-paths( ibgp| eibgp)?(?= \d))(?= |$)/i },
+	{ re: /^distance(?= \d+$)/i },
+	// A network or a default route keeps going out while its route-map changes.
+	{ re: /^network (\S+\/\d+|\d\S+ mask \S+|\d\S+)(?= route-map \S+$|$)/i, option: / route-map /i },
+	// A neighbor inherits from one template of each kind.
+	{ re: /^(neighbor \S+ inherit peer-(session|policy)|inherit peer(?= ))/i },
+	{ re: /^neighbor \S+ default-originate(?= route-map |$)/i, option: / route-map /i },
+	{ re: /^(boot nxos|copp profile|fabric forwarding anycast-gateway-mac)\b/i },
 	{ re: /^remote-as\b/i },
 	// IOS: a new remote-as is set over the old one. "no neighbor X remote-as" would delete the
 	// neighbor and everything configured for it (description, password, route-maps, activate).
@@ -286,7 +300,8 @@ const REPLACE: Replace[] = [
 	{ re: /^((?:ip |ipv6 )?access-class) \S+ (in|out)\b/i, slot: (m) => `${m[1]} ${m[2]}` },
 	{ re: /^ip ssh (version|time-out|authentication-retries|source-interface)\b/i, negateWords: 3 },
 	{ re: /^spanning-tree port type\b/i },
-	{ re: /^vn-segment\b/i, negateWords: 1 },
+	// "cli doesn't support overwriting" (Cisco's node utils for NX-OS, vlan.rb).
+	{ re: /^vn-segment\b/i, negateWords: 1, removeFirst: true },
 	{ re: /^name\b/i, negateWords: 1 },
 	{ re: /^revision\b/i, negateWords: 1 },
 	{ re: /^rd\b/i, removeFirst: true },
@@ -353,12 +368,19 @@ const FULL_NEGATION = [
 	/^rd\b/i,
 	/^passive-interface\b/i,
 	/^ip nat\b/i,
+	// Read in Cisco's node utils and Ansible's modules, as "no" and the whole line.
+	/^(ip ospf|ospfv3|ipv6 ospf|ipv6 router ospfv3)\b/i,
+	/^(auto-cost|default-metric|aggregate-address|suppress-inactive|cluster-id|log-neighbor-changes|log-adjacency-changes)\b/i,
+	/^(next-hop-self|route-reflector-client|soft-reconfiguration|as-override|allowas-in|default-originate|disable-peer-as-check)\b/i,
+	/^(bgp router-id|timers (bgp|throttle)|distance)\b/i,
+	/^area \S+ (range|authentication|default-cost|filter-list|virtual-link)\b/i,
 ];
 
 const WARN_ON: [RegExp, string][] = [
 	[/^switchport$/i, 'Removing "switchport" turns the port into a routed port.'],
 	[/^feature\b/i, 'Removing a feature removes all the configuration that depends on it.'],
 	[/^no shutdown$/i, 'This shuts the interface down.'],
+	[/^boot nxos\b/i, 'Without this line, check which image the switch starts with at the next reload.'],
 	[/^no switchport$/i, 'This turns the port into a switch port, which removes its IP configuration.'],
 ];
 
@@ -368,7 +390,7 @@ const OFF_ANYWAY = /^no (aaa new-model|ip address|ipv6 address|auto-summary|sync
 const LEFT_OFF = /^no ip http (server|secure-server)$/i;
 
 // The protocol a "redistribute" line names, without its options.
-const REDISTRIBUTE = /^redistribute (?:vrf \S+ |maximum-prefix\b)?(?:(?:ospf|ospfv3|eigrp|bgp)(?: \d\S*)?|isis(?: (?!level|metric|route-map|ip\b|match|tag\b|clns)\S+)?|[a-z][\w-]*)/i;
+const REDISTRIBUTE = /^redistribute (?:vrf \S+ |maximum-prefix\b)?(?:(?:ospfv3|ospf|eigrp|bgp|isis|rip)(?: (?!level|metric|route-map|route-policy|ip\b|match|tag\b|clns|subnets|include-connected|nssa-only|vrf\b|maximum-prefix)\S+)?|[a-z][\w-]*)/i;
 const REDISTRIBUTE_OPTION = /^(metric-type|metric|route-map|tag|match|subnets|include-connected|nssa-only|level-\S+)$/i;
 
 export function keyOf(text: string): string {
@@ -395,6 +417,10 @@ const ruleOf = (text: string) => REPLACE.find((r) => r.re.test(text));
 
 // The command that removes a line, and whether a rule covers it.
 function negate(text: string, platform: Platform, context: string[] = []): ScriptLine[] {
+	// "no" and the line itself both override "passive-interface default"; "default" takes the line away
+	// (NX-OS OSPFv2 guide). With "no" first, one makes the interface active and the other passive.
+	const passive = /^(?:no )?((?:ip ospf|ospfv3) passive-interface)$/i.exec(text);
+	if (platform === 'nxos' && passive) return [{ text: `default ${passive[1]}` }];
 	const warn = WARN_ON.find(([re]) => re.test(text));
 	const note = (line: string, known: boolean): ScriptLine => ({
 		text: line,
@@ -403,7 +429,9 @@ function negate(text: string, platform: Platform, context: string[] = []): Scrip
 	if (/^no\s/i.test(text)) {
 		// IOS shows nothing for an interface that is up, so a missing "no shutdown" is no difference there.
 		if (OFF_ANYWAY.test(text) || LEFT_OFF.test(text) || (platform === 'ios' && /^no shutdown$/i.test(text))) return [];
-		if (warn || /^no (neighbor|shutdown)\b/i.test(text)) return [note(text.slice(3), true)];
+		// A neighbor is off by default in every address family but IPv4 unicast, which remediate-read.ts settles.
+		if (/^no neighbor \S+ activate$/i.test(text)) return [];
+		if (warn || /^no shutdown$/i.test(text)) return [note(text.slice(3), true)];
 		return [{ text: text.slice(3), note: { level: 'check', message: 'The running configuration has this turned off and the intended one does not mention it, so this turns it back on. Check that this is meant.' } }];
 	}
 	if (platform === 'ios' && CREDENTIAL.test(text)) {
@@ -421,6 +449,8 @@ function negate(text: string, platform: Platform, context: string[] = []): Scrip
 	const seq = /^(\d+) /.exec(text);
 	if (seq) return [note(`no ${seq[1]}`, true)];
 	const rule = ruleOf(text);
+	// NX-OS can want the current value here (Cisco's node utils, bgp.rb).
+	if (platform === 'nxos' && /^router-id /i.test(text) && /^router bgp /i.test(context[0] ?? '')) return [note(`no ${text}`, true)];
 	if (rule?.negateWords) return [note(`no ${text.split(' ').slice(0, rule.negateWords).join(' ')}`, true)];
 	return [note(`no ${text}`, FULL_NEGATION.some((re) => re.test(text)))];
 }
@@ -428,7 +458,7 @@ function negate(text: string, platform: Platform, context: string[] = []): Scrip
 // What goes before a new value when the old one does not simply give way to it.
 function clearing(from: string, to: string, platform: Platform, context: string[]): ScriptLine[] {
 	const rule = ruleOf(to);
-	if (rule?.removeWhole) return [{ text: `no ${from}` }];
+	if (rule?.removeWhole || (rule?.option?.test(from) && !rule.option.test(to))) return [{ text: `no ${from}` }];
 	return rule?.removeFirst || /\bsequence \d+$/i.test(to) ? negate(from, platform, context) : [];
 }
 
@@ -591,7 +621,11 @@ function emit(out: Out, phase: number, section: string, context: string[], lines
 // A section and everything under it, as lines to add.
 function addAll(n: Node, out: Out, phase: number, section: string, context: string[]) {
 	emit(out, phase, section, context, toSet(n.text));
-	for (const c of inOrderToSet(n.children, [...context, n.text])) addAll(c, out, phase, section, [...context, n.text]);
+	const inside = [...context, n.text];
+	const lines = inOrderToSet(n.children, inside);
+	// IOS has the neighbors as plain lines, which its address families refer to.
+	const late = (c: Node) => out.platform === 'ios' && /^address-family /i.test(c.text);
+	for (const c of /^router bgp /i.test(inside[0]) ? [...lines.filter((c) => !late(c)), ...lines.filter(late)] : lines) addAll(c, out, phase, section, [...context, n.text]);
 }
 
 const sameInterface = (a: Node, b: Node) => /^interface\s/i.test(a.text) && a.key === b.key;
@@ -599,6 +633,7 @@ const sameInterface = (a: Node, b: Node) => /^interface\s/i.test(a.text) && a.ke
 // The lines of an interface in an order the device takes: the port made routed, then its VRF, which
 // removes the addresses set before it, then the primary address before the secondary ones.
 function inOrderToSet<T extends { text: string }>(lines: T[], context: string[]): T[] {
+	if (/^router bgp /i.test(context[0] ?? '')) return byRank(lines, bgpRank);
 	if (context.length !== 1 || !/^interface /i.test(context[0])) return lines;
 	let out = lines;
 	const before = (first: RegExp, then: RegExp) => {
@@ -612,6 +647,19 @@ function inOrderToSet<T extends { text: string }>(lines: T[], context: string[])
 	before(/^no switchport$/i, new RegExp(`${LAYER3.source}|${VRF_LINE.source}`, 'i'));
 	before(/^ip address (?!.*\bsecondary\b)/i, /^ip address .*\bsecondary\b/i);
 	return out;
+}
+
+const byRank = <T extends { text: string }>(lines: T[], rank: (text: string) => number) => [...lines].sort((a, b) => rank(a.text) - rank(b.text));
+
+// The lines of BGP in an order the device takes: templates and groups before the neighbors that use them,
+// a neighbor's AS before the rest of it, and on IOS "activate" before the neighbor's other lines in an
+// address family. NX-OS has a neighbor's address families under it, and those of the process come first.
+function bgpRank(text: string): number {
+	if (/^(no )?bgp /i.test(text)) return 0;
+	if (/^template /i.test(text)) return 2;
+	const m = /^(?:no )?neighbor \S+(?: (.+))?$/i.exec(text);
+	if (m) return !m[1] ? 8 : /^peer-group$/i.test(m[1]) ? 3 : /^remote-as /i.test(m[1]) ? 4 : /^(peer-group|inherit peer-session) /i.test(m[1]) ? 5 : /^activate$/i.test(m[1]) ? 6 : 7;
+	return /^vrf /i.test(text) ? 9 : 1;
 }
 
 const VRF_LINE = /^(vrf member|vrf forwarding|ip vrf forwarding)\b/i;
@@ -681,10 +729,11 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 	if (/^aaa group server /i.test(context[0]) && outOfOrder(run.filter(isServer).map((n) => n.key), want.filter(isServer).map((n) => n.key)).length) {
 		out.warnings.add(`${context[0]} lists its servers in another order, which is the order they are tried in. The commands do not change the order of servers that stay: remove and add them by hand, one at a time.`);
 	}
-	// IOS adds the values of a match line to those of the same kind that are there, and "no" takes off
-	// the ones it names.
+	// The device adds the values of a match line to those of the same kind that are there, and "no" takes
+	// off the ones it names (for NX-OS: Ansible's nxos_route_maps, "negate existing config so that want is
+	// not appended").
 	const matchChanges: ScriptLine[] = [];
-	if (/^route-map /i.test(context[0]) && platform === 'ios') {
+	if (/^route-map /i.test(context[0])) {
 		const kindOf = (n: Node) => (/ exact/i.test(n.text) ? undefined : MATCH_VALUES.exec(n.text)?.[1]);
 		for (const r of run) {
 			const kind = kindOf(r);
@@ -707,6 +756,10 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 	const changes: ScriptLine[] = [...matchChanges];
 	const movedLast: ScriptLine[] = [];
 	const nested: (() => void)[] = [];
+	// Sections that go, before any line that could set the same thing again ("no member vni 50000" after
+	// "member vni 50000 associate-vrf" removed both), and templates before the neighbors that use them.
+	const goneSections: (() => void)[] = [];
+	const templates: (() => void)[] = [];
 	const last: (() => void)[] = [];
 	let vrfChanged = false;
 	const isAcl = /^(ip|ipv6) access-list /i.test(context.at(-1) ?? '');
@@ -722,25 +775,29 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 			// A BGP template goes after the neighbors that use it.
 			const remove = () => emit(out, phase, section, context, removeSection(r, false));
 			if (/^template /i.test(r.text)) last.push(remove);
-			else nested.unshift(remove);
+			else goneSections.unshift(remove);
 			count(out, section, 'removed', 1);
 		} else {
 			// Cisco's guide moves a rule on NX-OS by adding it at its new place first, so that its
 			// traffic always has a rule. IOS takes no second copy of an entry, so there it goes first.
-			if ((nxosAcl && moved.has(r)) || waits(r, want)) movedLast.push(...neg(r.text));
+			// A neighbor without an AS of its own may go with its session template, so that line goes last of all.
+			if (/^neighbor \S+ inherit peer-session /i.test(r.text)) last.unshift(() => emit(out, phase, section, context, neg(r.text)));
+			else if ((nxosAcl && moved.has(r)) || waits(r, want)) movedLast.push(...neg(r.text));
 			else removals.push(...neg(r.text));
 			count(out, section, 'removed');
 		}
 	}
 	// IOS: an entry the list still holds elsewhere is not added again, so the old copy goes first.
 	if (isAcl && !nxosAcl) for (const r of run) if (moved.has(r) && wantKeys.has(r.key)) removals.push(...neg(r.text));
-	for (const w of want) {
+	const inBgp = /^router bgp /i.test(context[0] ?? '');
+	for (const w of inBgp ? byRank(want, bgpRank) : want) {
 		const r = runKeys.get(w.key);
+		const sections = inBgp && /^template /i.test(w.text) ? templates : nested;
 		if (!r) {
 			if (VRF_LINE.test(w.text)) vrfChanged = true;
 			if (/^no ip address$/i.test(w.text)) continue;
 			if (w.children.length) {
-				nested.push(() => addAll(w, out, phase, section, context));
+				sections.push(() => addAll(w, out, phase, section, context));
 				count(out, section, 'added', 1);
 			} else {
 				changes.push(...toSet(w.text));
@@ -757,7 +814,7 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 				});
 				count(out, section, 'changed');
 			} else {
-				nested.push(() => diffChildren(r.children, w.children, [...context, w.text], out, phase, section));
+				sections.push(() => diffChildren(r.children, w.children, [...context, w.text], out, phase, section));
 			}
 			continue;
 		}
@@ -767,7 +824,7 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 		if (platform === 'ios' && REDISTRIBUTE.test(r.text) && REDISTRIBUTE.test(w.text)) changes.push(...redistributeChange(r.text, w.text, context));
 		else {
 			if (!sameName(r, w)) changes.push(...neg(r.text));
-			else if (REDISTRIBUTE.test(r.text) && !/^no /i.test(w.text)) changes.push(...neg(r.text));
+			else if (REDISTRIBUTE.test(r.text) && !/^no /i.test(w.text) && !/ route-map \S+$/i.test(w.text)) changes.push(...neg(r.text));
 			else if (!goneAlready && !/^no /i.test(r.text) && !/^no /i.test(w.text)) changes.push(...clearing(r.text, w.text, platform, context));
 			changes.push(...changeTo(r.text, w.text));
 		}
@@ -793,8 +850,41 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 		removals = removals.filter((l) => !matches.includes(l));
 		movedLast.push(...matches);
 	}
-	emit(out, phase, section, context, [...removals, ...inOrderToSet(changes, context), ...movedLast]);
-	[...nested, ...last].forEach((f) => f());
+	// A port or neighbor comes up after its other changes: up first, it would run for a moment without its
+	// new route-map or in its old VLAN. A neighbor is also shut before them.
+	const SHUT = inBgp || /^interface nve/i.test(context[0] ?? '') ? /^(neighbor \S+ )?shutdown$/i : /^$/;
+	const UP = /^no (neighbor \S+ )?shutdown$/i;
+	// New, or removed and set again.
+	const isNew = (l: ScriptLine) => {
+		const name = NEIGHBOR.exec(l.text.toLowerCase())?.[1];
+		return !!name && (!runAll.some((n) => neighborOf(n) === name) || removals.some((x) => x.text.toLowerCase().startsWith(`no neighbor ${name} `) && / (remote-as|peer-group) \S+$/i.test(x.text)));
+	};
+	const shut = changes.filter((l) => SHUT.test(l.text) && !isNew(l));
+	const up = [...removals, ...changes].filter((l) => UP.test(l.text));
+	// A member of a port-channel takes no switchport settings of its own: it leaves first and joins last.
+	const inPort = /^interface /i.test(context[0] ?? '') && context.length === 1;
+	const leave = [...removals, ...changes].filter((l) => inPort && /^no channel-group\b/i.test(l.text));
+	const join = changes.filter((l) => inPort && /^channel-group\b/i.test(l.text));
+	const other = (l: ScriptLine) => ![shut, up, leave, join].some((lines) => lines.includes(l));
+	// NX-OS changes the source of an NVE interface only while it is shut (Cisco's node utils, vxlan_vtep.rb).
+	const isSource = (n: Node) => /^source-interface (?!hold-down-time)/i.test(n.text);
+	const [oldSource, newSource] = [runAll.find(isSource), wantAll.find(isSource)];
+	if (/^interface nve/i.test(context[0] ?? '') && context.length === 1 && oldSource && oldSource.text !== newSource?.text && runAll.some((n) => /^no shutdown$/i.test(n.text)) && !shut.length) {
+		shut.push({ text: 'shutdown', note: { level: 'warning', message: 'The source interface can only be changed while the NVE interface is shut. All VXLAN traffic stops until it is up again.' } });
+		if (wantAll.some((n) => /^no shutdown$/i.test(n.text))) up.push({ text: 'no shutdown' });
+	}
+	// An interface loses its layer-3 lines with its VRF, so those that go are removed before it.
+	const vrfOff = removals.filter((l) => VRF_LINE.test(l.text.slice(3)));
+	removals = [...removals.filter((l) => !vrfOff.includes(l)), ...vrfOff];
+	// A neighbor's other lines in the address family can only be removed while it is active there.
+	const deactivate = removals.filter((l) => /^no neighbor \S+ activate$/i.test(l.text));
+	removals = [...removals.filter((l) => !deactivate.includes(l)), ...deactivate];
+	goneSections.forEach((f) => f());
+	templates.forEach((f) => f());
+	emit(out, phase, section, context, [...shut, ...leave, ...removals.filter(other), ...inOrderToSet(changes.filter(other), context), ...movedLast, ...join]);
+	nested.forEach((f) => f());
+	emit(out, phase, section, context, up);
+	last.forEach((f) => f());
 }
 
 // The lines that turn one ordered list without sequence numbers into another in place, or null:
@@ -1112,26 +1202,45 @@ function rebuildSla(run: Node[], want: Node[], out: Out): Node[] {
 	});
 }
 
+const isInterface = (n: Node) => n.key.startsWith('interface ');
+// "ip address 10.0.0.1 255.255.255.0" and "10.0.0.1/24" as the first and last address of the subnet.
+const subnet = (n: Node): [number, number] | null => {
+	const m = /^ip address (\d+\.\d+\.\d+\.\d+)(?:\/(\d+)| (\d+\.\d+\.\d+\.\d+))/i.exec(n.text);
+	if (!m) return null;
+	const number = (t: string) => t.split('.').reduce((sum, part) => sum * 256 + Number(part), 0);
+	const size = m[2] ? 2 ** (32 - Number(m[2])) : 2 ** 32 - number(m[3]);
+	const first = number(m[1]) - (number(m[1]) % size);
+	return [first, first + size - 1];
+};
+const overlap = (a: Node, b: Node) => {
+	const [x, y] = [subnet(a), subnet(b)];
+	return x && y ? x[0] <= y[1] && y[0] <= x[1] : /^ipv6 address /i.test(a.text) && a.lower === b.lower && !/ (fe80\S*|autoconfig|dhcp)\b/.test(a.lower);
+};
+const isAddress = (n: Node) => /^(ip|ipv6) address \S/i.test(n.text);
+
+// A VNI belongs to one VLAN, or to one VRF for layer 3. One that moves is taken off its old place before
+// anything is set, also when that VLAN or VRF is removed at the end. Gives the running configuration as it
+// is after that.
+function freeVnis(run: Node[], want: Node[], out: Out): Node[] {
+	// A layer 3 VNI is on its VLAN and on its VRF at once, so the two are kept apart.
+	const vniOf = (n: Node) => /^((?:vn-segment|vni) \d+)\b/i.exec(n.text)?.[1].toLowerCase();
+	const holds = (n: Node) => /^(vlan \d+|vrf context \S+)$/i.test(n.text);
+	const holder = new Map(want.filter(holds).flatMap((n) => n.children.flatMap((c) => (vniOf(c) ? [[vniOf(c)!, n] as const] : []))));
+	return run.map((r) => {
+		if (!holds(r)) return r;
+		const lost = r.children.filter((c) => vniOf(c) && holder.has(vniOf(c)!) && holder.get(vniOf(c)!)!.key !== r.key);
+		if (!lost.length) return r;
+		emit(out, 9, r.text, [r.text], lost.map((c) => ({ text: `no ${c.text}`, note: { level: 'warning', message: `This VNI moves to ${holder.get(vniOf(c)!)!.text}. Its traffic stops in between.` } })));
+		count(out, r.text, 'removed', lost.length);
+		return { ...r, children: r.children.filter((c) => !lost.includes(c)) };
+	});
+}
+
 // An address that moves from one interface to another: the device refuses an address that overlaps
 // one of another interface, so the old interface gives it up before any is set. Gives the running
 // configuration as it is after that.
 function freeAddresses(run: Node[], want: Node[], out: Out): Node[] {
-	const isInterface = (n: Node) => n.key.startsWith('interface ');
 	const vrfOf = (n: Node) => (/ (\S+)$/.exec(n.children.find((c) => VRF_LINE.test(c.text))?.text ?? '')?.[1] ?? '').toLowerCase();
-	// "ip address 10.0.0.1 255.255.255.0" and "10.0.0.1/24" as the first and last address of the subnet.
-	const subnet = (n: Node): [number, number] | null => {
-		const m = /^ip address (\d+\.\d+\.\d+\.\d+)(?:\/(\d+)| (\d+\.\d+\.\d+\.\d+))/i.exec(n.text);
-		if (!m) return null;
-		const number = (t: string) => t.split('.').reduce((sum, part) => sum * 256 + Number(part), 0);
-		const size = m[2] ? 2 ** (32 - Number(m[2])) : 2 ** 32 - number(m[3]);
-		const first = number(m[1]) - (number(m[1]) % size);
-		return [first, first + size - 1];
-	};
-	const overlap = (a: Node, b: Node) => {
-		const [x, y] = [subnet(a), subnet(b)];
-		return x && y ? x[0] <= y[1] && y[0] <= x[1] : /^ipv6 address /i.test(a.text) && a.lower === b.lower && !/ (fe80\S*|autoconfig|dhcp)\b/.test(a.lower);
-	};
-	const isAddress = (n: Node) => /^(ip|ipv6) address \S/i.test(n.text);
 	const runByKey = new Map(run.map((n) => [n.key, n]));
 	const gained = want.filter(isInterface).flatMap((w) => {
 		const known = new Set(runByKey.get(w.key)?.children.map((c) => c.lower));
@@ -1160,7 +1269,8 @@ export function remediate(runningText: string, intendedText: string, platformCho
 	const want = toNodes(read.want);
 	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set(read.warnings) };
 	const takers = new Set<Node>();
-	const run = freeAddresses(toNodes(read.run), want, out).map((n) => {
+	const read1 = toNodes(read.run);
+	const run = freeAddresses(platform === 'nxos' ? freeVnis(read1, want, out) : read1, want, out).map((n) => {
 		const w = platform === 'ios' && n.lower.startsWith('router bgp ') && want.find((x) => x.key === n.key);
 		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [n.text], out.warnings, takers) } : n;
 	});
@@ -1203,10 +1313,17 @@ export function remediate(runningText: string, intendedText: string, platformCho
 	// A prefix-list entry that gets another number: the old copy goes first, as in an IOS ACL.
 	const isEntry = (n: Node) => PREFIX_ENTRY.test(n.text);
 	const moved = movedEntries(runRest.filter(isEntry), wantRest.filter(isEntry));
+	// Cisco's NX-OS guide: "An empty prefix list permits all the routes."
+	const listOf = (n: Node) => /^(?:ip|ipv6) prefix-list \S+(?= seq )/i.exec(n.text)?.[0];
+	for (const id of new Set(runRest.flatMap((n) => listOf(n) ?? []))) {
+		const [a, b] = [runRest, wantRest].map((nodes) => nodes.filter((n) => listOf(n) === id));
+		if (b.length && !a.some((r) => wantKeys.get(r.key)?.text === r.text)) out.warnings.add(`Every entry of ${id} changes, and a prefix-list without entries permits every route. Until the new entries are in, what uses it lets every route through.`);
+	}
 	for (const r of moved) emit(out, phaseOf(r.text, false), r.text, [], negate(r.text, platform));
 	// Objects whose header changes: one object to the device, though two different lines.
 	const newByIdentity = new Map(wantRest.filter((w) => !runKeys.has(w.key)).map((w) => [identityOf(w.text), w]));
 	newByIdentity.delete(null);
+	const wantAddresses = wantRest.filter(isInterface).flatMap((n) => n.children.filter(isAddress));
 	const inPlaceOf = new Map<Node, Node>();
 	const replaced = new Set<Node>();
 	for (const r of runRest) {
@@ -1230,6 +1347,10 @@ export function remediate(runningText: string, intendedText: string, platformCho
 			out.warnings.add(`The intended configuration has no "${r.text}". The device always has these lines, so the commands leave them as they are.`);
 			continue;
 		}
+		if (platform === 'nxos' && /^vdc \S+ id \d+$/i.test(r.text)) {
+			out.warnings.add(`The intended configuration has no "${r.text}". NX-OS writes this section itself, so the commands leave it as it is.`);
+			continue;
+		}
 		if (LEFT_OFF.test(r.text)) {
 			out.warnings.add(`The running configuration has "${r.text}" and the intended one does not mention it. The commands leave it off.`);
 			continue;
@@ -1242,9 +1363,10 @@ export function remediate(runningText: string, intendedText: string, platformCho
 		// A section with nothing under it (an empty route-map sequence) is still removed as one.
 		const asSection = removeSection(r, true);
 		const known = !asSection.some((l) => l.note?.level === 'check');
-		// A port-channel goes after its members have left it, unless its address is needed elsewhere.
-		const bundle = r.key.startsWith('interface port-channel') && !r.children.some((c) => /^ip(v6)? address \S/i.test(c.text));
-		const phase = bundle || waits(r, wantRest) ? 60 : phaseOf(r.text, true, r.children.length > 0);
+		// An interface that can be removed goes after what uses it (members of a port-channel, a neighbor's
+		// update-source), unless its address is needed elsewhere.
+		const lateInterface = isInterface(r) && !PHYSICAL.test(r.key.slice(10)) && !r.children.some((c) => isAddress(c) && wantAddresses.some((a) => overlap(a, c)));
+		const phase = lateInterface || waits(r, wantRest) ? 60 : phaseOf(r.text, true, r.children.length > 0);
 		emit(out, phase, r.text, [], r.children.length || known ? asSection : negate(r.text, platform));
 		count(out, r.text, 'removed');
 	}
