@@ -87,7 +87,8 @@ const ends = [
 				The whole running-config of both devices gives the most. The interface sections alone are
 				enough for the port and its VLANs, but the MTU of a Catalyst (<code>system mtu</code>), OSPF and
 				BGP are set elsewhere in the configuration. If the port is in a port-channel, paste the
-				port-channel interface too.
+				port-channel interface too, and the same goes for an interface template or a port profile it
+				uses. Keep the spaces at the start of the lines, as they say which interface a line belongs to.
 			</p>
 			<h2>Which interfaces</h2>
 			<p>
@@ -97,7 +98,7 @@ const ends = [
 			</p>
 			<h2>What it compares</h2>
 			<p>
-				<strong>Port</strong>: shutdown, speed, duplex and FEC. <strong>Port-channel</strong>: the LACP,
+				<strong>Port</strong>: shutdown, speed, negotiation, duplex and FEC. <strong>Port-channel</strong>: the LACP,
 				PAgP or “on” mode, the number of members, and members set unlike their port-channel.
 				<strong>VLANs</strong>: access or trunk, with what a port in a dynamic mode becomes, the access,
 				native and allowed VLANs, and the tags of a router’s subinterfaces.
@@ -119,8 +120,8 @@ const ends = [
 			<p>
 				Spanning-tree modes and priorities, HSRP and VRRP, EIGRP, IS-IS, BFD, UDLD, MACsec, QoS, tunnels,
 				private VLANs and VXLAN are not compared. Other lines on the interfaces are listed under the
-				result. A setting that reaches a port through an interface template or a port profile is not
-				read. The tool reads configurations only, so it knows nothing of the cable, the optics or the
+				result. BGP sessions between link-local addresses and subinterfaces with two VLAN tags are named
+				but not compared. The tool reads configurations only, so it knows nothing of the cable, the optics or the
 				state of the devices. Its rules come from Cisco’s documents and have not been checked on a device.
 			</p>
 		</div>

@@ -3,6 +3,7 @@
 // the area's stub option) and 10.6 (Database Description packets: the MTU), RFC 5340 for OSPFv3,
 // and Cisco's "Troubleshoot OSPF Neighbor Problems".
 
+import { listed } from '../format';
 import { parseAddress } from '../ip';
 import { interfaceName } from '../config/references';
 import { type ConfigLine, walk } from '../config/tree';
@@ -32,6 +33,9 @@ export interface OspfPort {
 	ignoresMtu: Value<boolean>;
 	priority: Value<number>;
 	routerId: Value<string> | null;
+	// The routing process; without a line, the paste does not hold it.
+	process: Value<string>;
+	down: Value<boolean>;
 }
 
 // "0" and "0.0.0.0" are one area.
@@ -100,7 +104,9 @@ function authOf(i: Interface, area: string, router: ConfigLine[], command: strin
 		if (simple) keys.set('', simple[1]);
 		if (md5) keys.set(md5[1], md5[2]);
 	}
+	// Each type uses its own keys; a key of the other type may be left over.
 	const read = (word: string, line: number): Auth => {
+		for (const id of [...keys.keys()]) if ((id === '') !== (word === '')) keys.delete(id);
 		if (word === 'null') return { kind: 'none', text: 'none', line, keys };
 		if (word === 'message-digest') return { kind: 'md5', text: 'message digest', line, keys };
 		return word ? { kind: 'other', text: word, line, keys } : { kind: 'simple', text: 'simple password', line, keys };
@@ -146,6 +152,7 @@ export function ospfOf(d: Device, i: Interface, version: Version): OspfPort | nu
 	const ignore = own('mtu-ignore');
 	const priority = own('priority (\\d+)');
 	const id = find(lines, /^router-id (\S+)$/i);
+	const down = find(lines, /^shutdown$/i);
 	return {
 		area: member.area,
 		passive,
@@ -157,12 +164,20 @@ export function ospfOf(d: Device, i: Interface, version: Version): OspfPort | nu
 		ignoresMtu: ignore ? { value: true, line: ignore.line } : { value: false },
 		priority: priority ? { value: Number(priority.m[1]), line: priority.line } : { value: 1 },
 		routerId: id && { value: id.m[1], line: id.line },
+		process: { value: member.process, line: router?.node.line },
+		down: { value: !!down, line: down?.line },
 	};
 }
 
-function compareAuth(rows: Rows, a: Auth, b: Auth) {
+// `open`: an end whose routing process, which can set the type for the whole area, was not pasted.
+function compareAuth(rows: Rows, a: Auth, b: Auth, open: { a: boolean; b: boolean }) {
 	const show = (x: Auth): Cell => ({ text: x.text, line: x.line });
 	const add = (result: 'fault' | 'unknown' | 'same', message = '') => rows.add('Authentication', show(a), show(b), result, message);
+	const unset = (x: Auth, missing: boolean) => missing && x.kind === 'none' && x.line === undefined;
+	if (unset(a, open.a) || unset(b, open.b)) {
+		if (a.kind === 'none' && b.kind === 'none') return;
+		return add('unknown', 'One end has no authentication line on the interface. Its area can set it, in the routing process that was not pasted.');
+	}
 	if (a.kind !== b.kind) return add('fault', 'The two ends authenticate differently, so each drops the other’s OSPF packets.');
 	if (a.kind === 'none') return add('same');
 	if (a.kind === 'other') return add('unknown', 'Both ends authenticate with keys this tool does not compare. Check them by hand.');
@@ -185,6 +200,10 @@ export function compareOspf(rows: Rows, da: Device, ia: Interface, db: Device, i
 		else rows.add('OSPF', area(a), area(b), 'warning', `${a ? da.name : db.name} runs OSPF on this link and ${a ? db.name : da.name} does not, as far as the paste shows, so they do not become neighbors.`);
 		return;
 	}
+	const open = { a: a.process.line === undefined, b: b.process.line === undefined };
+	const process = (o: OspfPort): Cell => (o.process.line === undefined ? { text: `process ${o.process.value}, not in the paste` } : o.down.value ? { text: 'shutdown', line: o.down.line } : { text: `process ${o.process.value}`, line: o.process.line });
+	if (a.down.value || b.down.value) rows.add('Process', process(a), process(b), 'fault', 'The routing process is shut down, so the two do not become neighbors.');
+	else if (open.a || open.b) rows.add('Process', process(a), process(b), 'unknown', `The “router” block of OSPF was not pasted for ${listed([open.a && da.name, open.b && db.name].filter(Boolean) as string[])}. It can make the interface passive and sets the type of the area, its authentication and the router ID, so those are not known there.`);
 	const passive = (o: OspfPort) => cell(o.passive, (v) => (v ? 'passive' : 'active'));
 	if (a.passive.value || b.passive.value) {
 		const both = a.passive.value && b.passive.value;
@@ -192,7 +211,7 @@ export function compareOspf(rows: Rows, da: Device, ia: Interface, db: Device, i
 		if (both) return;
 	}
 	rows.same('Area', area(a), area(b), a.area.value === b.area.value, 'Both ends of a link must be in the same area. Each drops the other’s packets.');
-	if (a.area.value === b.area.value) rows.same('Area type', cell(a.kind), cell(b.kind), a.kind.value === b.kind.value, 'The two ends do not agree on whether the area is a stub or an NSSA, so each drops the other’s Hello packets.');
+	if (a.area.value === b.area.value && !open.a && !open.b) rows.same('Area type', cell(a.kind), cell(b.kind), a.kind.value === b.kind.value, 'The two ends do not agree on whether the area is a stub or an NSSA, so each drops the other’s Hello packets.');
 	rows.same('Hello interval', cell(a.hello), cell(b.hello), a.hello.value === b.hello.value, 'The Hello intervals must be equal, or the two do not become neighbors.');
 	rows.same('Dead interval', cell(a.dead), cell(b.dead), a.dead.value === b.dead.value, 'The dead intervals must be equal, or the two do not become neighbors.');
 
@@ -225,6 +244,6 @@ export function compareOspf(rows: Rows, da: Device, ia: Interface, db: Device, i
 		if (small.ignoresMtu.value) rows.add('IP MTU', mtu(ma, a), mtu(mb, b), 'warning', `${name} ignores the difference, so they become neighbors, but OSPF packets larger than ${Math.min(ma.value, mb.value)} bytes can still be lost.`);
 		else rows.add('IP MTU', mtu(ma, a), mtu(mb, b), 'fault', `${name} refuses database packets that announce a larger MTU than its own, so the neighbors stay in ExStart or Exchange.`);
 	}
-	compareAuth(rows, a.auth, b.auth);
+	compareAuth(rows, a.auth, b.auth, open);
 	if (a.routerId && b.routerId) rows.same('Router ID', cell(a.routerId), cell(b.routerId), a.routerId.value !== b.routerId.value, 'Both routers have the same router ID, so they ignore each other.');
 }

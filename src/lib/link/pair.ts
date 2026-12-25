@@ -38,7 +38,9 @@ function names(text: string, d: Device, i: Interface): number {
 }
 
 export function guessPair(da: Device, db: Device): { a: string; b: string; why: string } | null {
-	const [pa, pb] = [ports(da), ports(db)];
+	// Management ports share a subnet with every other device's.
+	const offered = (d: Device) => ports(d).filter((i) => !i.id.startsWith('mgmt') && !/^(management|mgmt-?(vrf|intf))$/i.test(i.vrf));
+	const [pa, pb] = [offered(da), offered(db)];
 	if (!pa.length || !pb.length) return null;
 	const bundle = (d: Device, i: Interface) => {
 		const id = `port-channel${bundleOf(i)?.group}`;

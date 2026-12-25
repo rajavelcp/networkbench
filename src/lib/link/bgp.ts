@@ -4,6 +4,7 @@
 // and the IOS XE guide on neighbor session options (TTL security).
 
 import { type Family, formatAddress, parseAddress, parseSubnet } from '../ip';
+import { listed } from '../format';
 import { interfaceName } from '../config/references';
 import type { ConfigLine } from '../config/tree';
 import { type Device, type Interface, addressesOf } from './read';
@@ -36,6 +37,10 @@ interface Bgp {
 	defaultIpv4: boolean;
 	localAs: Map<string, string>;
 	peers: Peer[];
+	// The whole process is shut down (NX-OS).
+	down: boolean;
+	// Neighbors named by an interface, or by a link-local address on one.
+	direct: { name: string; port: string; line: number }[];
 }
 
 const text = (node: ConfigLine) => node.words.join(' ');
@@ -47,6 +52,12 @@ const asNumber = (as: string) => {
 };
 
 const familyName = (words: string) => words.toLowerCase().replace(/ vrf \S+$/, '').replace(/ unicast$/, '').trim() || 'ipv4';
+
+// "Ethernet1/1", or the interface of "FE80::2%Vlan10".
+const directPort = (name: string) => {
+	const at = name.includes('%') ? name.slice(name.indexOf('%') + 1) : name;
+	return /^(ethernet|port-channel|vlan|[a-z]*(gige|ethernet))\d/i.test(at) ? interfaceName(at) : null;
+};
 
 const canonical = (address: string) => {
 	const a = parseAddress(address);
@@ -91,7 +102,21 @@ function readIos(router: ConfigLine, out: Bgp) {
 		if (from) peer.lines.push(...from.lines);
 		else peer.missing.push(group);
 	};
+	// A session template, and the ones it inherits from.
+	const follow = (peer: Peer, name: string, seen: Set<string>) => {
+		if (seen.has(name)) return;
+		seen.add(name);
+		const from = templates.get(name);
+		if (!from) return void peer.missing.push(name);
+		peer.lines.push(...from.children.map((c) => ({ text: text(c), line: c.line, family: '' })));
+		for (const c of from.children) {
+			const more = /^inherit peer-session (\S+)$/i.exec(text(c));
+			if (more) follow(peer, more[1], seen);
+		}
+	};
 	for (const { vrf, name, line, lines } of named.values()) {
+		const port = directPort(name);
+		if (port && !lines.some((l) => /^peer-group$/i.test(l.text))) out.direct.push({ name, port, line });
 		const peer = newPeer(name, vrf, line);
 		if (!peer) continue;
 		// Its own lines come first, so they win over what it inherits.
@@ -102,10 +127,7 @@ function readIos(router: ConfigLine, out: Bgp) {
 		}
 		for (const l of [...peer.lines]) {
 			const session = /^inherit peer-session (\S+)$/i.exec(l.text);
-			if (!session) continue;
-			const from = templates.get(session[1]);
-			if (from) peer.lines.push(...from.children.map((c) => ({ text: text(c), line: c.line, family: '' })));
-			else peer.missing.push(session[1]);
+			if (session) follow(peer, session[1], new Set());
 		}
 		out.peers.push(peer);
 	}
@@ -143,6 +165,8 @@ function readNxos(router: ConfigLine, out: Bgp) {
 			const as = /^local-as (\S+)/i.exec(text(node));
 			if (as) out.localAs.set(vrf, asNumber(as[1]));
 			const m = /^neighbor (\S+)(?: (remote-as .+))?$/i.exec(text(node));
+			const port = m && directPort(m[1]);
+			if (port) out.direct.push({ name: m[1], port, line: node.line });
 			const peer = m && newPeer(m[1], vrf, node.line);
 			if (!peer) continue;
 			if (m[2]) peer.lines.push({ text: m[2], line: node.line, family: '' });
@@ -167,6 +191,8 @@ export function readBgp(d: Device): Bgp | null {
 		defaultIpv4: !top(/^no bgp default ipv4-unicast$/i),
 		localAs: new Map(),
 		peers: [],
+		down: d.platform === 'nxos' && !!top(/^shutdown$/i),
+		direct: [],
 	};
 	if (out.identifier) out.identifier = asNumber(out.identifier);
 	if (d.platform === 'ios') readIos(router, out);
@@ -182,7 +208,7 @@ const get = (peer: Peer, pattern: RegExp) => {
 	return null;
 };
 const has = (peer: Peer, command: string) => {
-	const found = get(peer, new RegExp(`^(no )?${command}$`, 'i'));
+	const found = get(peer, new RegExp(`^(no )?${command}( .*)?$`, 'i'));
 	return !!found && !found.m[1];
 };
 
@@ -262,9 +288,26 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 	if (missing.length) rows.add('Peer group or template', at(pa), at(pb), 'unknown', `${missing.join(', ')} is not in the paste, so what it sets is not compared.`);
 	const partial = missing.length > 0;
 
+	// The address the far end names must be in the VRF this end's neighbor line is in.
+	const place = (end: End, peer: Peer, named: Peer) => {
+		const owners = named.range ? [] : end.has.filter((o) => o.address === named.address);
+		return owners.length && !owners.some((o) => o.iface.vrf === peer.vrf) ? owners[0].iface : null;
+	};
+	const [va, vb] = [place(a, pa, pb), place(b, pb, pa)];
+	if (va || vb) {
+		const show = (peer: Peer, i: Interface | null): Cell => ({ text: i ? `neighbor in ${peer.vrf}, ${i.name} in ${i.vrf}` : `neighbor in ${peer.vrf}`, line: peer.line });
+		rows.add('VRF', show(pa, va), show(pb, vb), 'fault', `On ${listed([va && a.d.name, vb && b.d.name].filter(Boolean) as string[])} the neighbor line is in another VRF than the address the other end calls, so the session is refused.`);
+	}
+
 	const [sa, sb] = [sourceOf(a, pa), sourceOf(b, pb)];
-	const shut = [has(pa, 'shutdown'), has(pb, 'shutdown')];
-	if (shut[0] || shut[1]) rows.add('State', { text: shut[0] ? 'shutdown' : 'enabled' }, { text: shut[1] ? 'shutdown' : 'enabled' }, 'fault', 'The neighbor is shut down, so there is no session.');
+	const shut = [a.bgp.down || has(pa, 'shutdown'), b.bgp.down || has(pb, 'shutdown')];
+	if (shut[0] || shut[1]) rows.add('State', { text: shut[0] ? 'shutdown' : 'enabled' }, { text: shut[1] ? 'shutdown' : 'enabled' }, 'fault', 'The neighbor or its BGP process is shut down, so there is no session.');
+	const connects = (p: Peer) => get(p, /^transport connection-mode (active|passive)$/i);
+	const [ma, mb] = [connects(pa), connects(pb)];
+	if (ma && mb) {
+		const both = ma.m[1].toLowerCase() === mb.m[1].toLowerCase();
+		rows.add('Connection mode', { text: ma.m[1], line: ma.line }, { text: mb.m[1], line: mb.line }, both ? 'fault' : 'same', both ? `Both ends are ${ma.m[1].toLowerCase()}, so ${ma.m[1].toLowerCase() === 'passive' ? 'neither opens the session' : 'neither accepts the session the other opens'}.` : '');
+	}
 
 	// A session opens when one end calls from the address the other names. A range only answers.
 	const source = (s: string | null): Cell => ({ text: s ? `from ${s}` : 'not known' });
@@ -274,37 +317,47 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 		if (opensA && opensB) say('same');
 		else if (opensA || opensB) {
 			const [good, other] = opensA ? [a.d.name, b.d.name] : [b.d.name, a.d.name];
+			const named = get(opensA ? pb : pa, /^update-source (.+)$/i);
 			const unsure = opensA === null || opensB === null;
 			say(
 				'warning',
-				unsure
+				unsure && named
+					? `${good} calls from the address the other end names. ${other} calls from ${named.m[1]}, which has no address in the paste. If it is not the one ${good} names, only ${good} can open the session.`
+					: unsure
 					? `${good} calls from the address the other end names. ${other} has no “update-source”, so it calls from the interface its route goes out of, which may be another address. Then only ${good} can open the session.`
 					: `Only ${good} calls from the address the other end names, so only it can open the session. Check the “update-source” on ${other}.`,
 			);
 		}
-		else if (opensA === null || opensB === null) say('unknown', 'Without an “update-source”, the address the session leaves from depends on the routing table, which is not in the paste.');
+		else if (opensA === null || opensB === null) say('unknown', 'The address an end calls from is that of its “update-source”, or depends on its routing table. The paste does not show it.');
 		else say('fault', 'Neither end calls from the address the other one names, so each refuses the other. Check the “update-source” lines.');
 	}
 
-	const [ra, rb] = [get(pa, /^remote-as (\S+)/i), get(pb, /^remote-as (\S+)/i)];
+	const [ra, rb] = [get(pa, /^remote-as (\S+)(?: alternate-as (.+))?/i), get(pb, /^remote-as (\S+)(?: alternate-as (.+))?/i)];
+	// The AS numbers a remote-as line takes: a listen range can name more than one.
+	const taken = (asked: NonNullable<ReturnType<typeof get>>) => [asked.m[1], ...(asked.m[2] ?? '').split(' ').filter(Boolean)].map(asNumber);
 	// eBGP or iBGP: the neighbor's AS against the one this end speaks as.
-	const external = (end: End, peer: Peer, asked: string | undefined) => (asked ? (/^(external|internal)$/i.test(asked) ? /^external$/i.test(asked) : !answersAs(end, peer, asNumber(asked)).includes(asNumber(asked))) : null);
+	const external = (end: End, peer: Peer, asked: ReturnType<typeof get>) => {
+		const word = asked?.m[1].toLowerCase();
+		if (!asked || word === 'route-map') return null;
+		return word === 'external' || word === 'internal' ? word === 'external' : !taken(asked).some((as) => answersAs(end, peer, as).includes(as));
+	};
 	const checkAs = (own: End, peer: Peer, asked: ReturnType<typeof get>, far: End, farPeer: Peer) => {
 		const answers = answersAs(far, farPeer, own.bgp.as);
-		const asks: Cell = asked ? { text: `expects AS ${asked.m[1]}`, line: asked.line } : { text: 'remote-as not set' };
+		const asks: Cell = asked ? { text: `expects AS ${asked.m[2] ? taken(asked).join(' or ') : asked.m[1]}`, line: asked.line } : { text: 'remote-as not set' };
 		const is: Cell = { text: `is AS ${answers.join(' or ')}` };
 		const mine = answersAs(own, peer, far.bgp.as)[0];
 		const word = asked?.m[1].toLowerCase();
-		const fits = word === 'external' ? !answers.includes(mine) : word === 'internal' ? answers.includes(mine) : !!word && answers.includes(asNumber(word));
+		const fits = word === 'external' ? !answers.includes(mine) : word === 'internal' ? answers.includes(mine) : !!asked && taken(asked).some((as) => answers.includes(as));
 		const setting = `AS number of ${far.d.name}`;
 		const [ca, cb] = own.d.side === 'a' ? [asks, is] : [is, asks];
 		if (!asked) rows.add(setting, ca, cb, partial ? 'unknown' : 'fault', partial ? 'The remote AS may be set in the missing peer group or template.' : `${own.d.name} has no remote-as for this neighbor, so there is no session.`);
+		else if (word === 'route-map') rows.add(setting, ca, cb, 'unknown', `${own.d.name} takes the AS numbers a route-map allows, which this tool does not read.`);
 		else rows.add(setting, ca, cb, fits ? 'same' : 'fault', fits ? '' : `${own.d.name} expects another AS number than ${far.d.name} answers with, so the session is refused.`);
 	};
 	checkAs(a, pa, ra, b, pb);
 	checkAs(b, pb, rb, a, pa);
 
-	const [ea, eb] = [external(a, pa, ra?.m[1]), external(b, pb, rb?.m[1])];
+	const [ea, eb] = [external(a, pa, ra), external(b, pb, rb)];
 	const ttl = (p: Peer): Cell => {
 		const line = get(p, /^(ttl-security hops \d+|ebgp-multihop(?: \d+)?|disable-connected-check)$/i);
 		return line ? { text: line.m[1], line: line.line } : { text: 'not set' };
@@ -328,7 +381,13 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 		rows.add('Password', key(ka), key(kb), equal === null ? 'unknown' : equal ? 'same' : 'fault', equal === null ? 'A password is encrypted for its own device, so the two cannot be compared here.' : equal ? 'The passwords are the same.' : 'The two passwords are not the same. They are not shown here.');
 	} else if (ka || kb) rows.add('Password', key(ka), key(kb), partial ? 'unknown' : 'fault', 'Only one end has a password, so the TCP connection does not open.');
 
+	const [oa, ob] = [get(pa, /^ao (\S+)/i), get(pb, /^ao (\S+)/i)];
+	if (oa || ob) rows.add('TCP-AO', key(oa), key(ob), oa && ob ? 'unknown' : partial ? 'unknown' : 'fault', oa && ob ? 'Both ends sign the session with a key chain this tool does not compare. Check the keys by hand.' : 'Only one end signs the session with TCP-AO, so the other refuses it or is refused.');
+
 	const [fa, fb] = [familiesOf(a, pa), familiesOf(b, pb)];
+	const bare = [!fa.size && a, !fb.size && b].filter(Boolean) as End[];
+	const needs = bare.filter((e) => e.d.platform === 'nxos');
+	if (!fa.size && !fb.size) rows.add('Address family', { text: 'none' }, { text: 'none' }, partial ? 'unknown' : 'fault', needs.length ? `NX-OS opens a session only when the neighbor has an address family, and ${listed(needs.map((e) => e.d.name))} has none.` : 'No address family is active at either end, so no routes are exchanged.');
 	for (const name of new Set([...fa.keys(), ...fb.keys()])) {
 		const [x, y] = [fa.get(name), fb.get(name)];
 		// IOS turns IPv4 on for an IPv6 neighbor too, unless told not to; alone, that says nothing.
@@ -339,10 +398,11 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 	return { title: rows.title, rows: rows.rows };
 }
 
-export function compareBgp(da: Device, db: Device): Section[] {
+// `link`: the interfaces of each end that are on this link.
+export function compareBgp(da: Device, db: Device, link: { a: Set<Interface>; b: Set<Interface> }): Section[] {
 	const [ba, bb] = [readBgp(da), readBgp(db)];
 	if (!ba && !bb) return [];
-	const none: Bgp = { as: '', identifier: null, members: [], defaultIpv4: true, localAs: new Map(), peers: [] };
+	const none: Bgp = { as: '', identifier: null, members: [], defaultIpv4: true, localAs: new Map(), peers: [], down: false, direct: [] };
 	const a: End = { d: da, bgp: ba ?? none, has: owned(da) };
 	const b: End = { d: db, bgp: bb ?? none, has: owned(db) };
 	const sections: Section[] = [];
@@ -388,6 +448,13 @@ export function compareBgp(da: Device, db: Device): Section[] {
 			const at: Cell = { text: `neighbor ${peer.address}`, line: peer.line };
 			const is: Cell = { text: there.address };
 			lone.add('Neighbor', own === a ? at : is, own === a ? is : at, 'fault', `${own.d.name} looks for ${peer.address}, but the address of ${far.d.name} on that subnet is ${there.address}.`);
+		}
+	}
+	for (const [own, ports] of [[a, link.a], [b, link.b]] as const) {
+		for (const { name, port, line } of own.bgp.direct) {
+			if (![...ports].some((i) => i.id === port)) continue;
+			const at: Cell = { text: `neighbor ${name}`, line };
+			lone.add('Neighbor', own === a ? at : { text: '' }, own === a ? { text: '' } : at, 'unknown', `${own.d.name} finds this neighbor by its link-local address on the link. This tool does not compare such a session.`);
 		}
 	}
 	if (lone.rows.length) sections.push({ title: lone.title, rows: lone.rows });
