@@ -58,15 +58,17 @@ const devicesOf = (reading: Reading) => [...new Set(reading.runs.filter((run) =>
 interface Pair {
 	before: ShowTable;
 	after: ShowTable;
+	// The side whose output leaves this table out, though the command is there and printed others.
+	without?: 'Before' | 'After';
 }
 
-// A command that ran on the other side and printed nothing: an empty table, not a missing one.
+// The same command on the other side, which printed nothing or left this table out, such as that of
+// a VRF or address family without neighbors: an empty table, not a missing one.
 function emptyRun(table: ShowTable, other: Reading, byDevice: boolean): Run | undefined {
 	return other.runs.find(
 		(run) =>
 			run.command !== null &&
-			!run.tables.size &&
-			!run.other &&
+			(run.tables.size > 0 || !run.other) &&
 			(!byDevice || run.device === table.device) &&
 			[...table.runs].some((own) => sameCommand(own.command, run.command)),
 	);
@@ -98,27 +100,27 @@ function pairUp(before: Reading, after: Reading, byDevice: boolean) {
 	for (const a of [...left]) {
 		const run = emptyRun(a, after, byDevice);
 		if (!run) continue;
-		pairs.push({ before: a, after: empty(a, run) });
+		pairs.push({ before: a, after: empty(a, run), without: run.tables.size ? 'After' : undefined });
 		readEmpty.after.push(run.line);
 		left.delete(a);
 	}
 	for (const b of [...right]) {
 		const run = emptyRun(b, before, byDevice);
 		if (!run) continue;
-		pairs.push({ before: empty(b, run), after: b });
+		pairs.push({ before: empty(b, run), after: b, without: run.tables.size ? 'Before' : undefined });
 		readEmpty.before.push(run.line);
 		right.delete(b);
 	}
 	return { pairs, onlyBefore: [...left], onlyAfter: [...right], readEmpty };
 }
 
-function changeOf(name: string, a: Item | undefined, b: Item | undefined, presenceOnly: boolean): Change | null {
+function changeOf(name: string, a: Item | undefined, b: Item | undefined, presenceOnly: boolean, skip: string[]): Change | null {
 	if (!a) return { type: 'added', name, before: [], after: b!.fields };
 	if (!b) return { type: 'lost', name, before: a.fields, after: [] };
 	if (presenceOnly) return null;
 	const labels = [...new Set([...a.fields, ...b.fields].map(([label]) => label))];
 	const value = (item: Item, label: string) => item.fields.find((field) => field[0] === label)?.[1] ?? '';
-	const differ = labels.filter((label) => value(a, label) !== value(b, label));
+	const differ = labels.filter((label) => value(a, label) !== value(b, label) && !(skip.includes(label) && a.up === b.up));
 	if (!differ.length) return null;
 	// "Prefixes received" has no value for a session that is down: say nothing, not "none".
 	const shown = (item: Item) => differ.flatMap((label): Field[] => (item.fields.some((f) => f[0] === label) ? [[label, value(item, label)]] : []));
@@ -128,16 +130,18 @@ function changeOf(name: string, a: Item | undefined, b: Item | undefined, presen
 
 const commandsOf = (table: ShowTable) => [...table.runs].flatMap((run) => run.command ?? []);
 
-function notesOf({ before, after }: Pair, presenceOnly: boolean): string[] {
+function notesOf({ before, after, without }: Pair, ran: { before: string[]; after: string[] }, presenceOnly: boolean, skip: string[]): string[] {
 	const notes: string[] = [];
 	const [a, b] = [commandsOf(before), commandsOf(after)];
 	const covered = (from: string[], by: string[]) => from.every((command) => by.some((other) => sameCommand(command, other)));
-	if (a.length && b.length && !(covered(a, b) && covered(b, a)))
+	if (a.length && b.length && !(covered(a, ran.after) && covered(b, ran.before)))
 		notes.push(`The commands differ: ${listed(a.map((c) => `“${c}”`))} before, ${listed(b.map((c) => `“${c}”`))} after. If one shows less than the other, what it leaves out looks lost or added here.`);
 	if (presenceOnly) notes.push(`Before is ${PLATFORM[before.format]} output and After is ${PLATFORM[after.format]}, which describe a route differently. Only whether each route is there is compared.`);
+	if (skip.length) notes.push(`Before is ${PLATFORM[before.format]} output and After is ${PLATFORM[after.format]}, which word the status differently. Only up or down is compared.`);
+	if (without) notes.push(`${without} has the output of the same command without this table, so it counts as empty there. If that output was cut short, paste all of it.`);
 	for (const [side, table] of [['Before', before], ['After', after]] as const) {
 		if (table.rerun) notes.push(`${side} holds the output of the same command more than once. The last one is used.`);
-		if (table.repeated) notes.push(`${side} lists ${pluralCount(table.repeated, 'entry', 'entries')} more than once, and the last of each is used. If it holds two captures, keep one.`);
+		if (table.repeated) notes.push(`${side} lists ${pluralCount(table.repeated, 'entry', 'entries')} under a name that came before. They are numbered and compared in order. If it holds two captures, keep one.`);
 	}
 
 	const restarted = [...before.items].flatMap(([key, item]) => {
@@ -166,27 +170,32 @@ export function compareShow(beforeText: string, afterText: string): ShowResult |
 	for (const line of readEmpty.before) before.read.add(line);
 	for (const line of readEmpty.after) after.read.add(line);
 
+	// A command that printed nothing counts as run, but not one that failed.
+	const ranIn = ({ runs }: Reading) => runs.flatMap((run) => (run.command && (run.tables.size || !run.other) ? [run.command] : []));
+	const ran = { before: ranIn(before), after: ranIn(after) };
 	const title = (table: ShowTable, scope = table.scope) => [byDevice && table.device, TITLE[table.kind], scope].filter(Boolean).join(', ');
 	const tables = pairs
 		.sort((p, q) => KINDS.indexOf(p.before.kind) - KINDS.indexOf(q.before.kind))
 		.map((pair): TableResult => {
 			const presenceOnly = pair.before.kind.startsWith('route') && pair.before.format !== pair.after.format;
+			// "up" on IOS is "protocol-up/link-up/admin-up" on NX-OS.
+			const skip = pair.before.kind === 'ip' && pair.before.format !== pair.after.format ? ['Status', 'Protocol'] : [];
 			const changes: Change[] = [];
 			let same = 0;
 			for (const key of new Set([...pair.before.items.keys(), ...pair.after.items.keys()])) {
 				const [a, b] = [pair.before.items.get(key), pair.after.items.get(key)];
-				const change = changeOf((b ?? a)!.name, a, b, presenceOnly);
+				const change = changeOf((b ?? a)!.name, a, b, presenceOnly, skip);
 				if (change) changes.push(change);
 				else same++;
 			}
 			changes.sort((p, q) => ORDER.indexOf(p.type) - ORDER.indexOf(q.type));
-			return { title: title(pair.before, pair.before.scope ?? pair.after.scope), changes, same, notes: notesOf(pair, presenceOnly) };
+			return { title: title(pair.before, pair.before.scope ?? pair.after.scope), changes, same, notes: notesOf(pair, ran, presenceOnly, skip) };
 		});
 
 	const notes: string[] = [];
 	if (!byDevice && here[0] && there[0] && here[0] !== there[0]) notes.push(`Before is from ${here[0]} and After from ${there[0]}.`);
 	for (const [side, other, only] of [['Before', 'After', onlyBefore], ['After', 'Before', onlyAfter]] as const)
-		for (const table of only)
+		for (const table of only.filter((each) => each.items.size))
 			notes.push(
 				`${title(table)}: only in ${side} (${pluralCount(table.items.size, 'entry', 'entries')}), so not compared. If the command printed nothing on the other side, paste its prompt and command line into ${other} too, and the table counts as empty.`,
 			);

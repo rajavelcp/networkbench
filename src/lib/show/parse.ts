@@ -16,7 +16,9 @@
 // - IOS "show interfaces status" and NX-OS "show interface brief".
 // IPv6 routes on IOS, OSPFv3, the "ip interface brief" tables, NX-OS "show interface status" and
 // IOS "show interfaces description" follow the forms the open source ntc-templates read, or the
-// IPv4 form next to them, as no sample was found in the documents above.
+// IPv4 form next to them, as no sample was found in the documents above. So do the headings of
+// "show ospfv3 neighbor". "show interface brief" was also read from a capture of a Nexus 7000 that
+// a user posted in the Cisco community.
 import { isNoise } from '../diff';
 import { formatAddress, parseAddress } from '../ip';
 
@@ -55,7 +57,7 @@ export interface ShowTable {
 	runs: Set<Run>;
 	// The same command was run again, so its first output was dropped.
 	rerun: boolean;
-	// Names that came twice in one output.
+	// Entries whose name came before in the same output. Each is kept, with a number.
 	repeated: number;
 }
 
@@ -71,7 +73,9 @@ const ADDRESS = String.raw`(?:${V4}|[0-9A-Fa-f]*:[0-9A-Fa-f:]*(?:${V4})?)`;
 
 const PROMPT = /^([\w.\-:/@]+(?:\([\w.\-/]+\))?)[#>]\s*(.*)$/;
 const SHOW = /^(?:do\s+)?(sh(?:o|ow)?\s+\S.*)$/i;
-const MORE = /^\s*-{1,2}\s?more\s?-{1,2}\s*/i;
+const MORE = /^\s*(?:-{1,2}\s?more\s?-{1,2}(?:\s*\(\d+%\))?|<-+ more -+>)\s*/i;
+// Colors and cursor moves that a terminal log can hold, around the pager for one.
+const ESCAPES = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 // "00:12:33", "2d03h", "5w2d", "never": how long, never what.
 const AGE = /^(?:\d+:\d{2}:\d{2}|(?:\d+[ywdhms])+|\d+\.\d+|never)$/;
@@ -89,12 +93,36 @@ const uptimeOf = (text: string) => {
 	return seconds === null ? undefined : { seconds, text };
 };
 
-// Two ways to type one command: "sh ip ro" and "show ip route".
+// A keyword and its short form: "sh" and "show". What a digit tells apart is another word: "ip" is
+// not short for "ipv6", nor "ospf" for "ospfv3".
+const sameKeyword = (a: string, b: string) => {
+	if (a === b) return true;
+	if (a[0]?.toLowerCase() !== b[0]?.toLowerCase()) return false;
+	const [short, long] = a.length < b.length ? [a.toLowerCase(), b.toLowerCase()] : [b.toLowerCase(), a.toLowerCase()];
+	return (long.startsWith(short) && (long === short || !/\d/.test(long)));
+};
+
+const commandWords = new Map<string, string[]>();
+function wordsOf(command: string): string[] {
+	let words = commandWords.get(command);
+	if (!words) commandWords.set(command, (words = command.trim().replace(/\s*\|\s*/g, ' | ').split(/\s+/)));
+	return words;
+}
+
+// Two ways to type one command: "sh ip ro" and "show ip route". The name of a VRF and the text of a
+// filter have no short form: "vrf A" is not "vrf AB".
 export function sameCommand(a: string | null, b: string | null): boolean {
 	if (a === null || b === null) return a === b;
-	const left = a.toLowerCase().trim().split(/\s+/);
-	const right = b.toLowerCase().trim().split(/\s+/);
-	return left.length === right.length && left.every((word, i) => word.startsWith(right[i]) || right[i].startsWith(word));
+	const [left, right] = [wordsOf(a), wordsOf(b)];
+	if (left.length !== right.length) return false;
+	const filter = left.indexOf('|');
+	return (
+		filter === right.indexOf('|') &&
+		left.every((word, i) => {
+			const literal = /^vrf$/i.test(left[i - 1] ?? '') || (filter >= 0 && i > filter + 1);
+			return literal ? word === right[i] : sameKeyword(word, right[i]);
+		})
+	);
 }
 
 const canonical = (text: string) => {
@@ -107,7 +135,7 @@ const vrfName = (name: string) => (name === 'default' ? '' : `VRF ${name}`);
 // "vrf BLUE" in a command, for output that does not repeat it.
 const commandVrf = (command: string | null) => {
 	const name = command?.match(/\svrf\s+(\S+)/i)?.[1];
-	return name && name !== 'all' ? vrfName(name) : '';
+	return name && name !== 'all' && name !== '*' ? vrfName(name) : '';
 };
 
 // The address family a BGP summary command asks for, as the output of others writes it.
@@ -119,6 +147,13 @@ function commandFamily(command: string | null): string | null {
 	if (family === 'l2vpn') return `${name} ${words.includes('vpls') ? 'VPLS' : 'EVPN'}`;
 	return `${name} ${words.some((word) => word.length > 1 && 'multicast'.startsWith(word)) ? 'Multicast' : 'Unicast'}`;
 }
+
+// "VPNv4 unicast" and "L2VPN E-VPN" in some versions are "VPNv4 Unicast" and "L2VPN EVPN" in others.
+const familyName = (text: string) =>
+	text
+		.trim()
+		.replace(/\be-?vpn\b/i, 'EVPN')
+		.replace(/\b(uni|multi)cast\b/i, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
 
 const scopeOf = (...parts: string[]) => parts.filter(Boolean).join(', ');
 
@@ -145,13 +180,18 @@ const HEAD = {
 	loopback: /^Interface\s+Status\s+Description$/i,
 };
 
-const IOS_ROUTE = new RegExp(String.raw`^([A-Za-z][A-Za-z0-9*%+& ]{0,9}?)\s+(${ADDRESS})(?:\/(\d{1,3}))?(?:\s+(.*))?$`);
+const IOS_ROUTE = new RegExp(String.raw`^([A-Za-z][A-Za-z0-9*%+& ]{0,12}?)\s+(${ADDRESS})(?:\/(\d{1,3}))?(?:\s+(.*))?$`);
 const NX_ROUTE = new RegExp(String.raw`^(${ADDRESS})\/(\d{1,3}), ubest\/mbest: \d+\/\d+\b.*$`);
-const BGP_ROW = new RegExp(String.raw`^\*?(${ADDRESS})\s+\d\s+([\d.]+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\S+)\s+(\S.*)$`);
-const BGP_START = new RegExp(String.raw`^\*?${ADDRESS}(?:\s+\d\s+[\d.]+)?$`);
+// A line of the route table that starts another route, whether or not it can be read.
+const OTHER_ROUTE = new RegExp(String.raw`^(?:[A-Za-z][A-Za-z0-9*%+& ]{0,12}?\s+${ADDRESS}(?:[/\s]|$)|${ADDRESS}\/\d)`);
+// The neighbor can be a link-local address with its interface, so any word is taken here.
+const BGP_ROW = /^\*?(\S+)\s+\d\s+([\d.]+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\S+)\s+(\S.*)$/;
+const BGP_START = /^\*?\S+(?:\s+\d\s+[\d.]+)?$/;
 const OSPF_ROW = new RegExp(String.raw`^(${V4})\s+(\d+)\s+([A-Z0-9]+)\/\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)$`);
 const STATUS_WORD = 'connected|notconnect|notconnec|disabled|err-disabled|inactive|monitoring|suspended|suspnd|sfpAbsent|xcvrAbsen|noOperMem|channelDo|down|up';
-const IPV6_BRIEF = /^(\S+)\s+\[(administratively down|[\w-]+)\/([\w-]+)\]$/i;
+const DUPLEX = /^(?:(?:a-)?(?:full|half)|auto|unknown|n\/a|--)$/i;
+// Only these words, as "description [core/edge]" in a configuration has the same form.
+const IPV6_BRIEF = /^(\S+)\s+\[(administratively down|up|down|deleted|reset)\/(up|down)\]$/i;
 
 interface Route {
 	table: ShowTable;
@@ -162,12 +202,19 @@ interface Route {
 	hops: Set<string>;
 }
 
+const deviceOf = (prompt: RegExpMatchArray) => prompt[1].replace(/\(.*$/, '');
+
 export const textLines = (text: string) => text.replace(/\r\n?/g, '\n').split('\n');
 
 export function readShow(text: string): Reading {
 	const tables = new Map<string, ShowTable>();
 	const read = new Set<number>();
-	let run: Run = { device: null, command: null, line: 0, other: 0, tables: new Set() };
+	// Output above the first prompt is of the same device as that prompt.
+	const firstDevice = textLines(text).flatMap((line) => {
+		const prompt = line.trim().match(PROMPT);
+		return prompt && (!prompt[2] || SHOW.test(prompt[2])) ? [deviceOf(prompt)] : [];
+	})[0];
+	let run: Run = { device: firstDevice ?? null, command: null, line: 0, other: 0, tables: new Set() };
 	const runs = [run];
 
 	// What the lines being read belong to.
@@ -179,25 +226,21 @@ export function readShow(text: string): Reading {
 	let family: string | null = null;
 	let familyFormat: Format = 'ios';
 	let process = '';
+	let ospfKind: 'ospf' | 'ospf3' = 'ospf';
+	let neighbor: Item | null = null;
 	let groupLength: string | null = null;
 	let route: Route | null = null;
 	let ipv6Interface: Item | null = null;
 	let half: { line: number; text: string } | null = null;
 	let columns: 'mgmt' | 'eth' | 'svi' | 'loopback' = 'eth';
 	let statusAt = -1;
+	let statusIndent = 0;
 
 	function open(kind: Kind, scope: string | null, format: Format): ShowTable {
 		const id = JSON.stringify([run.device, kind, scope]);
 		let found = tables.get(id);
 		if (!found) tables.set(id, (found = { kind, scope, device: run.device, format, items: new Map(), runs: new Set(), rerun: false, repeated: 0 }));
 		if (!found.runs.has(run)) {
-			// The same command once more: its earlier output is out of date.
-			for (const earlier of found.runs) {
-				if (run.command === null || !sameCommand(earlier.command, run.command)) continue;
-				for (const [key, item] of found.items) if (item.run === earlier) found.items.delete(key);
-				found.runs.delete(earlier);
-				found.rerun = true;
-			}
 			found.runs.add(run);
 			run.tables.add(found);
 			if (run.line) read.add(run.line);
@@ -206,10 +249,36 @@ export function readShow(text: string): Reading {
 	}
 
 	function put(into: ShowTable, key: string, item: Omit<Item, 'run'>): Item {
-		if (into.items.get(key)?.run === run) into.repeated++;
-		const kept = { ...item, run };
-		into.items.set(key, kept);
+		// Twice in one output can be two things: the same neighbor address in two VRFs, for one.
+		let id = key;
+		let n = 1;
+		while (into.items.get(id)?.run === run) id = `${key} #${++n}`;
+		if (n > 1) into.repeated++;
+		const kept = { ...item, name: n > 1 ? `${item.name} (entry ${n})` : item.name, run };
+		into.items.set(id, kept);
 		return kept;
+	}
+
+	// When a command was run again, its earlier output is out of date, also where the last one has
+	// nothing left to show. An error message is not a new output.
+	function dropReruns() {
+		const filled = runs.filter((each) => each.command !== null && each.tables.size);
+		if (!filled.length) return;
+		for (const later of runs) {
+			if (later.command === null || (!later.tables.size && later.other)) continue;
+			for (const earlier of filled) {
+				if (earlier.line >= later.line || !earlier.tables.size || earlier.device !== later.device || !sameCommand(earlier.command, later.command)) continue;
+				for (const each of earlier.tables) {
+					for (const [key, item] of each.items) if (item.run === earlier) each.items.delete(key);
+					each.runs.delete(earlier);
+					each.runs.add(later);
+					each.rerun = true;
+					later.tables.add(each);
+				}
+				earlier.tables.clear();
+				read.add(later.line);
+			}
+		}
 	}
 
 	// A route is complete when the next one starts, as its next hops can take several lines.
@@ -291,8 +360,8 @@ export function readShow(text: string): Reading {
 
 	function bgpRow(line: string): boolean {
 		const row = line.match(BGP_ROW);
-		const name = row && canonical(row[1]);
-		if (!row || !name) return false;
+		if (!row) return false;
+		const name = canonical(row[1]) ?? row[1];
 		const [, , as, age, last] = row;
 		const established = /^\d+$/.test(last);
 		const fields: Field[] = [
@@ -316,7 +385,7 @@ export function readShow(text: string): Reading {
 		];
 		// OSPFv3 has the neighbor's interface number here, which says nothing on its own.
 		if (section === 'ospf') fields.push(['Address', address]);
-		put(table!, `${id} ${port}`, { name: `${id} on ${port}`, fields, up, uptime: up && table!.format === 'nxos' ? uptimeOf(time) : undefined });
+		neighbor = put(table!, `${id} ${port}`, { name: `${id} on ${port}`, fields, up, uptime: up && table!.format === 'nxos' ? uptimeOf(time) : undefined });
 		return true;
 	}
 
@@ -324,19 +393,25 @@ export function readShow(text: string): Reading {
 	// its column; a table that lost its spacing falls back to the last status word.
 	function statusRow(raw: string): boolean {
 		const line = raw.trimStart();
+		// Some NX-OS versions leave the port out: the first word is then not one.
+		if (raw.length - line.length > statusIndent + 4) return false;
 		const at = statusAt - (raw.length - line.length);
-		const aligned = statusAt > 0 && /\s/.test(raw[statusAt - 1] ?? '') && /^[A-Za-z]\S*\s+\S/.test(raw.slice(statusAt)) ? [line.slice(0, at), raw.slice(statusAt)] : null;
+		const aligned = statusAt > 0 && /\s/.test(raw[statusAt - 1] ?? '') ? [line.slice(0, at), raw.slice(statusAt)] : null;
 		const loose = line.match(new RegExp(String.raw`^(\S+\s+(?:.*\s)?)((?:${STATUS_WORD})\s.*)$`));
-		const [front, back] = aligned ?? (loose ? [loose[1], loose[2]] : []);
-		const rest = back?.trim().match(/^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);
-		const port = front?.match(/^\S+/)?.[0];
-		if (!rest || !port || !/\d/.test(port)) return false;
+		const port = line.match(/^\S+/)?.[0];
+		// The duplex column shows whether the split is right.
+		const split = [aligned, loose && [loose[1], loose[2]]].flatMap((halves) => {
+			const rest = halves?.[1].trim().match(/^([A-Za-z]\S*)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);
+			return halves && rest && DUPLEX.test(rest[3]) ? [{ front: halves[0], rest }] : [];
+		})[0];
+		if (!split || !port || !/\d/.test(port)) return false;
+		const { front, rest } = split;
 		const fields: Field[] = [
 			['Status', rest[1]],
 			['VLAN', rest[2]],
 			['Duplex', rest[3]],
 			['Speed', rest[4]],
-			['Name', front!.slice(port.length).trim()],
+			['Name', front.slice(port.length).trim()],
 			['Type', rest[5]?.trim() ?? ''],
 		];
 		put(table!, port, { name: port, fields, up: rest[1] === 'connected' });
@@ -349,9 +424,12 @@ export function readShow(text: string): Reading {
 			put(table!, nx[1], { name: nx[1], fields: [['Status', nx[3]], ['Address', nx[2]]], up: nx[3].startsWith('protocol-up') });
 			return true;
 		}
-		const ios = line.match(/^(\S+)\s+(\S+)\s+(?:YES|NO)\s+\S+\s+(administratively down|\S+)\s+(\S+)$/i);
+		const ios = line.match(/^(\S+)\s+(\S+)\s+(YES|NO)\s+\S+\s+(administratively down|\S+)\s+(\S+)$/i);
 		if (!ios) return false;
-		put(table!, ios[1], { name: ios[1], fields: [['Status', ios[3]], ['Protocol', ios[4]], ['Address', ios[2]]], up: ios[3] === 'up' && ios[4] === 'up' });
+		const [, name, address, ok, status, protocol] = ios;
+		const fields: Field[] = [['Status', status], ['Protocol', protocol], ['Address', address]];
+		if (/^no$/i.test(ok)) fields.push(['OK?', 'NO']);
+		put(table!, name, { name, fields, up: status === 'up' && protocol === 'up' });
 		return true;
 	}
 
@@ -390,7 +468,7 @@ export function readShow(text: string): Reading {
 			table = open(kind, scope, format);
 			return true;
 		};
-		const vrfLine = line.match(/^Routing Table:\s+(\S+)$/) ?? line.match(/^IPv6 Routing Table - (?:(\S+) - )?\d+ entries$/);
+		const vrfLine = line.match(/^Routing Table:\s+(\S+)$/) ?? line.match(/^IPv6 Routing Table - (?:(\S+) - )?\d+ entr(?:y|ies)$/);
 		if (vrfLine) {
 			endRoute();
 			vrf = vrfName(vrfLine[1] ?? 'default');
@@ -403,7 +481,7 @@ export function readShow(text: string): Reading {
 		if (/^Codes:.*\b(?:connected|local)\b/i.test(line)) {
 			endRoute();
 			if (!vrfNamed) {
-				vrf = '';
+				vrf = commandVrf(run.command);
 				start('route4', vrf, 'ios');
 			}
 			vrfNamed = false;
@@ -424,16 +502,19 @@ export function readShow(text: string): Reading {
 		const nxBgp = line.match(/^BGP summary information for VRF (\S+), address family (.+)$/);
 		if (nxBgp) {
 			endRoute();
-			family = scopeOf(nxBgp[2].trim(), vrfName(nxBgp[1]));
+			family = scopeOf(familyName(nxBgp[2]), vrfName(nxBgp[1]));
 			familyFormat = 'nxos';
+			// There may be no neighbor, and no table, after this line.
+			open('bgp', family, 'nxos');
 			section = 'bgp-head';
 			return true;
 		}
 		const iosFamily = line.match(/^For address family: (.+)$/);
 		if (iosFamily) {
 			endRoute();
-			family = scopeOf(iosFamily[1].trim().replace('E-VPN', 'EVPN'), commandVrf(run.command));
+			family = scopeOf(familyName(iosFamily[1]), commandVrf(run.command));
 			familyFormat = 'ios';
+			if (/\ssu\w*/i.test(run.command ?? '')) open('bgp', family, 'ios');
 			section = 'bgp-head';
 			return true;
 		}
@@ -444,23 +525,32 @@ export function readShow(text: string): Reading {
 			return true;
 		}
 
-		const nxOspf = line.match(/^OSPF(?:v3)? Process ID (\S+) VRF (\S+)$/);
+		const nxOspf = line.match(/^OSPF(v3)? Process ID (\S+) VRF (\S+)$/);
 		if (nxOspf) {
-			process = scopeOf(`process ${nxOspf[1]}`, vrfName(nxOspf[2]));
+			ospfKind = nxOspf[1] ? 'ospf3' : 'ospf';
+			process = scopeOf(`process ${nxOspf[2]}`, vrfName(nxOspf[3]));
 			return true;
 		}
-		if (process && /^Total number of neighbors: \d+$/.test(line)) {
-			const v3 = /ospfv3|ipv6/i.test(run.command ?? '');
-			return start(v3 ? 'ospf3' : 'ospf', process, 'nxos');
+		if (process && /^Total number of neighbors: \d+$/.test(line)) return start(ospfKind, process, 'nxos');
+		// IOS OSPFv3 has a table for each process and address family. The line stays for the text
+		// comparison, as it has the router ID.
+		const iosOspf3 = line.match(/^OSPFv3 (\S+) address-family (ipv[46])(?: vrf (\S+))? \(router-id /i) ?? line.match(/^OSPFv3 Router with ID \(\S+\) \(Process ID ([^\s,)]+)()(?:,? VRF ([^\s)]+))?\)/i);
+		if (iosOspf3) {
+			const [, id, addresses, name] = iosOspf3;
+			process = scopeOf(`process ${id}`, addresses.toLowerCase().replace('ip', 'IP'), vrfName(name ?? 'default'));
+			if (/\sne\w*/i.test(run.command ?? '')) start('ospf3', process, 'ios');
+			return false;
 		}
 		const ospf = line.match(HEAD.ospf);
 		if (ospf) {
 			const nxos = ospf[1].toLowerCase() === 'up';
-			return start(ospf[2].toLowerCase() === 'address' ? 'ospf' : 'ospf3', nxos ? process : '', nxos ? 'nxos' : 'ios');
+			const v3 = ospf[2].toLowerCase() !== 'address';
+			return start(v3 ? 'ospf3' : 'ospf', nxos || v3 ? process || null : '', nxos ? 'nxos' : 'ios');
 		}
 
 		if (HEAD.status.test(line)) {
 			statusAt = raw.search(/\bStatus\b/i);
+			statusIndent = raw.search(/\S/);
 			return start('status', '', 'ios');
 		}
 		if (HEAD.ip.test(line)) return start('ip', '', 'ios');
@@ -469,7 +559,7 @@ export function readShow(text: string): Reading {
 			vrf = vrfName(nxIp[1]);
 			return start('ip', vrf, 'nxos');
 		}
-		if (HEAD.ipNx.test(line)) return section === 'ip' || start('ip', '', 'nxos');
+		if (HEAD.ipNx.test(line)) return section === 'ip' || start('ip', vrf, 'nxos');
 		if (HEAD.description.test(line)) return start('description', '', 'ios');
 		for (const kind of ['mgmt', 'eth', 'svi'] as const) {
 			if (!HEAD[kind].test(line)) continue;
@@ -495,7 +585,13 @@ export function readShow(text: string): Reading {
 			half = BGP_START.test(line) ? { line: n, text: line } : null;
 			return bgpRow(line);
 		}
-		if (section === 'ospf' || section === 'ospf3') return ospfRow(line) || /^Neighbor address\s/i.test(line);
+		if (section === 'ospf' || section === 'ospf3') {
+			const address = line.match(/^Neighbor address\s+(\S+)$/i)?.[1];
+			if (!address || !neighbor) return ospfRow(line);
+			neighbor.fields.push(['Address', canonical(address) ?? address]);
+			neighbor = null;
+			return true;
+		}
 		if (section === 'status') return statusRow(raw);
 		if (section === 'ip') return ipRow(line);
 		if (section === 'description') return descriptionRow(line);
@@ -521,7 +617,7 @@ export function readShow(text: string): Reading {
 
 	textLines(text).forEach((written, i) => {
 		const n = i + 1;
-		const raw = written.replace(/\x08/g, '').replace(MORE, '');
+		const raw = written.replace(ESCAPES, '').replace(/\x08/g, '').replace(MORE, '');
 		const line = raw.trim();
 
 		const prompt = line.match(PROMPT);
@@ -536,17 +632,19 @@ export function readShow(text: string): Reading {
 			vrfNamed = false;
 			family = null;
 			process = '';
+			neighbor = null;
 			groupLength = null;
 			half = null;
 			if (command) {
-				run = { device: prompt ? prompt[1].replace(/\(.*$/, '') : run.device, command, line: n, other: 0, tables: new Set() };
+				run = { device: prompt ? deviceOf(prompt) : run.device, command, line: n, other: 0, tables: new Set() };
 				runs.push(run);
+				vrf = commandVrf(command);
 			} else read.add(n);
 			return;
 		}
 		if (!line) {
 			legend = false;
-			if (section || raw !== written) read.add(n);
+			if (section || written) read.add(n);
 			return;
 		}
 		if (isNoise(line)) {
@@ -563,7 +661,10 @@ export function readShow(text: string): Reading {
 		// The counters under this line belong to the summary; the line itself has the local AS.
 		if (/^BGP router identifier/.test(line)) section = 'bgp-head';
 		run.other++;
+		// The next hops under a route that was not read are not those of the route above it.
+		if (OTHER_ROUTE.test(line)) endRoute();
 	});
 	endRoute();
+	dropReruns();
 	return { tables: [...tables.values()], runs, read };
 }

@@ -1213,7 +1213,14 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - No line may vanish: what `readShow` does not put in a table stays out of `read` and is compared as
   text. Mark a line as read only when it is in a table or says nothing on its own.
 - A table missing on one side is not "all lost": the paste may have left it out. It counts as empty
-  only when its command is there and printed nothing (an error message is not nothing).
+  only when its command is there and printed nothing (an error message is not nothing), or printed
+  other tables without this one (a VRF or address family with nothing left).
+- Short forms of a command match only by keyword (`sameCommand`): a VRF name, the text of a filter and
+  a word with a digit ("ip" and "ipv6") must be equal. A looser match called routes lost that were not.
+- A name that comes twice in one output is kept twice, numbered: one BGP summary can list the same
+  address for two VRFs. A command that was run again replaces its earlier output, also when it is empty.
+- `tests/show-compare.test.ts` changes every word of its samples in turn; one that goes unreported
+  must be in its list of timers, counters and headings. Add new formats to `tests/show-samples.ts`.
 - The formats were read in the documents in `sources.ts`; the forms with no sample there are named
   at the top of `src/lib/show/parse.ts`. None was checked on a device.
 

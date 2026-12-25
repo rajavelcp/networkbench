@@ -204,6 +204,11 @@ Te1/1/1   To core            connected    trunk        full    10G SFP-10GBase-S
 		]);
 	});
 
+	it('keeps a name apart from the status when the columns have moved', () => {
+		const table = only('Port      Name               Status       Vlan       Duplex  Speed Type\nGi1/0/1        core uplink a    connected    1          a-full a-1000 10/100/1000BaseTX');
+		expect(lines(table)).toEqual(['Gi1/0/1: Status connected, VLAN 1, Duplex a-full, Speed a-1000, Name core uplink a, Type 10/100/1000BaseTX']);
+	});
+
 	it('reads it when the spacing is lost', () => {
 		expect(lines(only('Port Name Status Vlan Duplex Speed Type\nGi1/0/1 Desk 4 connected 10 a-full a-1000 10/100/1000BaseTX'))).toEqual([
 			'Gi1/0/1: Status connected, VLAN 10, Duplex a-full, Speed a-1000, Name Desk 4, Type 10/100/1000BaseTX',
@@ -302,6 +307,10 @@ describe('the text around the tables', () => {
 		expect(sameCommand('sh ip ro', 'show ip route')).toBe(true);
 		expect(sameCommand('show ip route', 'show ip route ospf')).toBe(false);
 		expect(sameCommand('show ip route vrf A', 'show ip route vrf B')).toBe(false);
+		expect(sameCommand('show ip route vrf A', 'show ip route vrf AB')).toBe(false);
+		expect(sameCommand('show ip route', 'show ipv6 route')).toBe(false);
+		expect(sameCommand('sh ip ro | i 10.1', 'show ip route | include 10.1')).toBe(true);
+		expect(sameCommand('show ip route | i 10.1', 'show ip route | i 10.10')).toBe(false);
 	});
 
 	it('reads ages', () => {

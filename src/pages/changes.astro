@@ -18,6 +18,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			},
 			{
 				date: '2026-12-25',
+				corrected: true,
+				html: 'In its first hours, the <a href="/tools/diff/">config and text compare</a> tool could miss a loss in <code>show</code> output, or report one that did not happen. It missed a neighbor when the same address was in two VRFs of one BGP summary, a route when the output of a VRF was filtered, an OSPFv3 neighbor of one address family when the other still had it, and everything that was gone when a command was run a second time and printed nothing. It could also call IPv4 routes lost because <code>show ipv6 route</code> was empty. If you compared output like that on 25 December, run it again.',
+			},
+			{
+				date: '2026-12-25',
 				html: 'The <a href="/tools/diff/">config and text compare</a> tool understands <code>show</code> output from before and after a change. It lists the routes, BGP and OSPF neighbors and interfaces that were lost, added or changed, on IOS-XE and NX-OS, and does not count ages and uptimes. I wrote it from the output Cisco’s documents print and have not checked it on a device.',
 			},
 			{
