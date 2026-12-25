@@ -5,7 +5,7 @@ import { refusal } from '../vendor';
 import { interfaceName } from '../config/references';
 import { type Comparison, compareLink } from './compare';
 import { guessPair, ports } from './pair';
-import { type Device, bundleOf, readDevice, strayLine } from './read';
+import { type Broken, type Device, bundleOf, brokenLine, readDevice } from './read';
 import { masked } from './secret';
 
 export interface LinkRequest {
@@ -38,6 +38,13 @@ export type LinkResult =
 	| { kind: 'refused'; message: string }
 	| { kind: 'error'; message: string };
 
+const WHY: Record<Broken['why'], string> = {
+	margin: 'without the spaces that put it under the line it belongs to, so this tool cannot tell which lines belong together. Paste the output of “show running-config” as the device prints it.',
+	more: 'from a terminal that stopped at each page, which breaks the lines around it. Enter “terminal length 0”, then “show running-config” again, and paste that.',
+	wrapped: 'where a line was cut in two, so this tool cannot read the whole list. Join the two parts, or paste the output of “show running-config” from a wider window.',
+	short: 'in short form, which this tool does not read. Paste the output of “show running-config”, which has every command in full.',
+};
+
 function portList(d: Device): Port[] {
 	return ports(d).map((i) => {
 		const bundle = i.kind === 'physical' ? bundleOf(i) : null;
@@ -49,8 +56,8 @@ export function handle(request: LinkRequest): LinkResult {
 	const refused = refusal(request.a, request.platformA, 'End A') || refusal(request.b, request.platformB, 'End B');
 	if (refused) return { kind: 'refused', message: refused };
 	for (const [text, end] of [[request.a, 'End A'], [request.b, 'End B']]) {
-		const stray = strayLine(text);
-		if (stray) return { kind: 'error', message: `${end} has “${masked(stray.text)}” on line ${stray.line} without the spaces that put it under its interface, so this tool cannot tell which lines belong together. Paste the output of “show running-config” as the device prints it.` };
+		const broken = brokenLine(text);
+		if (broken) return { kind: 'error', message: `${end} has “${masked(broken.text)}” on line ${broken.line} ${WHY[broken.why]}` };
 	}
 	const [da, db] = [readDevice(request.a, request.platformA, 'a'), readDevice(request.b, request.platformB, 'b')];
 	// Two devices with one name, or one paste twice, would make every sentence unclear.

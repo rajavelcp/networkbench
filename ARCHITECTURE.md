@@ -966,7 +966,8 @@ in a lab first.
    uses its port-channel's lines for VLANs and MTU. Whether a port switches or routes comes from its
    own lines; a Nexus port with none is “not known”, as the default differs by model. Interface ranges
    are written out, the lines of an interface template or port profile come before the interface's own,
-   and a later “no” takes a setting back. A paste without indentation is refused.
+   and a later “no” takes a setting back. A paste is refused when lines are lost in it: without
+   indentation, with `--More--`, with a line cut in two, or with short commands.
 4. **Comparing** (`compare.ts`). Port, port-channel mode and members, trunk or access (with what DTP
    makes of a dynamic mode), native, access and allowed VLANs, spanning tree, MTU. Then the routed
    interfaces that meet on the wire: the port itself, subinterfaces by tag, and the VLAN interfaces
@@ -980,14 +981,14 @@ in a lab first.
    never leave the worker: a row says only that they match, differ or cannot be compared, and lines
    listed as not compared have theirs masked.
 
-**How it is tested.** `tests/link-hard.test.ts` holds the wrong answers a bug search found.
+**How it is tested.** `tests/link-hard.test.ts` holds the wrong answers two bug searches found.
 `tests/link.test.ts` pins every finding of both samples, checks every pair of
 channel modes and the trunk modes against the tables in Cisco's guides, breaks each OSPF and BGP
 setting in turn, and compares 1,500 random links from both ends: swapping the two must give the
 same answer.
 
 **Not covered.** Spanning-tree modes and priorities, first-hop redundancy, EIGRP, IS-IS, BFD, UDLD,
-tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addresses.
+tunnels, private VLANs, VLAN mapping, service instances, VXLAN, double VLAN tags and BGP between link-local addresses.
 
 #### Config sanitizer
 

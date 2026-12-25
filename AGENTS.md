@@ -1237,8 +1237,17 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   own, keys encrypted for their device, a peer group that was not pasted. Since the bug search of
   2026-12-25 also: a Nexus port without `no shutdown` (its guide's default is shut down), and a
   routing process, template, port profile or port-channel interface the paste does not hold.
-- A paste that lost its indentation is refused (`strayLine`), as every setting would read as a default
-  and two such ends would fit.
+- A paste whose lines cannot all be read is refused (`brokenLine`), as the lost settings would read as
+  defaults and two such ends would fit: no indentation, `--More--`, a line cut in two, short commands.
+- A VLAN interface without an address is unused (`interface Vlan1`, `no ip address`, on most
+  Catalysts), so it gives no row, also when it is shut down.
+- A member is compared with its port-channel by what each ends up as, not line by line: a member
+  without the port-channel's lines is suspended too.
+- The MTU of a Nexus switch port without its own `mtu` is "Cannot tell" when a network-qos policy sets
+  one, as some models take it from there. Layer 3 ports always have their own.
+- One BGP router ID at both ends is a mismatch inside an AS and "Check" between two (RFC 6286).
+- OSPF TTL security at one end is a mismatch: the other end sends with TTL 1. Read in a lesson of
+  NetworkLessons, as Cisco's guide could not be opened from the cloud.
 - A line hidden from "Not compared" (`COMPARED` in `compare.ts`) must be one a row is about.
 - The link is offered only when the pastes point at one pair. With a tie, or when the visitor has
   chosen one end, nothing is filled in.
