@@ -1,4 +1,4 @@
-// The address ranges AWS, Azure and Google Cloud publish, for the cloud row of IP WHOIS: which service and region
+// The address ranges AWS, Azure, Google Cloud and Oracle Cloud publish, for the cloud row of IP WHOIS: which service and region
 // an address belongs to. scripts/update-cloud-ranges.mjs turns the providers' files into the lists
 // under public/data/ every day, with the functions here, and the page reads them back.
 //
@@ -28,7 +28,7 @@ export interface CloudMatch extends CloudRange {
 	prefix: string;
 }
 
-export type CloudId = 'aws' | 'azure' | 'azure-government' | 'azure-china' | 'google';
+export type CloudId = 'aws' | 'azure' | 'azure-government' | 'azure-china' | 'google' | 'oracle';
 
 // The noun is what the provider calls a named service; Google's list names none.
 export const CLOUDS: Record<CloudId, { name: string; path: string; noun?: string }> = {
@@ -38,6 +38,7 @@ export const CLOUDS: Record<CloudId, { name: string; path: string; noun?: string
 	'azure-government': { name: 'Azure Government', path: '/data/azure-government-ranges.txt', noun: 'service tag' },
 	'azure-china': { name: 'Azure China', path: '/data/azure-china-ranges.txt', noun: 'service tag' },
 	google: { name: 'Google Cloud', path: '/data/google-ranges.txt' },
+	oracle: { name: 'Oracle Cloud', path: '/data/oracle-ranges.txt', noun: 'service tag' },
 };
 
 // The whole cloud, not a service: every AWS range is in AMAZON, AzureCloud is all of Azure's
@@ -129,6 +130,18 @@ export function fromGoogle(file: GoogleFile): string {
 	);
 }
 
+export interface OracleFile {
+	last_updated_timestamp: string;
+	regions: { region: string; cidrs: { cidr: string; tags: string[] }[] }[];
+}
+
+export function fromOracle(file: OracleFile): string {
+	return writeList(
+		file.last_updated_timestamp.slice(0, 10),
+		file.regions.flatMap(({ region, cidrs }) => cidrs.flatMap(({ cidr, tags }) => tags.map((service) => ({ prefix: cidr, region, zone: '', service })))),
+	);
+}
+
 export function parseList(text: string): CloudList {
 	const published = text.match(/^# Published (\d{4}-\d{2}-\d{2})$/m)?.[1];
 	if (!published) throw new Error('Not a list of cloud ranges');
@@ -160,11 +173,14 @@ export function findRange({ ranges }: CloudList, subnet: Subnet): CloudMatch | n
 	return match;
 }
 
-// The services to name. A service built on EC2 is listed under both, and AWS says such a range is
-// then used by that service alone, so EC2 is named only on its own.
+// Named only on their own. A service built on EC2 is listed under both, and AWS says such a range is
+// then used by that service alone. Oracle's OSN is the network all its services are in.
+const BROAD = new Set(['EC2', 'OSN']);
+
+// The services to name.
 function named(services: string[]): string[] {
 	const found = [...new Set(services)].filter((service) => !WHOLE.has(service)).sort();
-	return found.length > 1 ? found.filter((service) => service !== 'EC2') : found;
+	return found.length > 1 ? found.filter((service) => !BROAD.has(service)) : found;
 }
 
 // How many listed ranges sit inside a prefix that none of them covers.

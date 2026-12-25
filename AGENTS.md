@@ -1836,6 +1836,10 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Google Cloud (2026-12-25, Rajavel's ask) comes from `cloud.json`, customers' addresses by region. It
   names no service, so the row gives only the region. Google's wider `goog.json`, which adds its own
   services (8.8.8.8), is not used: those are not a cloud customer's server.
+- Oracle Cloud (2026-12-25, Rajavel's ask, with regular checks): its tags are `OCI` (a customer's
+  network), `OSN` (Oracle's own services) and `OBJECT_STORAGE`, always beside `OSN`, which is then
+  dropped. The daily run fails, and GitHub emails, when any list is over 90 days old.
+- Alibaba and IBM are left out: only lists collected by other people were found (2026-12-25).
 - No row means not listed, not "not in a cloud": AWS leaves out addresses customers bring. The
   page says so.
 
