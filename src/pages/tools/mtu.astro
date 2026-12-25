@@ -198,7 +198,7 @@ import Tool from '../../layouts/Tool.astro';
 
 		const path = settingsFrom(settings.values());
 		const result = calculate(path);
-		const { error, parts, inner, outer, ppp, overhead, mss, recommended, frame, notes } = result;
+		const { error, parts, inner, outer, ppp, overhead, version, mss, recommended, frame, notes } = result;
 		const solveInner = path.mode === 'inner';
 		if (error) {
 			results.replaceChildren(make('p', 'note bad', error));
@@ -215,7 +215,7 @@ import Tool from '../../layouts/Tool.astro';
 					: ppp !== undefined
 						? stat('Ethernet MTU needed', String(outer), `on the PPPoE link: a PPP MTU of ${ppp}, to carry a ${inner}-byte inner packet`, true)
 						: stat('Underlay MTU needed', String(outer), `to carry a ${inner}-byte inner packet`, true),
-				stat('TCP MSS', mss > 0 ? String(mss) : '–', `for ${settings.get('inner') === '6' ? 'IPv6' : 'IPv4'} inside the tunnel`),
+				stat('TCP MSS', mss > 0 ? String(mss) : '–', `for ${version === 6 ? 'IPv6' : 'IPv4'}${path.ipsec === 'transport' && path.tunnel === 'none' ? '' : ' inside the tunnel'}`),
 				stat('Overhead', `${overhead} bytes`, `${((overhead / outer) * 100).toFixed(1)}% of each full-size packet`),
 				stat('Ethernet frame', `${frame} bytes`, `${frame + 4} with FCS, on the underlay`),
 			),

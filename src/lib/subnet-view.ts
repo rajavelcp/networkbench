@@ -4,7 +4,7 @@
 // (src/pages/tools/subnet.astro) turns these into elements, and tests/subnet-view.test.ts
 // covers them.
 import { type Cloud, cloudName, hostsIn, reservedIn, sizeFault } from './cloud';
-import { type Block, type Family, type Subnet, MAX_SPLIT_BITS, bitsOf, cidr, decodeTree, encodeTree, evenPrefix, expandIPv6, formatAddress, hexIPv4, isPublic, leaves, readSubnet, reverseZones, subnetOf } from './ip';
+import { type Block, type Family, type Subnet, MAX_SPLIT_BITS, bitsOf, cidr, decodeTree, encodeTree, evenPrefix, expandIPv6, formatAddress, hexIPv4, isPublic, leaves, mixedKinds, readSubnet, reverseZones, subnetOf } from './ip';
 
 // A fact's value: text, an address count (with text after it), a reverse zone with a note,
 // the lookups for a public address, the addresses a cloud reserves, or the address in binary, which the page draws.
@@ -53,6 +53,7 @@ function reverseFact(s: Subnet): Fact {
 export function subnetFacts(s: Subnet, cloud: Cloud | null = null): Fact[] {
 	const fmt = (value: bigint) => formatAddress(value, s.family);
 	const hosts = hostsIn(s, cloud);
+	const type = mixedKinds(s) ? `${s.kind}, with other types in the block` : s.kind;
 	const hostCount = (): FactValue => {
 		if (!hosts) return `None, ${sizeFault(s.prefix, s.family, cloud)}`;
 		if (s.prefix === 32) return '1 (single host)';
@@ -69,7 +70,7 @@ export function subnetFacts(s: Subnet, cloud: Cloud | null = null): Fact[] {
 					s.prefix >= 31 ? { label: 'Broadcast', value: 'None' } : { label: 'Broadcast', value: fmt(s.last), copy: fmt(s.last) },
 					{ label: 'Hosts', value: hostCount() },
 					{ label: 'Host range', value: hosts ? `${fmt(hosts.first)} – ${fmt(hosts.lastUsable)}` : 'None' },
-					{ label: 'Type', value: s.kind, cls: 'plain' },
+					{ label: 'Type', value: type, cls: 'plain' },
 					{ label: 'Hex', value: hexIPv4(s.address).join('  ') },
 					{ label: 'Decimal', value: s.address.toString(), copy: s.address.toString() },
 					reverseFact(s),
@@ -83,7 +84,7 @@ export function subnetFacts(s: Subnet, cloud: Cloud | null = null): Fact[] {
 					{ label: 'Addresses', value: { count: s.total } },
 					...(s.prefix <= 64 ? [{ label: '/64 subnets', value: { count: 1n << BigInt(64 - s.prefix) } }] : []),
 					// With /64 subnets beside Addresses, Type is left without a partner.
-					{ label: 'Type', value: s.kind, cls: s.prefix <= 64 ? 'plain wide' : 'plain' },
+					{ label: 'Type', value: type, cls: s.prefix <= 64 ? 'plain wide' : 'plain' },
 					reverseFact(s),
 					{ label: 'Binary', value: { binary: true }, cls: 'binary wide' },
 				];

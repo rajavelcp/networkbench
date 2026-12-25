@@ -6,6 +6,7 @@
 // 40-1440 in the Catalyst guides: the stricter range is used). adjust-mss acts on SYN packets in
 // both directions through the interface, and Cisco recommends it on tunnel interfaces; for
 // PPPoE, Cisco puts ip mtu on the dialer and adjust-mss on the LAN interface.
+// An interface takes an MTU of up to 9216 (Catalyst 9000 MTU guide).
 // NX-OS: tunnel mtu 64-9192; only the RFC 2784 GRE header (no keys or sequence numbers); no
 // IPsec; no MSS adjustment for traffic through the switch (ip tcp mss is for its own sessions).
 // VXLAN underlays use mtu 9216 on every interface between the VTEPs.
@@ -38,6 +39,7 @@ export interface PlatformConfig {
 const IPV6_MIN_MTU = 1280;
 const IOS_MSS4 = [500, 1460] as const;
 const IOS_MSS6 = [40, 1440] as const;
+const IOS_MAX_MTU = 9216;
 const NX_TUNNEL_MTU = [64, 9192] as const;
 const NX_MAX_MTU = 9216;
 
@@ -75,16 +77,20 @@ function ios(s: MtuSettings, r: MtuResult): PlatformConfig {
 	const solveInner = s.mode === 'inner';
 	const tunnel = isTunnelInterface(s);
 
-	if (tunnel) {
+	const tooLarge = r.outer > IOS_MAX_MTU || r.inner > IOS_MAX_MTU;
+	if (tooLarge) notes.push(`${r.outer} is above ${IOS_MAX_MTU}, the most an IOS-XE interface takes, so no config is given.`);
+	else if (tunnel) {
 		const title = s.tunnel === 'none' ? 'IPsec virtual tunnel interface' : s.ipsec === 'none' ? 'Tunnel interface' : 'Tunnel interface, with tunnel protection';
 		blocks.push(block(title, [`interface ${NAMES.iosTunnel}`, ...iosInner(s, r.inner, notes, true)]));
 		if (s.tunnel === 'none') notes.push('This is for a virtual tunnel interface. With a crypto map instead, put the adjust-mss lines on the LAN interface.');
 	}
 
+	if (tooLarge) return { platform: 'Cisco IOS-XE', blocks, notes };
 	if (s.pppoe && r.ppp !== undefined) {
 		const dialer = [`interface ${NAMES.iosDialer}`, ` ip mtu ${r.ppp}`];
 		if (r.ppp >= IPV6_MIN_MTU) dialer.push(` ipv6 mtu ${r.ppp}`);
 		blocks.push(block('PPPoE dialer', dialer));
+		if (r.ppp > 1500) notes.push(`The dialer’s own MTU is 1500 until it is raised, and ip mtu cannot be above it: raise it to ${r.ppp} first.`);
 		if (!solveInner && r.outer > 1500) blocks.push(block('PPPoE access link (RFC 4638)', [`interface ${NAMES.iosWan}`, ` mtu ${r.outer}`]));
 		if (s.tunnel === 'none' && s.ipsec === 'none')
 			blocks.push(block('LAN interface, as Cisco documents for PPPoE', [`interface ${NAMES.iosLan}`, ...iosInner(s, r.inner, notes, false)]));
@@ -115,7 +121,7 @@ function nxos(s: MtuSettings, r: MtuResult): PlatformConfig {
 	if (s.tunnel === 'geneve' || s.tunnel === 'wireguard') return done(`Not offered: NX-OS has no ${s.tunnel === 'geneve' ? 'GENEVE' : 'WireGuard'}.`);
 
 	if (s.tunnel === 'gre' || s.tunnel === 'ipip') {
-		if (s.grekey || s.greseq) return done('Not offered: NX-OS supports only the basic GRE header (RFC 2784), without keys or sequence numbers.');
+		if (s.tunnel === 'gre' && (s.grekey || s.greseq)) return done('Not offered: NX-OS supports only the basic GRE header (RFC 2784), without keys or sequence numbers.');
 		if (r.inner > NX_TUNNEL_MTU[1]) notes.push(`An MTU of ${r.inner} is above ${NX_TUNNEL_MTU[1]}, the highest a tunnel takes.`);
 		else blocks.push(block('Tunnel interface', [`interface ${NAMES.nxTunnel}`, `  mtu ${r.inner}`]));
 		notes.push('NX-OS cannot adjust the MSS of traffic passing through it: ip tcp mss sets only its own sessions. Hosts need a matching MTU, or working path MTU discovery.');

@@ -17,6 +17,8 @@ import {
 	mergeRanges,
 	parseAddress,
 	parseEntry,
+	readSubnet,
+	mixedKinds,
 	parseSubnet,
 	rangeToPrefixes,
 	relatedPrefixes,
@@ -339,5 +341,40 @@ describe('sortPrefixes', () => {
 		const list = ['10.10.0.0/16', '2001:db8::/32', '9.0.0.0/8', '10.10.0.0/24', '10.2.0.0/16', 'junk'];
 		expect(sortPrefixes(list, 4)).toEqual(['9.0.0.0/8', '10.2.0.0/16', '10.10.0.0/16', '10.10.0.0/24']);
 		expect(sortPrefixes(list, 6)).toEqual(['2001:db8::/32']);
+	});
+});
+
+describe('masks that can be read two ways', () => {
+	const read = (text: string) => {
+		const r = readSubnet(text);
+		return 'subnet' in r ? [cidr(r.subnet), r.wildcard] : r.fault;
+	};
+
+	it('takes a netmask after a slash', () => {
+		expect(read('10.0.0.9/255.255.255.0')).toEqual(['10.0.0.0/24', undefined]);
+		expect(cidrs([range('10.0.0.0/255.255.254.0')])).toEqual(['10.0.0.0/23']);
+	});
+
+	it('reads a host with 0.0.0.0, and 0.0.0.0 255.255.255.255, as wildcards', () => {
+		expect(read('10.1.1.1 0.0.0.0')).toEqual(['10.1.1.1/32', '0.0.0.0']);
+		expect(read('0.0.0.0 255.255.255.255')).toEqual(['0.0.0.0/0', '255.255.255.255']);
+		expect(read('0.0.0.0 0.0.0.0')).toEqual(['0.0.0.0/0', undefined]);
+		expect(parseEntry('0.0.0.0 255.255.255.255')).toMatchObject({ start: 0n, end: 0xffffffffn, normalized: '0.0.0.0/0' });
+	});
+
+	it('names a leading zero', () => {
+		expect(read('10.0.0.010/24')).toMatch(/without leading zeros/);
+	});
+
+	it('takes a range with a dash as the site prints it', () => {
+		expect(cidrs([range('10.0.0.0 – 10.0.0.255')])).toEqual(['10.0.0.0/24']);
+	});
+});
+
+describe('mixedKinds', () => {
+	it('tells a block of one type from one that runs into another', () => {
+		const mixed = (text: string) => mixedKinds(parseSubnet(text)!);
+		for (const one of ['10.0.0.0/8', '10.1.0.0/16', '192.168.0.0/16', '8.8.8.0/24', '2001:db8::/32', '2606:4700::/32', 'fd00::/8']) expect(mixed(one), one).toBe(false);
+		for (const several of ['10.0.0.0/7', '172.16.0.0/11', '172.0.0.0/8', '0.0.0.0/0', '192.168.0.0/15', '2000::/3', 'fe80::/9']) expect(mixed(several), several).toBe(true);
 	});
 });
