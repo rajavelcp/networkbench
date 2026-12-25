@@ -12,6 +12,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-25',
+				html: 'New tool: <a href="/tools/route-lookup/">route lookup</a>. Paste <code>show ip route</code> from IOS-XE or NX-OS, type an address, and it shows the route the address takes, the interface the packet leaves by, and why the other routes are not used. When routes seem to be missing from the paste, it says the answer is not certain. I have not checked it on a device.',
+			},
+			{
+				date: '2026-12-25',
 				html: '<a href="/tools/config-remediation/">Config remediation</a> shows a warning when a configuration uses a part it has been tested on less, such as VRRP, NAT or IPsec, and names the part. The tests behind the rest are on a model written from Cisco’s documents, not on a device.',
 			},
 			{

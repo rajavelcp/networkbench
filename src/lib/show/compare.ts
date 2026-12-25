@@ -95,7 +95,7 @@ function pairUp(before: Reading, after: Reading, byDevice: boolean) {
 		const theirs = [...right].filter((t) => alike(a, t));
 		if (mine.length === 1 && theirs.length === 1 && (a.scope === null || theirs[0].scope === null)) pair(a, theirs[0]);
 	}
-	const empty = (table: ShowTable, run: Run): ShowTable => ({ ...table, items: new Map(), runs: new Set([run]), rerun: false, repeated: 0 });
+	const empty = (table: ShowTable, run: Run): ShowTable => ({ ...table, items: new Map(), runs: new Set([run]), rerun: false, repeated: 0, facts: [] });
 	const readEmpty: { before: number[]; after: number[] } = { before: [], after: [] };
 	for (const a of [...left]) {
 		const run = emptyRun(a, after, byDevice);

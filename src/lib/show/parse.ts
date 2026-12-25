@@ -1,4 +1,4 @@
-// Reads the tables in show output for the compare tool: routes, BGP and OSPF neighbors, and
+// Reads the tables in show output for the compare tool and the route lookup: routes, BGP and OSPF neighbors, and
 // interface status, from Cisco IOS-XE and NX-OS. A text can hold the output of several commands,
 // with or without the prompts.
 //
@@ -20,7 +20,7 @@
 // "show ospfv3 neighbor". "show interface brief" was also read from a capture of a Nexus 7000 that
 // a user posted in the Cisco community.
 import { isNoise } from '../diff';
-import { formatAddress, parseAddress } from '../ip';
+import { type Family, formatAddress, parseAddress } from '../ip';
 
 export type Kind = 'route4' | 'route6' | 'bgp' | 'ospf' | 'ospf3' | 'status' | 'brief' | 'ip' | 'ip6' | 'description';
 export type Format = 'ios' | 'nxos';
@@ -34,8 +34,50 @@ export interface Item {
 	up?: boolean;
 	// How long it has been up, in seconds and as written.
 	uptime?: { seconds: number; text: string };
+	// A route with its parts kept apart, for the route lookup.
+	route?: RouteEntry;
 	run: Run;
 }
+
+export interface Hop {
+	// The next hop, and the VRF it is looked up in where the line names one ('' for the default).
+	address: string | null;
+	vrf: string | null;
+	port: string | null;
+	// "is directly connected" and "is a summary" on IOS.
+	form: 'connected' | 'summary' | null;
+	// NX-OS marks the unicast next hops in use with one "*"; every one IOS lists is in use.
+	best: boolean;
+	metric: string | null;
+	// The words left: "receive", "ospf-1", "intra".
+	words: string[];
+	line: number;
+}
+
+export interface RouteEntry {
+	family: Family;
+	value: bigint;
+	length: number;
+	// The letters before an IOS route: "O E2", "S*".
+	code: string | null;
+	hops: Hop[];
+	// How many unicast next hops an NX-OS prefix line says there are.
+	says: number | null;
+	line: number;
+	lastLine: number;
+}
+
+// What a route table says about itself, and its lines that could not be read.
+export type RouteFact = { run: Run; line: number } & (
+	| { kind: 'heading' }
+	// "10.0.0.0/8 is variably subnetted, 9 subnets"; without a network, all routes of the table.
+	| { kind: 'count'; network: bigint | null; says: number }
+	| { kind: 'gateway'; address: string | null; network: string | null }
+	// The output ended at the pager.
+	| { kind: 'cut' }
+	// `under`: the route the line came after.
+	| { kind: 'unread'; text: string; under: RouteEntry | null }
+);
 
 // One command and its output. Text before the first command is a run without one.
 export interface Run {
@@ -59,6 +101,7 @@ export interface ShowTable {
 	rerun: boolean;
 	// Entries whose name came before in the same output. Each is kept, with a number.
 	repeated: number;
+	facts: RouteFact[];
 }
 
 export interface Reading {
@@ -181,7 +224,7 @@ const HEAD = {
 };
 
 const IOS_ROUTE = new RegExp(String.raw`^([A-Za-z][A-Za-z0-9*%+& ]{0,12}?)\s+(${ADDRESS})(?:\/(\d{1,3}))?(?:\s+(.*))?$`);
-const NX_ROUTE = new RegExp(String.raw`^(${ADDRESS})\/(\d{1,3}), ubest\/mbest: \d+\/\d+\b.*$`);
+const NX_ROUTE = new RegExp(String.raw`^(${ADDRESS})\/(\d{1,3}), ubest\/mbest: (\d+)\/\d+\b.*$`);
 // A line of the route table that starts another route, whether or not it can be read.
 const OTHER_ROUTE = new RegExp(String.raw`^(?:[A-Za-z][A-Za-z0-9*%+& ]{0,12}?\s+${ADDRESS}(?:[/\s]|$)|${ADDRESS}\/\d)`);
 // The neighbor can be a link-local address with its interface, so any word is taken here.
@@ -200,6 +243,24 @@ interface Route {
 	sources: Set<string>;
 	metrics: Set<string>;
 	hops: Set<string>;
+	entry: RouteEntry;
+}
+
+// The parts of a next hop: "10.0.0.1, 2d03h, Vlan10", "10.0.0.2%default", "Vlan10, receive".
+function hopOf(words: string[], line: number): Hop {
+	const hop: Hop = { address: null, vrf: null, port: null, form: null, best: true, metric: null, words: [], line };
+	words.forEach((word, i) => {
+		const address = i === 0 && word.match(/^([\d.]+|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)(?:%([^\s:]+)(?::IPv[46])?)?(?:\s+\(([^)\s:]+)[^)]*\))?$/);
+		const plain = address && canonical(address[1]);
+		if (plain) {
+			// NX-OS writes an IPv4 tunnel end point of an IPv6 route as "::ffff:10.0.0.1".
+			hop.address = plain.replace(/^::ffff:(?=\d+\.)/, '');
+			const vrf = address[2] ?? address[3];
+			if (vrf) hop.vrf = vrfName(vrf);
+		} else if (!hop.port && /^(?!receive$)[A-Za-z][\w\-./:]*$/.test(word)) hop.port = word;
+		else hop.words.push(word);
+	});
+	return hop;
 }
 
 const deviceOf = (prompt: RegExpMatchArray) => prompt[1].replace(/\(.*$/, '');
@@ -230,6 +291,10 @@ export function readShow(text: string): Reading {
 	let neighbor: Item | null = null;
 	let groupLength: string | null = null;
 	let route: Route | null = null;
+	// The route table being read, and the line being read.
+	let routes: ShowTable | null = null;
+	let at = 0;
+	let pager = false;
 	let ipv6Interface: Item | null = null;
 	let half: { line: number; text: string } | null = null;
 	let columns: 'mgmt' | 'eth' | 'svi' | 'loopback' = 'eth';
@@ -239,7 +304,7 @@ export function readShow(text: string): Reading {
 	function open(kind: Kind, scope: string | null, format: Format): ShowTable {
 		const id = JSON.stringify([run.device, kind, scope]);
 		let found = tables.get(id);
-		if (!found) tables.set(id, (found = { kind, scope, device: run.device, format, items: new Map(), runs: new Set(), rerun: false, repeated: 0 }));
+		if (!found) tables.set(id, (found = { kind, scope, device: run.device, format, items: new Map(), runs: new Set(), rerun: false, repeated: 0, facts: [] }));
 		if (!found.runs.has(run)) {
 			found.runs.add(run);
 			run.tables.add(found);
@@ -270,6 +335,7 @@ export function readShow(text: string): Reading {
 				if (earlier.line >= later.line || !earlier.tables.size || earlier.device !== later.device || !sameCommand(earlier.command, later.command)) continue;
 				for (const each of earlier.tables) {
 					for (const [key, item] of each.items) if (item.run === earlier) each.items.delete(key);
+					each.facts = each.facts.filter((fact) => fact.run !== earlier);
 					each.runs.delete(earlier);
 					each.runs.add(later);
 					each.rerun = true;
@@ -284,22 +350,25 @@ export function readShow(text: string): Reading {
 	// A route is complete when the next one starts, as its next hops can take several lines.
 	function endRoute() {
 		if (!route) return;
-		const { table: into, key, name, sources, metrics, hops } = route;
+		const { table: into, key, name, sources, metrics, hops, entry } = route;
 		const joined = (set: Set<string>, by = ', ') => [...set].sort().join(by);
 		const fields: Field[] = [['Source', joined(sources)]];
 		if (metrics.size) fields.push(['Distance/metric', joined(metrics)]);
 		if (hops.size) fields.push(['Next hop', joined(hops, '; ')]);
-		put(into, key, { name, fields });
+		put(into, key, { name, fields, route: entry });
 		route = null;
 	}
 
-	function startRoute(address: string, length: string, source: string | null, format: Format): boolean {
+	function startRoute(address: string, length: string, source: string | null, format: Format, says: number | null = null): boolean {
 		const plain = canonical(address);
 		if (!plain || Number(length) > (plain.includes(':') ? 128 : 32)) return false;
 		endRoute();
 		const name = `${plain}/${Number(length)}`;
 		const kind = plain.includes(':') ? 'route6' : 'route4';
-		route = { table: open(kind, vrf, format), key: name, name, sources: new Set(source ? [source] : []), metrics: new Set(), hops: new Set() };
+		const { family, value } = parseAddress(plain)!;
+		const entry: RouteEntry = { family, value, length: Number(length), code: source, hops: [], says, line: at, lastLine: at };
+		routes = open(kind, vrf, format);
+		route = { table: routes, key: name, name, sources: new Set(source ? [source] : []), metrics: new Set(), hops: new Set(), entry };
 		return true;
 	}
 
@@ -307,12 +376,18 @@ export function readShow(text: string): Reading {
 	function iosHop(text: string): boolean {
 		if (!route) return false;
 		const metric = text.match(/^\[(\d+\/\d+)\](?:\s+via\s+|,\s*)?(.*)$/);
-		const connected = text.match(/^is (directly connected|a summary)(?:,\s*(.*))?$/);
+		const connected = text.match(/^is (directly connected|a summary)(?:\s+\(([^)]+)\))?(?:,\s*(.*))?$/);
 		const via = text.match(/^via\s+(.+)$/);
 		if (!metric && !connected && !via) return false;
 		if (metric) route.metrics.add(metric[1]);
-		const hop = parts(metric?.[2] ?? connected?.[2] ?? via?.[1] ?? '');
-		if (connected) hop.unshift(connected[1] === 'a summary' ? 'summary' : 'connected');
+		const hop = parts(metric?.[2] ?? connected?.[3] ?? via?.[1] ?? '');
+		// "[20/0], tag 64512" stands above the next hops of an IPv6 route.
+		if (hop.some((word) => !/^tag \d/.test(word)) || connected) {
+			const form = connected && (connected[1] === 'a summary' ? 'summary' : 'connected');
+			route.entry.hops.push({ ...hopOf(hop, at), form, ...(connected?.[2] && { vrf: vrfName(connected[2]) }), metric: metric?.[1] ?? [...route.metrics][0] ?? null });
+		}
+		route.entry.lastLine = at;
+		if (connected) hop.unshift((connected[1] === 'a summary' ? 'summary' : 'connected') + (connected[2] ? ` (${connected[2]})` : ''));
 		if (hop.length) route.hops.add(hop.join(', '));
 		return true;
 	}
@@ -321,11 +396,15 @@ export function readShow(text: string): Reading {
 		const via = text.match(/^(\*{0,2})via\s+(.+)$/);
 		if (!route || !via) return false;
 		const all = parts(via[2]);
-		const at = all.findIndex((part) => /^\[\d+\/\d+\]$/.test(part));
-		if (at < 0) return false;
-		route.metrics.add(all[at].slice(1, -1));
-		route.hops.add(all.slice(0, at).join(', ') + (via[1] ? '' : ' (not best)'));
-		const source = all.slice(at + 1).join(', ');
+		const split = all.findIndex((part) => /^\[\d+\/\d+\]$/.test(part));
+		if (split < 0) return false;
+		const metric = all[split].slice(1, -1);
+		const words = all.slice(split + 1);
+		route.entry.hops.push({ ...hopOf(all.slice(0, split), at), best: via[1] === '*', metric, words });
+		route.entry.lastLine = at;
+		route.metrics.add(metric);
+		route.hops.add(all.slice(0, split).join(', ') + (via[1] ? '' : ' (not best)'));
+		const source = words.join(', ');
 		if (source) route.sources.add(source);
 		return true;
 	}
@@ -334,15 +413,25 @@ export function readShow(text: string): Reading {
 		const nx = line.match(NX_ROUTE);
 		if (nx) {
 			section = 'route4';
-			return startRoute(nx[1], nx[2], null, 'nxos');
+			return startRoute(nx[1], nx[2], null, 'nxos', Number(nx[3]));
 		}
 		if (section === 'route4') {
 			if (/^'.+' denotes /.test(line) || /^'%<string>'/.test(line)) return true;
-			const group = line.match(/^\S+?\/(\d+) is (variably )?subnetted\b/);
+			const group = line.match(/^\S+?\/(\d+) is (variably\s+)?subnetted\b/);
 			if (group) {
 				endRoute();
 				groupLength = group[2] ? null : group[1];
+				const network = parseAddress(line.split('/')[0]);
+				const says = line.match(/, (\d+) subnets?\b/);
+				if (network && says) routes?.facts.push({ kind: 'count', run, line: at, network: network.value, says: Number(says[1]) });
 				return true;
+			}
+			// With the mask written out ("ip netmask-format decimal") the line is not read, and the
+			// length of the group above does not hold for the routes under it.
+			if (/ is (?:variably\s+)?subnetted\b/.test(line)) {
+				endRoute();
+				groupLength = null;
+				return false;
 			}
 			if (route && (route.table.format === 'nxos' ? nxHop(line) : iosHop(line))) return true;
 		}
@@ -466,9 +555,11 @@ export function readShow(text: string): Reading {
 			half = null;
 			section = kind;
 			table = open(kind, scope, format);
+			routes = kind.startsWith('route') ? table : null;
+			routes?.facts.push({ kind: 'heading', run, line: at });
 			return true;
 		};
-		const vrfLine = line.match(/^Routing Table:\s+(\S+)$/) ?? line.match(/^IPv6 Routing Table - (?:(\S+) - )?\d+ entr(?:y|ies)$/);
+		const vrfLine = line.match(/^Routing Table:\s+(\S+)$/) ?? line.match(/^IPv6 Routing Table - (?:(\S+) - )?(\d+) entr(?:y|ies)$/);
 		if (vrfLine) {
 			endRoute();
 			vrf = vrfName(vrfLine[1] ?? 'default');
@@ -476,6 +567,7 @@ export function readShow(text: string): Reading {
 			groupLength = null;
 			start(line.startsWith('IPv6') ? 'route6' : 'route4', vrf, 'ios');
 			section = 'route4';
+			if (vrfLine[2]) routes!.facts.push({ kind: 'count', run, line: at, network: null, says: Number(vrfLine[2]) });
 			return true;
 		}
 		if (/^Codes:.*\b(?:connected|local)\b/i.test(line)) {
@@ -489,6 +581,13 @@ export function readShow(text: string): Reading {
 			section = 'route4';
 			legend = true;
 			return true;
+		}
+		// "show ip route | begin Gateway" leaves the legend out. The line itself is not read here.
+		if (section !== 'route4' && /^Gateway of last resort is /i.test(line)) {
+			start('route4', vrf, 'ios');
+			groupLength = null;
+			section = 'route4';
+			return false;
 		}
 		const nxRoutes = line.match(/^(IP|IPv6) Rout(?:e|ing) Table for VRF "(.+)"$/);
 		if (nxRoutes) {
@@ -617,14 +716,20 @@ export function readShow(text: string): Reading {
 
 	textLines(text).forEach((written, i) => {
 		const n = i + 1;
-		const raw = written.replace(ESCAPES, '').replace(/\x08/g, '').replace(MORE, '');
+		at = n;
+		const plain = written.replace(ESCAPES, '').replace(/\x08/g, '');
+		const raw = plain.replace(MORE, '');
 		const line = raw.trim();
+		if (raw !== plain) pager = true;
 
 		const prompt = line.match(PROMPT);
 		// After a prompt any command starts a new output; without one, only "show" is told from text.
 		const command = (prompt ? prompt[2] : line).match(SHOW)?.[1] ?? prompt?.[2];
 		if (command !== undefined) {
 			endRoute();
+			if (pager) routes?.facts.push({ kind: 'cut', run, line: n });
+			pager = false;
+			routes = null;
 			section = null;
 			table = null;
 			legend = false;
@@ -647,6 +752,7 @@ export function readShow(text: string): Reading {
 			if (section || written) read.add(n);
 			return;
 		}
+		pager = false;
 		if (isNoise(line)) {
 			if (section) read.add(n);
 			return;
@@ -661,10 +767,15 @@ export function readShow(text: string): Reading {
 		// The counters under this line belong to the summary; the line itself has the local AS.
 		if (/^BGP router identifier/.test(line)) section = 'bgp-head';
 		run.other++;
+		if (section === 'route4' && routes) {
+			const gateway = line.match(/^Gateway of last resort is (?:not set|(\S+) to network (\S+))$/i);
+			routes.facts.push(gateway ? { kind: 'gateway', run, line: n, address: gateway[1] ?? null, network: gateway[2] ?? null } : { kind: 'unread', run, line: n, text: line, under: route?.entry ?? null });
+		}
 		// The next hops under a route that was not read are not those of the route above it.
 		if (OTHER_ROUTE.test(line)) endRoute();
 	});
 	endRoute();
+	if (pager) (routes as ShowTable | null)?.facts.push({ kind: 'cut', run, line: at });
 	dropReruns();
 	return { tables: [...tables.values()], runs, read };
 }

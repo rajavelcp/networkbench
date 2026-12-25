@@ -84,6 +84,13 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'IOS OSPF Command Reference: show ip ospf through T', href: `${CISCO}/td/docs/ios-xml/ios/iproute_ospf/command/iro-cr-book/ospf-s1.html`, use: 'the format of the OSPFv2 database' },
 		{ name: 'IOS IPv6 Command Reference: show ipv6 na to show ipv6 pr', href: `${CISCO}/td/docs/ios-xml/ios/ipv6/command/ipv6-cr-book/ipv6-s4.html`, use: 'the field names of the OSPFv3 database' },
 	],
+	'/tools/route-lookup/': [
+		{ name: 'Cisco: Route Selection in Cisco Routers', href: `${CISCO}/support/docs/ip/enhanced-interior-gateway-routing-protocol-eigrp/8651-21.html`, use: 'longest prefix, administrative distance and ip classless' },
+		{ name: 'Cisco: Configure a Gateway of Last Resort', href: `${CISCO}/support/docs/ip/routing-information-protocol-rip/16448-default.html`, use: 'ip default-network' },
+		{ name: 'Catalyst 1000 15.2(7)E: Configuring IP Unicast Routing', href: `${CISCO}/td/docs/switches/lan/catalyst1000/software/releases/15_2_7_e/configuration_guides/rtng/b_1527e_routing_c1000_cg/configuring_ip_unicast_routing.html`, use: 'show ip route' },
+		{ name: 'Configure VRF Leaks on IOS XE', href: `${CISCO}/support/docs/ip/ip-routing/216541-vrf-configuration-examples-on-ios-xe.html`, use: 'show ip route vrf' },
+		{ name: 'Configure VXLAN eBGP Peering with External Node on Nexus 9000', href: `${CISCO}/support/docs/switches/nexus-9000-series-switches/221712-configure-vxlan-ebgp-peering-with-extern.html`, use: 'NX-OS show ip route' },
+	],
 	'/tools/config-references/': [
 		{ name: 'Nexus 9000 10.4(x): Configure VXLAN', href: `${NX_VXLAN}/m_configuring_vxlan_93x.html`, use: 'the VLAN and VNI mappings' },
 		{ name: 'Nexus 9000 10.4(x): Configure VXLAN BGP EVPN', href: `${NX_VXLAN}/m_configuring_vxlan_bgp_evpn.html`, use: 'the EVPN and L3 VNI mappings' },
