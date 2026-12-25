@@ -45,8 +45,6 @@ const deep = FEATURED.map(({ href, does, follows, example, rows, home }) => {
 });
 const total = toolGroups.flatMap((g) => g.tools).length;
 const more = total - deep.length;
-// A command longer than this wraps in a phone's column at 0.8rem, so there it scrolls instead.
-const PHONE_CODE = 45;
 // Under the name of each tool's group, in featured.ts's order (its tools of one group are together).
 const groupOf = (href: string) => toolGroups.find((g) => g.tools.some((t) => t.href === href))!.title;
 const byGroup: { title: string; tools: typeof deep }[] = [];
@@ -186,7 +184,7 @@ for (const item of deep) {
 									<dd>
 										<a class="prints" href={tool.href + example} title={`Open this example in the ${tool.title}`}>
 											{rows.map((row) => (
-												<span class:list={['row', row.tone, { input: row.input, verdict: !row.code, long: (row.code?.length ?? 0) > PHONE_CODE }]}>
+												<span class:list={['row', row.tone, { input: row.input, verdict: !row.code }]}>
 													{row.code && <code>{/^ +/.test(row.code) && <span class="indent">{row.code.match(/^ +/)![0]}</span>}{row.code.trimStart()}</code>}
 													{row.note}
 												</span>
@@ -1028,17 +1026,18 @@ for (const item of deep) {
 		.prints code {
 			font-size: 0.8rem;
 		}
-		/* A command never wraps, as its second half would read as another config line: a long one
-		   scrolls on its own, fading at the edge. */
+		/* A long command wraps, so all of it can be read by touch, mouse and keyboard. The rest hangs
+		   four characters in, deeper than any line of these samples starts, so it does not read as
+		   another config line. */
 		.prints .row:has(code) {
 			padding-left: 0;
 			text-indent: 0;
 		}
 		.prints .row code {
 			display: block;
-			overflow-x: auto;
-			white-space: pre;
-			scrollbar-width: none;
+			padding-left: 4ch;
+			text-indent: -4ch;
+			overflow-wrap: anywhere;
 		}
 		.said,
 		.slot,
@@ -1052,7 +1051,7 @@ for (const item of deep) {
 		.said :global(.text) {
 			grid-column: 1;
 		}
-		/* minmax keeps a long command from widening the column: it scrolls instead. */
+		/* minmax keeps a long command from widening the column: it wraps instead. */
 		.deep dl > div {
 			grid-template-columns: minmax(0, 1fr);
 			gap: 0.15rem;
@@ -1091,11 +1090,6 @@ for (const item of deep) {
 		.bar,
 		.foot > .key {
 			margin-left: 1.375rem;
-		}
-	}
-	@media (max-width: 28rem) {
-		.prints .long code {
-			mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
 		}
 	}
 </style>
