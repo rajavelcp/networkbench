@@ -46,7 +46,8 @@ export interface MtuResult {
 	outer: number; // underlay MTU; with PPPoE, the Ethernet MTU of the access link
 	ppp?: number; // with PPPoE, the PPP session's MTU: outer less 8
 	overhead: number;
-	mss: number; // TCP MSS for the inner IP version
+	version: 4 | 6; // the inner packet's IP version
+	mss: number; // TCP MSS for that version
 	recommended: boolean; // the inner MTU is the cloud's recommendation, below what the headers leave
 	frame: number; // underlay Ethernet frame without FCS
 	notes: [NoteKind, string][];
@@ -187,6 +188,9 @@ export function calculate(s: MtuSettings): MtuResult {
 function packet(s: MtuSettings): MtuResult {
 	const outerName = s.outer === 6 ? 'IPv6' : 'IPv4';
 	const cipher = CIPHERS[s.cipher];
+	// Transport mode with no overlay adds no IP header: the packet keeps its own outside ESP.
+	const own = s.ipsec === 'transport' && s.tunnel === 'none' ? ipHeader(s.outer) : 0;
+	const version = own ? s.outer : s.inner;
 	const innerTag = s.innertag ? 4 : 0;
 
 	const overlay: Part[] = [];
@@ -227,7 +231,7 @@ function packet(s: MtuSettings): MtuResult {
 
 	const sum = (parts: Part[]) => parts.reduce((total, p) => total + p.bytes, 0);
 	const A = sum(before);
-	const B = sum(inside) + sum(trailer);
+	const B = sum(inside) + sum(trailer) - own;
 	const solveInner = s.mode === 'inner';
 	let inner: number;
 	let outer: number;
@@ -251,7 +255,7 @@ function packet(s: MtuSettings): MtuResult {
 	const parts: Part[] = [
 		...before,
 		...inside,
-		{ name: 'Inner packet', bytes: inner, kind: 'payload' },
+		{ name: own ? 'Payload' : 'Inner packet', bytes: inner - own, kind: 'payload' },
 		...trailer,
 		...(s.ipsec === 'none'
 			? []
@@ -263,9 +267,9 @@ function packet(s: MtuSettings): MtuResult {
 	];
 
 	const overhead = outer - inner;
-	const mss = mssFor(s, inner, s.inner);
+	const mss = mssFor(s, inner, version);
 	const frame = outer + 14 + 4 * s.tags;
-	const result: MtuResult = { parts, inner, outer, overhead, mss, recommended: false, frame, notes: [] };
+	const result: MtuResult = { parts, inner, outer, overhead, version, mss, recommended: false, frame, notes: [] };
 	if (s.pppoe) result.ppp = outer - 8;
 
 	if (inner < 68) {
@@ -276,11 +280,11 @@ function packet(s: MtuSettings): MtuResult {
 	}
 
 	const notes = result.notes;
-	if (s.inner === 6 && inner < 1280) notes.push(['bad', `IPv6 needs an MTU of at least 1280; ${inner} will not carry IPv6.`]);
+	if (version === 6 && inner < 1280) notes.push(['bad', `IPv6 needs an MTU of at least 1280; ${inner} will not carry IPv6.`]);
 	if (s.ipsec !== 'none' && solveInner)
 		notes.push(['', `ESP pads to ${cipher.block}-byte blocks, so the inner MTU moves in steps of ${cipher.block} as the underlay MTU changes.`]);
 	if (s.ipsec === 'transport' && s.tunnel === 'none')
-		notes.push(['warn', 'Transport mode protects the payload of the packet itself. Between gateways it is normally used under GRE or another tunnel.']);
+		notes.push(['warn', 'Transport mode protects the payload of the packet itself, which keeps its one IP header. Between gateways it is normally used under GRE or another tunnel.']);
 	if (s.tunnel === 'wireguard') notes.push(['', 'WireGuard defaults its interface MTU to 1420, which fits an IPv6 underlay with a 1500 MTU.']);
 	if (s.pppoe && !solveInner && outer > 1500)
 		notes.push(['warn', `The PPPoE link needs an Ethernet MTU of ${outer}, more than 1500. That works only where the access provider supports RFC 4638.`]);

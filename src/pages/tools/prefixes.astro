@@ -82,7 +82,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { statusLine } from '../../lib/outcome';
 	import { isConfigFormat, nameFault, prefixConfig } from '../../lib/prefix-config';
-	import { findOverlaps, readEntries } from '../../lib/prefix-entries';
+	import { ENOUGH, findOverlaps, readEntries } from '../../lib/prefix-entries';
 
 	const list = $<HTMLTextAreaElement>('#list');
 	const exclude = $<HTMLTextAreaElement>('#exclude');
@@ -165,6 +165,9 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 			...listed.entries
 				.filter((e) => e.normalized)
 				.map((e) => `Line ${e.line}: “${e.text}” read as ${e.normalized}.`),
+			...excluded.entries
+				.filter((e) => e.normalized)
+				.map((e) => `Exclude line ${e.line}: “${e.text}” read as ${e.normalized}.`),
 		];
 		if (problems.length) out.push(make('div', '', ...problems.map((p) => make('p', 'note warn', p))));
 
@@ -176,7 +179,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 				'',
 				make('div', 'head-row', make('h2', '', 'Summary'), prefixes.length && !fault ? copyButton(text) : null),
 				!prefixes.length
-					? make('p', 'note', 'Nothing left after the exclusions.')
+					? make('p', 'note', listed.entries.length ? 'Nothing left after the exclusions.' : 'No prefixes to summarize.')
 					: fault
 						? make('p', 'note warn', 'Correct the name above to get the config lines.')
 						: make('pre', 'output', make('code', '', text())),
@@ -192,7 +195,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 			// Something like 0.0.0.0/1 is technically right and no use to anyone.
 			if (cover.prefix < (family === 4 ? 8 : 16)) return [];
 			const extra = (1n << BigInt((family === 4 ? 32 : 128) - cover.prefix)) - (family === 4 ? v4 : v6);
-			return [make('p', 'note', make('code', '', show(cover)), ' covers everything in one prefix, plus ', formatCount(extra), ' addresses that are not in your list.')];
+			return [make('p', 'note', make('code', '', show(cover)), ' covers everything in one prefix, plus ', formatCount(extra), ' addresses that are not in the summary.')];
 		});
 		if (covering.length) out.push(make('section', '', make('h2', '', 'Single covering prefix'), ...covering));
 
@@ -214,6 +217,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 							]),
 						)
 					: make('p', 'note ok', 'No overlaps or duplicates in the list.'),
+				found.length >= ENOUGH ? make('p', 'note', `The list stops at ${found.length}. There may be more.`) : null,
 			),
 		);
 

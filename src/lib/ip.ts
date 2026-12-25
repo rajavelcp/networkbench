@@ -202,12 +202,20 @@ const RANGES = (
 	] as const
 ).map(([base, prefix, label]) => {
 	const { family, value } = parseAddress(base)!;
-	return { family, network: value, mask: maskFromPrefix(prefix, bitsOf(family)), label };
+	return { family, network: value, prefix: prefix as number, mask: maskFromPrefix(prefix, bitsOf(family)), label };
 });
 
 function kindOf(address: bigint, family: Family): string {
 	const range = RANGES.find((r) => r.family === family && (address & r.mask) === r.network);
 	return range?.label ?? (family === 4 ? 'Public' : 'Reserved');
+}
+
+// Whether a block holds addresses of another type than its `kind`, which is its address's own:
+// 10.0.0.0/7 starts in RFC 1918 space and runs on into public addresses.
+export function mixedKinds(s: Subnet): boolean {
+	const own = RANGES.find((r) => r.family === s.family && (s.address & r.mask) === r.network);
+	if (own && s.prefix < own.prefix) return true;
+	return RANGES.some((r) => r.family === s.family && r.label !== s.kind && r.prefix > s.prefix && (r.network & s.netmask) === s.network);
 }
 
 // Routed on the public internet, so worth looking up there.
@@ -244,9 +252,10 @@ export function subnetOf(address: bigint, prefix: number, family: Family): Subne
 	};
 }
 
-// Accepts "10.20.0.0/22", "192.168.1.10 255.255.255.0" or "2001:db8::/48".
+// Accepts "10.20.0.0/22", "192.168.1.10 255.255.255.0" (or with a slash before the netmask) or
+// "2001:db8::/48".
 export function parseSubnet(input: string): Subnet | null {
-	const match = input.trim().match(/^([\da-f.:]+)\s*(?:\/\s*(\d{1,3})|\s+([\d.]+))$/i);
+	const match = input.trim().match(/^([\da-f.:]+)\s*(?:\/\s*(\d{1,3})|(?:\s|\/)\s*([\d.]+))$/i);
 	if (!match) return null;
 
 	const parsed = parseAddress(match[1]);
@@ -265,10 +274,24 @@ export function parseSubnet(input: string): Subnet | null {
 	return subnetOf(parsed.value, prefix, parsed.family);
 }
 
-// A block being divided: a binary tree where each split makes two halves one bit longer.
+// Two masks read both ways, and as a netmask they would be what no one writes: "10.1.1.1 0.0.0.0" is
+// a host written with a Cisco wildcard, not the whole IPv4 space, and "0.0.0.0 255.255.255.255" is
+// every address, "any" in an ACL. "0.0.0.0 0.0.0.0" stays the default route, 0.0.0.0/0, as in
+// "ip route 0.0.0.0 0.0.0.0".
+function ciscoWildcard(text: string): { subnet: Subnet; wildcard: string } | null {
+	const [, address, mask] = text.match(/^([\d.]+)(?:\s+|\s*\/\s*)([\d.]+)$/) ?? [];
+	const value = address ? parseIPv4(address) : null;
+	if (value === null) return null;
+	if (mask === '0.0.0.0' && value !== 0n) return { subnet: subnetOf(value, 32, 4), wildcard: mask };
+	if (mask === '255.255.255.255' && value === 0n) return { subnet: subnetOf(value, 0, 4), wildcard: mask };
+	return null;
+}
+
 // What a visitor typed for one network: a prefix, a netmask or a Cisco wildcard. When it is none of
 // these, what is wrong with it. `wildcard` is the mask when it was read as one.
 export function readSubnet(input: string): { subnet: Subnet; wildcard?: string } | { fault: string } {
+	const cisco = ciscoWildcard(input.trim());
+	if (cisco) return cisco;
 	const subnet = parseSubnet(input);
 	if (subnet) return { subnet };
 	const text = input.trim();
@@ -281,6 +304,7 @@ export function readSubnet(input: string): { subnet: Subnet; wildcard?: string }
 		const octets = addressText.split('.');
 		const big = /^[\d.]+$/.test(addressText) && octets.length === 4 && octets.find((o) => Number(o) > 255);
 		if (big) return { fault: `${big} is over 255, the most a part of an IPv4 address can be.` };
+		if (octets.length === 4 && octets.every((o) => /^\d+$/.test(o))) return { fault: `Write ${addressText} without leading zeros: some systems read them as octal.` };
 		if (/^[\d.]+$/.test(addressText)) return { fault: 'An IPv4 address has four numbers, such as 10.20.0.0.' };
 		return { fault: `“${addressText}” is not an IPv4 or IPv6 address. Enter a network, ${example}.` };
 	}
@@ -294,6 +318,7 @@ export function readSubnet(input: string): { subnet: Subnet; wildcard?: string }
 	return { fault: `${rest} is not a netmask: its ones must all come before its zeros, as in 255.255.252.0.` };
 }
 
+// A block being divided: a binary tree where each split makes two halves one bit longer.
 export interface Block {
 	network: bigint;
 	prefix: number;
@@ -455,7 +480,7 @@ export interface Entry extends Range {
 // Cisco-style wildcard, or a range written "start - end".
 export function parseEntry(text: string): Entry | null {
 	const value = text.trim();
-	const dash = value.match(/^(\S+)\s*-\s*(\S+)$/);
+	const dash = value.match(/^(\S+?)\s*[-–—]\s*(\S+)$/);
 	if (dash) {
 		const a = parseAddress(dash[1]);
 		const b = parseAddress(dash[2]);
@@ -463,19 +488,16 @@ export function parseEntry(text: string): Entry | null {
 		return { text: value, family: a.family, start: a.value, end: b.value };
 	}
 
-	const masked = value.match(/^([\d.]+)\s+([\d.]+)$/);
-	// "10.1.1.1 0.0.0.0" is a host written with a Cisco wildcard; as a netmask it would be the
-	// whole IPv4 space, which no one writes with a host address. "0.0.0.0 0.0.0.0" stays the
-	// default route, 0.0.0.0/0, as in "ip route 0.0.0.0 0.0.0.0".
-	const hostWildcard = masked && masked[2] === '0.0.0.0' && masked[1] !== '0.0.0.0';
-	let subnet = hostWildcard ? null : parseSubnet(value);
+	const masked = value.match(/^([\d.]+)(?:\s+|\s*\/\s*)([\d.]+)$/);
+	const cisco = ciscoWildcard(value)?.subnet;
+	let subnet = cisco ?? parseSubnet(value);
 	if (!subnet && masked) {
 		const wildcard = parseAddress(masked[2]);
 		if (wildcard?.family === 4) subnet = parseSubnet(`${masked[1]} ${formatAddress(~wildcard.value & 0xffffffffn, 4)}`);
 	}
 	if (subnet) {
 		const entry: Entry = { text: value, ...prefixToRange(subnet) };
-		if (subnet.address !== subnet.network) entry.normalized = cidr(subnet);
+		if (subnet.address !== subnet.network || cisco?.prefix === 0) entry.normalized = cidr(subnet);
 		return entry;
 	}
 
