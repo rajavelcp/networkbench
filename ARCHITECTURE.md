@@ -131,9 +131,9 @@ the automation playground's work and the time zone converter's sites.
 ```text
 .github/workflows/  Check (every push), Check outside hosts (weekly), Update MAC vendor list (monthly),
                     Update cloud ranges (daily)
-public/             Served as they are: _headers, robots.txt, icons, data/ (MAC vendors, AWS and Azure ranges)
+public/             Served as they are: _headers, robots.txt, icons, data/ (MAC vendors, cloud ranges)
 scripts/            update-oui.mjs, which rebuilds public/data/oui.txt from the IEEE lists; update-cloud-ranges.mjs,
-                    which rebuilds the AWS and Azure lists beside it; icons.mjs
+                    which rebuilds the cloud lists beside it; icons.mjs
                     (`npm run icons`), which renders the favicon.ico and PNG icons from favicon.svg
 src/components/     Page parts: header, footer, theme toggle, tool icons, the "where it runs" label,
                     the blocked-request notice, the config input box, the platform field
@@ -440,7 +440,8 @@ Every service any page contacts. All calls go from the visitor's browser, except
 
 The MAC address lookup reads its vendor list from this site (`/data/oui.txt`), not from an
 outside service. IP WHOIS reads the AWS and Azure address lists from this site too
-(`/data/aws-ranges.txt` and `/data/azure-ranges.txt`).
+(`/data/aws-ranges.txt`, `azure-ranges.txt`, `azure-government-ranges.txt` and
+`azure-china-ranges.txt`).
 
 ## The tools
 
@@ -1499,13 +1500,14 @@ weekly by `tests/hosts-live.test.ts`.
    country and remarks, with the raw answer behind a toggle. The registries redirect some queries
    to each other or to national registries, which is why all of their hosts are allowed.
 6. **Cloud service** (`src/lib/cloud-ranges.ts`, drawn by `src/ui/ip-whois/cloud.ts`). The page
-   downloads the AWS and Azure lists from this site and compares the address in the browser.
+   downloads the AWS list and Azure's three (public, US Government, China) from this site and
+   compares the address in the browser.
    Ranges sit inside each other, so the services of every range that covers the address are
    named, and the most specific range gives the region. EC2 is named only when no other service
-   is. A prefix no single range covers gets a count of the ranges inside it. Neither provider:
+   is. A prefix no single range covers gets a count of the ranges inside it. In no list:
    no row; a list that did not load is said.
    `scripts/update-cloud-ranges.mjs` rebuilds the lists from AWS's `ip-ranges.json` and the
-   weekly Service Tags file linked on Microsoft's download page. It refuses a file that is much
+   weekly Service Tags files linked on Microsoft's download pages, one for each Azure cloud. It refuses a file that is much
    smaller than the last one or that puts a prefix in two regions.
 
 **How it is tested.** `tests/rdap.test.ts` (with a made-up IANA list), `tests/cloud-ranges.test.ts`,
@@ -1515,7 +1517,7 @@ weekly by `tests/hosts-live.test.ts`.
 **Not covered.** Everything routing-related is RIPE RIS's view: what its peers see, as their best
 paths. A link no RIS peer sees does not show, and the page says so. AWS leaves out
 addresses customers bring themselves (BYOIP), so no cloud row does not prove an address is in no
-cloud; Azure Government and Azure China are not in the list used.
+cloud.
 
 #### MAC address lookup
 
@@ -2096,9 +2098,9 @@ Scheduled workflows:
   rebuilds `public/data/oui.txt` with `scripts/update-oui.mjs` and commits it if it changed,
   which deploys the site.
 - **Update cloud ranges** (`.github/workflows/update-cloud-ranges.yml`), every day at 03:41 UTC:
-  rebuilds `public/data/aws-ranges.txt` and `azure-ranges.txt` with
+  rebuilds the `*-ranges.txt` lists in `public/data/` with
   `scripts/update-cloud-ranges.mjs` and commits what changed, which deploys the site. If one
-  provider fails, the other's list is still committed and the run fails, so GitHub emails it.
+  list fails, the others are still committed and the run fails, so GitHub emails it.
 
 ## Adding a tool
 
@@ -2139,7 +2141,7 @@ Cloudflare setting, look at the live page's HTML, not a local build.
 `npm run update:oui` and commit `public/data/oui.txt`.
 
 **The cloud ranges are stale.** Run the "Update cloud ranges" workflow by hand, or locally
-`npm run update:clouds` and commit the two lists. If Azure fails, look first at whether
+`npm run update:clouds` and commit the lists. If Azure fails, look first at whether
 Microsoft's download page still links a `ServiceTags_Public_` file.
 
 **Local development.** `npm install`, then `astro dev --background` (manage it with

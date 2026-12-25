@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type AwsFile, type AzureFile, describeMatch, findRange, fromAws, fromAzure, parseList, rangesInside } from '../src/lib/cloud-ranges';
+import { type AwsFile, type AzureFile, CLOUDS, type CloudId, describeMatch, findRange, fromAws, fromAzure, parseList, rangesInside } from '../src/lib/cloud-ranges';
 import { cidr, parseAddress, parseSubnet, subnetOf } from '../src/lib/ip';
 
 const at = (text: string) => {
@@ -99,9 +99,14 @@ describe('the lists', () => {
 		expect(() => parseList('<!DOCTYPE html>')).toThrow();
 	});
 
-	it.each(['aws', 'azure'])('the %s list on the site has prefixes the lookup can find', (name) => {
-		const list = parseList(readFileSync(`public/data/${name}-ranges.txt`, 'utf8'));
-		expect(list.ranges.size).toBeGreaterThan(5000);
+	it.each(Object.keys(CLOUDS) as CloudId[])('the %s list on the site has prefixes the lookup can find', (id) => {
+		const list = parseList(readFileSync(`public${CLOUDS[id].path}`, 'utf8'));
+		expect(list.ranges.size).toBeGreaterThan(1000);
 		for (const prefix of list.ranges.keys()) if (cidr(parseSubnet(prefix)!) !== prefix) throw new Error(prefix);
+	});
+
+	it('names the Azure cloud the list is for', () => {
+		expect(describeMatch('azure-government', { region: 'usgovarizona', zone: '', services: [] })).toBe('Azure Government, no service tag named, usgovarizona');
+		expect(describeMatch('azure-china', { region: 'chinaeast2', zone: '', services: ['Storage'] })).toBe('Azure China, Storage, chinaeast2');
 	});
 });

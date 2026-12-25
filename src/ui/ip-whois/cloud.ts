@@ -1,4 +1,4 @@
-// The cloud row of IP WHOIS: the AWS or Azure service and region an address is listed under, from
+// The cloud row of IP WHOIS: the cloud, service and region an address is listed under, from
 // the providers' own lists. The lists are on this site, so the address is compared in the browser.
 
 import { make } from '../../lib/dom';
@@ -30,7 +30,7 @@ async function answer(cloud: CloudId, subnet: Subnet): Promise<Node | null> {
 	return make('span', '', `Partly ${name}`, detail(`${ranges} inside it. Look up a single address for its service and region`));
 }
 
-// The row, or none when neither provider lists the address. A list that did not load is said, as
+// The row, or none when no provider lists the address. A list that did not load is said, as
 // no row would otherwise read as "not in a cloud".
 export async function cloudRow(subnet: Subnet): Promise<[string, Node, string][]> {
 	const clouds = Object.keys(CLOUDS) as CloudId[];
@@ -45,6 +45,6 @@ export async function cloudRow(subnet: Subnet): Promise<[string, Node, string][]
 		),
 	);
 	const found = answers.filter((node) => node !== null);
-	if (!found.length && failed.length) found.push(make('span', 'muted', `Not checked: the list for ${failed.join(' and ')} did not load`));
+	if (!found.length && failed.length) found.push(make('span', 'muted', `Not checked: the list for ${new Intl.ListFormat('en').format(failed)} did not load`));
 	return found.length ? [['Cloud', make('span', '', ...found.flatMap((node, i) => [i ? '\n' : '', node])), 'plain']] : [];
 }

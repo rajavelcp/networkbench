@@ -1,6 +1,6 @@
 # Refreshes the AWS and Azure address lists behind the cloud row of /tools/ip-whois once a day. It
-# commits only when a list changed, and that commit deploys the site as usual. If one provider
-# fails, the other's list is still committed and the run fails, which GitHub emails. Run it by hand
+# commits only when a list changed, and that commit deploys the site as usual. If one list
+# fails, the others are still committed and the run fails, which GitHub emails. Run it by hand
 # from the Actions tab too.
 name: Update cloud ranges
 
@@ -24,7 +24,7 @@ jobs:
       - name: Commit if changed
         if: ${{ !cancelled() }}
         run: |
-          git add public/data/aws-ranges.txt public/data/azure-ranges.txt
+          git add public/data/*-ranges.txt
           if git diff --cached --quiet; then
             echo "Cloud ranges unchanged."
             exit 0

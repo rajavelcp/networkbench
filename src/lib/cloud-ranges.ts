@@ -28,11 +28,14 @@ export interface CloudMatch extends CloudRange {
 	prefix: string;
 }
 
-export type CloudId = 'aws' | 'azure';
+export type CloudId = 'aws' | 'azure' | 'azure-government' | 'azure-china';
 
 export const CLOUDS: Record<CloudId, { name: string; path: string; noun: string }> = {
 	aws: { name: 'AWS', path: '/data/aws-ranges.txt', noun: 'service' },
 	azure: { name: 'Azure', path: '/data/azure-ranges.txt', noun: 'service tag' },
+	// Clouds of their own, each with its own file, and not in the one for public Azure.
+	'azure-government': { name: 'Azure Government', path: '/data/azure-government-ranges.txt', noun: 'service tag' },
+	'azure-china': { name: 'Azure China', path: '/data/azure-china-ranges.txt', noun: 'service tag' },
 };
 
 // The whole cloud, not a service: every AWS range is in AMAZON, and AzureCloud is all of Azure's
