@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cidr, parseSubnet, prefixToRange, rangeSize } from '../src/lib/ip';
 import { readEntries } from '../src/lib/prefix-entries';
-import { describeAllocation, planSubnets, readNeeds } from '../src/lib/vlsm';
+import { describeAllocation, planSubnets, readInUse, readNeeds } from '../src/lib/vlsm';
 
 const plain = { growth: 0, p2p: false };
 const sizes = (text: string, options = plain) => readNeeds(text, options).needs.map((n) => n.prefix);
@@ -100,5 +100,70 @@ describe('with a cloud’s rules', () => {
 	it('describes an allocation without the reserved addresses', () => {
 		const [lan] = plan('10.0.0.0/24', 'lan 50', { ...plain, cloud: 'azure' } as typeof plain).placed;
 		expect(describeAllocation(lan, 'azure')).toMatchObject({ subnet: '10.0.0.0/26', first: '10.0.0.4', last: '10.0.0.62', broadcast: '10.0.0.63', usable: 59 });
+	});
+});
+
+describe('host counts that could be misread', () => {
+	const read = (text: string) => readNeeds(text, plain).needs.map((n) => [n.name, n.hosts]);
+
+	it('reads thousands after a tab or a mark', () => {
+		expect(read('Users\t1,500\nVoice, 1,500\nLab: 12,000\nGuests\t1\u202f500')).toEqual([['Users', 1500], ['Voice', 1500], ['Lab', 12000], ['Guests', 1500]]);
+	});
+
+	it('asks when a comma can be read two ways, and keeps plain CSV', () => {
+		const { needs, skipped } = readNeeds('Users 1,500', plain);
+		expect([needs, skipped]).toEqual([[], ['Line 1: “Users 1,500” can be 500 or 1,500 hosts. Write the count without a comma.']]);
+		expect(read('Users,500\nVLAN 10,50\nVLAN 1000,500')).toEqual([['Users', 500], ['VLAN 10', 50], ['VLAN 1000', 500]]);
+	});
+
+	it('does not take the end of a name or of a decimal for a count', () => {
+		const { needs, skipped } = readNeeds('VLAN20\nUsers 10.5\nUsers\t1.500\nBranch-10', plain);
+		expect(needs).toEqual([]);
+		expect(skipped).toHaveLength(4);
+		expect(skipped[0]).toBe('Line 1: “VLAN20” needs a host count at the end, a whole number after a space.');
+	});
+
+	it('gives the smallest subnet that holds the hosts and their growth', () => {
+		expect(sizes('a 1860', { growth: 10, p2p: false })).toEqual([21]); // 2046, all a /21 holds
+		for (const cloud of [null, 'aws', 'azure'] as const)
+			for (const growth of [0, 10, 25, 50, 100])
+				for (let hosts = 3; hosts < 9000; hosts++) {
+					const [need] = readNeeds(`a ${hosts}`, { growth, p2p: false, cloud }).needs;
+					const kept = cloud ? 5 : 2;
+					const room = (prefix: number) => (2 ** (32 - prefix) - kept) * 100;
+					const smallest = cloud === 'aws' ? 28 : cloud === 'azure' ? 29 : 30;
+					const right = room(need.prefix) >= hosts * (100 + growth) && (need.prefix === smallest || room(need.prefix + 1) < hosts * (100 + growth));
+					if (!right) expect.fail(`${cloud} ${hosts} +${growth}% got a /${need.prefix}`);
+				}
+	});
+
+	it('refuses more hosts than IPv4 has', () => {
+		expect(readNeeds('a 4294967294', plain).needs[0].prefix).toBe(0);
+		expect(readNeeds('a 4294967295', plain)).toMatchObject({ needs: [], oversized: ['“a” needs room for 4,294,967,295 hosts, more than all of IPv4.'] });
+	});
+});
+
+describe('readInUse', () => {
+	const block = parseSubnet('10.0.0.0/16')!;
+	const inUse = (text: string) => readInUse(text, block);
+
+	it('plans from a pasted route table: no default route, no heading', () => {
+		const { ranges, notes } = inUse(`S*    0.0.0.0/0 [1/0] via 10.0.0.1
+      10.0.0.0/8 is variably subnetted, 2 subnets, 2 masks
+C        10.0.1.0/24 is directly connected, Vlan10`);
+		expect(ranges.map((r) => rangeSize(r))).toEqual([256n]);
+		expect(notes).toEqual(['Already in use, line 1: the default route was left out, as it holds no subnet.']);
+	});
+
+	it('keeps clear of every prefix on a line', () => {
+		const { ranges, notes } = inUse('permit ip 10.0.0.0/24 10.0.1.0/24');
+		expect(notes).toEqual([]);
+		expect(planSubnets(block, readNeeds('a 200', plain).needs, ranges).placed.map((p) => cidr(p.subnet))).toEqual(['10.0.2.0/24']);
+	});
+
+	it('says what it did not read, and what is outside or covers the block', () => {
+		expect(inUse('10.0.0.0/24 - 10.0.3.0/24').notes[0]).toMatch(/could not read/);
+		expect(inUse('192.0.2.0/24').notes).toEqual(['1 entry already in use is outside the block: 192.0.2.0/24.']);
+		expect(inUse('10.0.0.0/8').notes[0]).toMatch(/covers the whole block/);
 	});
 });
