@@ -1,49 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { remediate } from '../src/lib/config/remediate';
+import { Device, type Rand, type Section, random, text } from './remediate-device';
 
 // The second bug search of 2026-12-25: NX-OS, and BGP and OSPF on both platforms. Random configurations
 // are put on a model of the device that refuses what a device refuses. Its rules come from Cisco's
 // command references and guides, Cisco's node utils for NX-OS and Ansible's modules, not from the tool.
-
-type Rand = { n: (n: number) => number; pick: <T>(xs: readonly T[]) => T; some: <T>(xs: readonly T[]) => T[]; shuffle: <T>(xs: readonly T[]) => T[] };
-function random(seed: number): Rand {
-	const n = (max: number) => {
-		seed = (seed * 1103515245 + 12345) % 2 ** 31;
-		return (seed >> 8) % max;
-	};
-	return {
-		n,
-		pick: (xs) => xs[n(xs.length)],
-		some: (xs) => xs.filter(() => n(2)),
-		shuffle: (xs) => {
-			const pool = [...xs];
-			return xs.map(() => pool.splice(n(pool.length), 1)[0]);
-		},
-	};
-}
-
-// Lines of a section: a header, then lines or sections under it.
-type Section = [string, ...(string | Section)[]];
-const write = (s: string | Section, step: string, depth = 0): string[] => (typeof s === 'string' ? [step.repeat(depth) + s] : [step.repeat(depth) + s[0], ...s.slice(1).flatMap((c) => write(c, step, depth + 1))]);
-const text = (sections: Section[], step: string) => sections.flatMap((s) => write(s, step)).join('\n');
-
-abstract class Device {
-	trace = '';
-	refuse(why: string): never {
-		throw new Error(`refused: ${why}\n${this.trace}`);
-	}
-	type(script: string, step: number) {
-		this.trace = script;
-		let where: string[] = [];
-		for (const raw of script.split('\n').filter(Boolean)) {
-			where = where.slice(0, (raw.length - raw.trimStart().length) / step);
-			this.line(raw.trim(), where);
-			where.push(raw.trim());
-		}
-		return this;
-	}
-	abstract line(line: string, where: string[]): void;
-}
 
 // --- NX-OS
 

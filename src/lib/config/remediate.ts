@@ -25,7 +25,8 @@
 // that use them, and removed after those sections stop using them.
 import { type Platform, type PlatformChoice, detectPlatform } from '../platform';
 import { type AuditFinding, type ConfigObject, audit, interfaceName } from './references';
-import { fullNames, readBoth } from './remediate-read';
+import { fullNames, readBoth, sameEntry } from './remediate-read';
+import { untestedParts, untestedWarning } from './remediate-untested';
 import { commandFor } from './removal';
 import { type ConfigLine, parseTree } from './tree';
 
@@ -74,13 +75,13 @@ const NOISE = /^(building configuration|current configuration|version\s|end$|las
 
 const squash = (s: string) => s.replace(/[ \t]+/g, ' ').trim();
 
-function toNodes(lines: ConfigLine[], top = true): Node[] {
+function toNodes(lines: ConfigLine[], top = true, parent = ''): Node[] {
 	const nodes = lines
 		.filter((l) => !(top && NOISE.test(l.text)))
 		.map((l) => {
 			// A banner's text is kept as it is, spaces too.
 			const text = /^banner\s/i.test(l.text) ? l.text : squash(l.text);
-			return { text, key: keyOf(text), lower: text.toLowerCase(), children: joinVlanLists(toNodes(l.children, false)), source: l };
+			return { text, key: keyOf(text, parent), lower: text.toLowerCase(), children: joinVlanLists(toNodes(l.children, false, text)), source: l };
 		});
 	return oncePerKey(nodes);
 }
@@ -107,7 +108,7 @@ function oncePerKey(nodes: Node[]): Node[] {
 
 // The same line, but for how an interface in it is spelled and the case of the words a rule reads.
 // "force" is only for the moment a channel-group is set: NX-OS does not show it.
-const plain = (text: string) => fullNames(text).replace(/^(channel-group \d+) force\b/i, '$1');
+const plain = (text: string) => fullNames(sameEntry(text)).replace(/^(channel-group \d+) force\b/i, '$1');
 const sameText = (a: string, b: string) => a === b || plain(a) === plain(b);
 // Whether two lines with one key are about the same thing: names are case-sensitive.
 const sameName = (a: Node, b: Node) => a.key.startsWith('=') || sameInterface(a, b) || sameText(a.text.replace(/^no /, ''), b.text.replace(/^no /, ''));
@@ -202,6 +203,8 @@ function changeTo(from: string, to: string): ScriptLine[] {
 
 interface Replace {
 	re: RegExp;
+	// The section the line has to be in, for words that mean something else in another one.
+	in?: RegExp;
 	// "no" plus these first words removes the setting ("no description"); otherwise "no" plus the
 	// whole line.
 	negateWords?: number;
@@ -222,7 +225,36 @@ interface Replace {
 const CREDENTIAL = /^username \S+(?= (?:.* )?(?:password|secret|nopassword)\b)/i;
 
 // Lines that set one value: the matched text is the key, so a new value replaces the old one.
+const HSRP = /^hsrp \d+( ipv6)?$/i;
+const VPC = /^vpc domain /i;
 const REPLACE: Replace[] = [
+	// First hop redundancy. Cisco's node utils reset an NX-OS group's address and authentication first.
+	{ in: HSRP, re: /^(priority|timers|mac-address|name)(?= )/i },
+	{ in: HSRP, re: /^preempt\b/i, option: / delay /i },
+	{ in: HSRP, re: /^authentication\b/i, removeFirst: true },
+	{ in: /^hsrp \d+$/i, re: /^ip(?= (?!.*\bsecondary\b))/i, removeFirst: true },
+	{ in: /^vrrp \d+$/i, re: /^(priority|address(?!.*\bsecondary\b)|advertisement-interval)(?= )/i },
+	{ re: /^(standby|hsrp) version(?= )/i },
+	{ re: /^standby \d+ preempt\b/i, option: / delay /i },
+	// vPC, from Ansible's nxos_vpc.
+	{ in: VPC, re: /^(role priority|system-priority|delay restore( interface-vlan| orphan-port)?|system-mac)(?= [\da-f.]+$)/i },
+	{ in: VPC, re: /^auto-recovery\b/i },
+	{ in: VPC, re: /^peer-gateway\b/i, option: / exclude-/i },
+	{ re: /^vpc(?= \d+$)/i, removeFirst: true },
+	// The system always has a queuing and a network-qos policy: another one takes its place.
+	{ in: /^system qos$/i, re: /^service-policy type (network-qos|queuing (input|output))(?= \S+$)/i },
+	{ in: /^vlan access-map /i, re: /^action(?= )/i },
+	// EIGRP and IS-IS values. Taken away first, some of them reset every neighbor once more.
+	{ re: /^(eigrp router-id|variance|distance eigrp|autonomous-system)(?= )/i },
+	{ re: /^ip (bandwidth-percent|hello-interval|hold-time|authentication (mode|key-chain)) eigrp \S+/i },
+	{ in: /^af-interface /i, re: /^(hello-interval|hold-time|bandwidth-percent|authentication (mode|key-chain))(?= )/i },
+	{ re: /^is-type(?= )/i },
+	{ re: /^(isis (metric|priority|hello-interval|hello-multiplier|csnp-interval)) \S+( level-\S+)?$/i, slot: (m) => `${m[1]}${m[3] ?? ''}` },
+	{ re: /^isis circuit-type(?= )/i },
+	// Multicast. An interface has one PIM mode, and without one it leaves PIM.
+	{ re: /^ip pim (sparse|dense|sparse-dense)-mode$/i, slot: () => 'ip pim mode' },
+	{ re: /^ip (pim|igmp) [\w-]+(?= \d+$)/i },
+	{ re: /^ip multicast-routing( vrf \S+)?(?= distributed$|$)/i, option: / distributed$/i },
 	{ re: /^description\b/i, negateWords: 1 },
 	{ re: /^hostname\b/i },
 	{ re: /^mtu\b/i, negateWords: 1 },
@@ -353,6 +385,12 @@ const FULL_NEGATION = [
 	/^ip domain[- ]name\b/i,
 	/^(permit|deny|remark)\b/i,
 	/^standby\b/i,
+	/^(host \d|\d+\.\d+\.\d+\.\d+(\/| \d))/i,
+	/^vpc\b/i,
+	/^(ip router (eigrp|isis)|ip (hello-interval|hold-time|authentication (mode|key-chain)|summary-address) eigrp|eigrp|variance|net|is-type|metric-style|isis)\b/i,
+	/^ip (multicast-routing|msdp)\b/i,
+	/^vlan filter\b/i,
+	/^(preempt|timers|authentication|ip \S+( secondary)?$|peer-gateway|peer-switch|layer3 peer-router|auto-recovery|system-mac)\b/i,
 	/^vrrp\b/i,
 	/^hsrp\b/i,
 	/^police\b/i,
@@ -393,14 +431,14 @@ const LEFT_OFF = /^no ip http (server|secure-server)$/i;
 const REDISTRIBUTE = /^redistribute (?:vrf \S+ |maximum-prefix\b)?(?:(?:ospfv3|ospf|eigrp|bgp|isis|rip)(?: (?!level|metric|route-map|route-policy|ip\b|match|tag\b|clns|subnets|include-connected|nssa-only|vrf\b|maximum-prefix)\S+)?|[a-z][\w-]*)/i;
 const REDISTRIBUTE_OPTION = /^(metric-type|metric|route-map|tag|match|subnets|include-connected|nssa-only|level-\S+)$/i;
 
-export function keyOf(text: string): string {
+export function keyOf(text: string, parent = ''): string {
 	const lower = text.toLowerCase();
 	// "no X" and "X" are two states of one setting.
-	if (lower.startsWith('no ')) return keyOf(text.slice(3));
+	if (lower.startsWith('no ')) return keyOf(text.slice(3), parent);
 	if (lower === 'shutdown') return 'shutdown';
 	if (/^interface\s/i.test(text)) return `interface ${interfaceName(text.slice(10))}`;
 	for (const rule of REPLACE) {
-		const m = rule.re.exec(text);
+		const m = !rule.in || rule.in.test(parent) ? rule.re.exec(text) : null;
 		if (!m) continue;
 		const slot = (rule.slot?.(m) ?? m[0]).trim();
 		return `=${rule.cased ? slot : slot.toLowerCase()}`;
@@ -410,16 +448,28 @@ export function keyOf(text: string): string {
 	// IOS IPv6 ACL entries end with their sequence number.
 	const seq = /\bsequence (\d+)$/i.exec(text);
 	if (seq) return `=sequence ${seq[1]}`;
-	return fullNames(lower);
+	return fullNames(sameEntry(lower));
 }
 
-const ruleOf = (text: string) => REPLACE.find((r) => r.re.test(text));
+const ruleOf = (text: string, parent = '') => REPLACE.find((r) => (!r.in || r.in.test(parent)) && r.re.test(text));
+
+const VPC_DEFAULTS: [RegExp, string, string?][] = [
+	[/^role priority /i, 'role priority 32667'],
+	[/^system-priority /i, 'system-priority 32667'],
+	[/^delay restore interface-vlan /i, 'delay restore interface-vlan 10'],
+	[/^delay restore orphan-port /i, 'delay restore orphan-port 0'],
+	[/^delay restore \d/i, 'delay restore 30', 'This sets the default. One Cisco source gives 30 seconds and another 60, so check the default of your release.'],
+];
 
 // The command that removes a line, and whether a rule covers it.
 function negate(text: string, platform: Platform, context: string[] = []): ScriptLine[] {
 	// "no" and the line itself both override "passive-interface default"; "default" takes the line away
 	// (NX-OS OSPFv2 guide). With "no" first, one makes the interface active and the other passive.
-	const passive = /^(?:no )?((?:ip ospf|ospfv3) passive-interface)$/i.exec(text);
+	const passive = /^(?:no )?((?:ip ospf|ospfv3) passive-interface|isis passive-interface(?: level-\S+)?)$/i.exec(text);
+	const value = platform === 'nxos' && VPC.test(context.at(-1) ?? '') && VPC_DEFAULTS.find(([re]) => re.test(text));
+	// NX-OS refuses "no" for some of these, so the default is set (Ansible's nxos_vpc).
+	if (value) return [{ text: value[1], ...(value[2] ? { note: { level: 'check', message: value[2] } as const } : {}) }];
+	if (VPC.test(context.at(-1) ?? '') && /^auto-recovery reload-delay /i.test(text)) return [{ text: 'auto-recovery reload-delay 240' }, { text: 'no auto-recovery' }];
 	if (platform === 'nxos' && passive) return [{ text: `default ${passive[1]}` }];
 	const warn = WARN_ON.find(([re]) => re.test(text));
 	const note = (line: string, known: boolean): ScriptLine => ({
@@ -448,7 +498,7 @@ function negate(text: string, platform: Platform, context: string[] = []): Scrip
 	if (/^shutdown$/i.test(text)) return [note('no shutdown', true)];
 	const seq = /^(\d+) /.exec(text);
 	if (seq) return [note(`no ${seq[1]}`, true)];
-	const rule = ruleOf(text);
+	const rule = ruleOf(text, context.at(-1));
 	// NX-OS can want the current value here (Cisco's node utils, bgp.rb).
 	if (platform === 'nxos' && /^router-id /i.test(text) && /^router bgp /i.test(context[0] ?? '')) return [note(`no ${text}`, true)];
 	if (rule?.negateWords) return [note(`no ${text.split(' ').slice(0, rule.negateWords).join(' ')}`, true)];
@@ -457,7 +507,8 @@ function negate(text: string, platform: Platform, context: string[] = []): Scrip
 
 // What goes before a new value when the old one does not simply give way to it.
 function clearing(from: string, to: string, platform: Platform, context: string[]): ScriptLine[] {
-	const rule = ruleOf(to);
+	const rule = ruleOf(to, context.at(-1));
+	if (VPC.test(context.at(-1) ?? '') && /^auto-recovery reload-delay /i.test(from) && /^auto-recovery$/i.test(to)) return [{ text: 'auto-recovery reload-delay 240' }];
 	if (rule?.removeWhole || (rule?.option?.test(from) && !rule.option.test(to))) return [{ text: `no ${from}` }];
 	return rule?.removeFirst || /\bsequence \d+$/i.test(to) ? negate(from, platform, context) : [];
 }
@@ -514,7 +565,10 @@ function userChange(from: string, to: string, platform: Platform): ScriptLine[] 
 
 const PHYSICAL = /^(ethernet|gigabitethernet|tengigabitethernet|fastethernet|twentyfivegige|twentyfivegigabitethernet|fortygigabitethernet|fiftygige|hundredgige|twohundredgige|fourhundredgige|twogigabitethernet|fivegigabitethernet|appgigabitethernet|serial|cellular|mgmt)\d[\d/:]*$/;
 
-const NESTED_REMOVE = [/^neighbor\b/i, /^address-family\b/i, /^template\b/i, /^class\b/i, /^vni \d+/i, /^member vni\b/i, /^vrf\b/i, /^key \d+$/i];
+const NESTED_REMOVE = [/^neighbor\b/i, /^address-family\b/i, /^template\b/i, /^class\b/i, /^vni \d+/i, /^member vni\b/i, /^vrf\b/i, /^key \d+$/i, /^hsrp \d+/i, /^af-interface\b/i];
+
+// Sections that are always there: their lines can be removed, they cannot.
+const ALWAYS = /^(system qos|control-plane( host| transit| cef-exception)?|topology base)$/i;
 
 // Lines cannot be removed, except the vty lines past the first five on IOS.
 const FIXED_LINE = /^line (?!vty (?:[5-9]|\d\d)\b)/;
@@ -532,7 +586,7 @@ function removeSection(n: Node, top: boolean): ScriptLine[] {
 		if (/^route-map \S+$/i.test(text)) return [{ text: `no ${text}` }];
 		if (/^line vty /i.test(text)) return [{ text: `no ${text}`, note: { level: 'warning', message: 'This removes the lines and closes the sessions on them. IOS may also remove the vty lines after them.' } }];
 		if (/^vlan [\d,-]+$/i.test(text)) return [{ text: `no ${text}` }];
-		if (/^router \S+ \S+$/i.test(text)) return [{ text: `no ${text}` }];
+		if (/^(router \S+ \S+|router isis|vpc domain \d+)$/i.test(text)) return [{ text: `no ${text}` }];
 		if (/^(track \d+|ip sla \d+)\b/i.test(text)) return [{ text: `no ${n.source.words.slice(0, lower.startsWith('track') ? 2 : 3).join(' ')}` }];
 		if (/^(class-map|policy-map)\b/i.test(text)) {
 			const kind = lower.startsWith('class-map') ? 'class-map' : 'policy-map';
@@ -559,6 +613,8 @@ function rankOf(text: string): number | null {
 	if (/^route-map\b/.test(t)) return 5;
 	if (/^vlan access-map\b/.test(t)) return 5;
 	if (/^policy-map\b/.test(t)) return 6;
+	// Before the port-channels that are in it.
+	if (/^vpc domain\b/.test(t)) return 7;
 	return null;
 }
 
@@ -572,6 +628,7 @@ function identityOf(text: string): string | null {
 	const forms: [RegExp, string][] = [
 		[/^(route-map \S+) (?:permit|deny) (\d+)$/i, 'route-map'],
 		[/^track (\d+)\b/i, 'track'],
+		[/^(vpc domain) /i, 'vpc'],
 		[/^class-map (?:type (\S+) )?(?:match-(?:any|all) )?(\S+)$/i, 'class-map'],
 		[/^(?:ip vrf|vrf definition) (\S+)$/i, 'vrf'],
 		[/^(ip access-list) (?:standard |extended )?(\S+)$/i, 'acl'],
@@ -606,6 +663,8 @@ interface Out {
 	blocks: (Block & { phase: number; section: string })[];
 	summary: Map<string, SectionSummary>;
 	warnings: Set<string>;
+	// Where the intended configuration has interfaces passive unless they say otherwise.
+	passive: Set<string>;
 }
 
 function count(out: Out, section: string, field: 'added' | 'removed' | 'changed', n = 1) {
@@ -634,6 +693,8 @@ const sameInterface = (a: Node, b: Node) => /^interface\s/i.test(a.text) && a.ke
 // removes the addresses set before it, then the primary address before the secondary ones.
 function inOrderToSet<T extends { text: string }>(lines: T[], context: string[]): T[] {
 	if (/^router bgp /i.test(context[0] ?? '')) return byRank(lines, bgpRank);
+	// The address starts an HSRP group, so the rest of it goes first (NX-OS HSRP guide).
+	if (HSRP.test(context.at(-1) ?? '')) return byRank(lines, (t) => (!/^ip /i.test(t) ? 0 : / secondary$/i.test(t) ? 2 : 1));
 	if (context.length !== 1 || !/^interface /i.test(context[0])) return lines;
 	let out = lines;
 	const before = (first: RegExp, then: RegExp) => {
@@ -646,6 +707,8 @@ function inOrderToSet<T extends { text: string }>(lines: T[], context: string[])
 	before(/^encapsulation dot1q\b/i, LAYER3);
 	before(/^no switchport$/i, new RegExp(`${LAYER3.source}|${VRF_LINE.source}`, 'i'));
 	before(/^ip address (?!.*\bsecondary\b)/i, /^ip address .*\bsecondary\b/i);
+	// Groups above 255 need version 2.
+	before(/^(standby|hsrp) version 2$/i, /^(standby|hsrp) \d{3,}/i);
 	return out;
 }
 
@@ -670,12 +733,13 @@ const isEntryLine = (n: Node) => /^(\d+ |sequence \d+ )?(permit|deny|remark|eval
 const isOrderedAcl = (n: Node) => /^(ip|ipv6) access-list /i.test(n.text) && n.children.some(isEntryLine) && n.children.filter(isEntryLine).every((c) => !/^(\d+|sequence \d+) /i.test(c.text) && !/\bsequence \d+$/i.test(c.text));
 
 // An entry without its sequence number: what makes two entries the same to the device.
-const entryBody = (text: string) =>
+const unnumbered = (text: string) =>
 	text
 		.replace(/^(\d+|sequence \d+) /i, '')
 		.replace(/ sequence \d+$/i, '')
 		.replace(/^((?:ip|ipv6) prefix-list \S+|ip as-path access-list \S+|ip community-list (?:(?:standard|expanded) )?\S+) seq \d+ /i, '$1 ')
 		.toLowerCase();
+const entryBody = (text: string) => sameEntry(unnumbered(text));
 
 // The running entries that leave their place while the same entry is set at another one.
 function movedEntries(run: Node[], want: Node[]): Set<Node> {
@@ -703,7 +767,11 @@ const routeId = (text: string) => {
 };
 // The old routes that can wait until the new ones are set, so the way back to whoever is connected
 // is never missing.
-const waits = (r: Node, want: Node[]) => ROUTE.test(r.text) && !want.some((w) => routeId(w.text) === routeId(r.text));
+// So can an old IS-IS NET with the system ID of a new one: the router keeps an ID throughout. It takes
+// three NETs at most, and they have to share the system ID.
+const systemId = (text: string) => /^net (?:\S*\.)?([\da-f]{4}\.[\da-f]{4}\.[\da-f]{4})\.00$/i.exec(text)?.[1].toLowerCase();
+const waits = (r: Node, want: Node[]) =>
+	(ROUTE.test(r.text) && !want.some((w) => routeId(w.text) === routeId(r.text))) || (!!systemId(r.text) && want.some((w) => systemId(w.text) === systemId(r.text)));
 
 const MATCH_VALUES = /^(match (?:(?:ip|ipv6) (?:address|next-hop|route-source)(?: prefix-list)?|tag|community|extcommunity|as-path|interface)) (?!prefix-list )/i;
 
@@ -716,7 +784,7 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 	// Traffic takes the first class that matches, and a new class goes to the end of the policy. IOS has
 	// "insert-before" only for flexible packet matching, so the classes after it are added again.
 	const isClass = (n: Node) => /^class (?!(type \S+ )?class-default$)/i.test(n.text);
-	if (/^policy-map /i.test(context[0]) && context.length === 1) {
+	if (/^policy-map (?!type (queuing|network-qos) )/i.test(context[0]) && context.length === 1) {
 		const again = outOfOrder(run.filter(isClass).map((n) => n.key), want.filter(isClass).map((n) => n.key));
 		if (again.length) {
 			const lines = run.filter((n) => isClass(n) && again.includes(n.key));
@@ -748,6 +816,16 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 			count(out, section, 'changed');
 		}
 	}
+	// An HSRP group may lose its secondary addresses with its primary one, so they are set again after it.
+	if (platform === 'nxos' && /^hsrp \d+$/i.test(context.at(-1) ?? '')) {
+		const isPrimary = (n: Node) => /^ip /i.test(n.text) && !/ secondary$/i.test(n.text);
+		const [was, is] = [run.find(isPrimary), want.find(isPrimary)];
+		const secondary = run.filter((n) => / secondary$/i.test(n.text));
+		if (was && was.lower !== is?.lower && secondary.length) {
+			emit(out, phase, section, context, secondary.map((n) => ({ text: `no ${n.text}` })));
+			run = run.filter((n) => !secondary.includes(n));
+		}
+	}
 	// "no passive-interface X" is an exception to "passive-interface default", and goes with it.
 	const passiveGone = run.some((n) => n.lower === 'passive-interface default') && !want.some((n) => n.lower === 'passive-interface default');
 	const runKeys = new Map(run.map((n) => [n.key, n]));
@@ -771,10 +849,25 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 		if (VRF_LINE.test(r.text)) vrfChanged = true;
 		if (passiveGone && /^no passive-interface /i.test(r.text)) continue;
 		if (LEFT_OFF.test(r.text) || (/^no /i.test(r.text) && !neg(r.text).length)) continue;
-		if (r.children.length) {
+		if (platform === 'nxos' && VPC.test(context.at(-1) ?? '') && /^peer-keepalive /i.test(r.text)) {
+			out.warnings.add(`The intended configuration has no peer-keepalive under ${context.at(-1)}. NX-OS takes no command that removes it, so it stays. To be rid of it, remove the vPC domain and configure it again, which stops vPC in between.`);
+			continue;
+		}
+		const passive = passiveChange(r.text, context, out);
+		if (passive) {
+			removals.push(...passive);
+			if (passive.length) count(out, section, 'removed');
+			continue;
+		}
+		if (ALWAYS.test(r.text)) {
+			nested.push(() => diffChildren(r.children, [], [...context, r.text], out, phase, section));
+			continue;
+		}
+		if (r.children.length || /^af-interface /i.test(r.text)) {
 			// A BGP template goes after the neighbors that use it.
 			const remove = () => emit(out, phase, section, context, removeSection(r, false));
-			if (/^template /i.test(r.text)) last.push(remove);
+			// An interface that is an exception to a passive default goes after the default has changed.
+			if (/^template |^af-interface (?!default$)/i.test(r.text)) last.push(remove);
 			else goneSections.unshift(remove);
 			count(out, section, 'removed', 1);
 		} else {
@@ -792,7 +885,9 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 	const inBgp = /^router bgp /i.test(context[0] ?? '');
 	for (const w of inBgp ? byRank(want, bgpRank) : want) {
 		const r = runKeys.get(w.key);
-		const sections = inBgp && /^template /i.test(w.text) ? templates : nested;
+		// EIGRP: a default that makes interfaces passive comes after the interfaces that stay active.
+		const passiveDefault = /^af-interface default$/i.test(w.text) && w.children.some((c) => /^passive-interface$/i.test(c.text)) && !r?.children.some((c) => /^passive-interface$/i.test(c.text));
+		const sections = inBgp && /^template /i.test(w.text) ? templates : passiveDefault ? last : nested;
 		if (!r) {
 			if (VRF_LINE.test(w.text)) vrfChanged = true;
 			if (/^no ip address$/i.test(w.text)) continue;
@@ -841,11 +936,14 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 		for (const w of want.filter((n) => n.children.length && runKeys.has(n.key))) nested.push(() => addAll(w, out, phase, section, context));
 		out.warnings.add(`Changing the VRF of ${context.join(' > ')} removes its layer-3 configuration; the commands set it again after the VRF.`);
 	}
+	// Groups above 255 go before the version they need.
+	const version = removals.filter((l) => /^no (standby|hsrp) version\b/i.test(l.text));
+	if (version.length) removals = [...removals.filter((l) => !version.includes(l)), ...version];
 	// A port takes "no ip address" only while it is routed.
 	const toSwitchPort = removals.filter((l) => /^switchport$/i.test(l.text));
 	if (toSwitchPort.length) removals = [...removals.filter((l) => !toSwitchPort.includes(l)), ...toSwitchPort];
 	// A route-map entry whose last match goes matches every route, so the new matches are set first.
-	if (/^route-map /i.test(context[0]) && platform === 'ios') {
+	if ((/^route-map /i.test(context[0]) && platform === 'ios') || /^vlan access-map /i.test(context[0])) {
 		const matches = removals.filter((l) => /^no match /i.test(l.text));
 		removals = removals.filter((l) => !matches.includes(l));
 		movedLast.push(...matches);
@@ -887,6 +985,29 @@ function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: O
 	last.forEach((f) => f());
 }
 
+// A passive line that goes, where "no" and the line itself both override the default: EIGRP on an NX-OS
+// interface, and under an interface of a named IOS process. No "default" form is known for these. The
+// interface ends as the intended default has it, which needs no command where it is that way already.
+function passiveChange(text: string, context: string[], out: Out): ScriptLine[] | null {
+	const m = out.platform === 'nxos' ? /^(no )?(ip passive-interface eigrp (\S+))$/i.exec(text) : /^af-interface (?!default$)/i.test(context.at(-1) ?? '') ? /^(no )?(passive-interface)$/i.exec(text) : null;
+	if (!m) return null;
+	const passive = out.passive.has((m[3] ? `router eigrp ${m[3]}` : context.slice(0, -1).join(' > ')).toLowerCase());
+	return passive === !m[1] ? [] : [{ text: passive ? m[2] : `no ${m[2]}` }];
+}
+
+function passiveDefaults(want: Node[]): Set<string> {
+	const out = new Set<string>();
+	const walk = (nodes: Node[], path: string[]) => {
+		for (const n of nodes) {
+			if (n.lower === 'passive-interface default') out.add(path[0]);
+			if (n.lower === 'af-interface default' && n.children.some((c) => c.lower === 'passive-interface')) out.add(path.join(' > '));
+			walk(n.children, [...path, n.lower]);
+		}
+	};
+	walk(want.filter((n) => n.lower.startsWith('router eigrp ')), []);
+	return out;
+}
+
 // The lines that turn one ordered list without sequence numbers into another in place, or null:
 // entries can be removed, and added at the end, and nothing else. A repeated entry is left out of
 // this, as "no" and the entry does not say which one goes. So is an added entry with a number,
@@ -895,13 +1016,13 @@ function inPlace(run: string[], want: string[]): { gone: string[]; added: string
 	const [a, b] = [run.map(entryBody), want.map(entryBody)];
 	// More at the end, and nothing the device would take for an entry it has.
 	const more = want.slice(a.length);
-	const isNew = (t: string, i: number) => entryBody(t) === t.toLowerCase() && (/^remark\b/i.test(t) || !b.slice(0, a.length + i).includes(entryBody(t)));
+	const isNew = (t: string, i: number) => unnumbered(t) === t.toLowerCase() && (/^remark\b/i.test(t) || !b.slice(0, a.length + i).includes(entryBody(t)));
 	if (a.length && more.length && a.every((t, i) => b[i] === t) && more.every(isNew)) return { gone: [], added: more };
 	if (new Set(a).size !== a.length || new Set(b).size !== b.length) return null;
 	const kept = a.filter((t) => b.includes(t));
 	if (!kept.length || kept.some((t, i) => b[i] !== t)) return null;
 	const added = want.slice(kept.length);
-	if (added.some((t) => entryBody(t) !== t.toLowerCase())) return null;
+	if (added.some((t) => unnumbered(t) !== t.toLowerCase())) return null;
 	return { gone: run.filter((_, i) => !b.includes(a[i])), added };
 }
 
@@ -948,11 +1069,11 @@ function diffLists(run: Node[], want: Node[], out: Out) {
 	for (const id of ids) {
 		const a = run.filter((n) => listId(n.text) === id).map((n) => n.text);
 		const b = want.filter((n) => listId(n.text) === id).map((n) => n.text);
-		if (a.join('\n') === b.join('\n')) continue;
+		if (a.map(sameEntry).join('\n') === b.map(sameEntry).join('\n')) continue;
 		if (!b.length) {
 			emit(out, phaseOf(id, true), id, [], [{ text: `no ${id}` }]);
 			count(out, id, 'removed', a.length);
-		} else if (b.length > a.length && a.every((t, i) => b[i] === t)) {
+		} else if (b.length > a.length && a.every((t, i) => sameEntry(b[i]) === sameEntry(t))) {
 			emit(out, phaseOf(id, false), id, [], b.slice(a.length).map((text) => ({ text })));
 			count(out, id, 'added', b.length - a.length);
 		} else {
@@ -1130,7 +1251,7 @@ function warnDeactivated(blocks: Block[], run: Node[], takers: Set<Node>, warnin
 		let level = run;
 		let vrf = false;
 		b.context.forEach((text, i) => {
-			level = level.find((n) => n.key === keyOf(text))?.children ?? [];
+			level = level.find((n) => n.key === keyOf(text, b.context[i - 1]))?.children ?? [];
 			const own = OWN_NEIGHBORS.test(text.toLowerCase());
 			if (i === 0 || own) scope = level;
 			vrf ||= own;
@@ -1236,6 +1357,42 @@ function freeVnis(run: Node[], want: Node[], out: Out): Node[] {
 	});
 }
 
+// A vPC number, or the peer link, belongs to one port-channel: one that moves is given up before it is set
+// on the other. "no vpc domain" takes the vPC configuration with it, so with another domain number the
+// lines of every port-channel are set again.
+function freeVpcs(run: Node[], want: Node[], out: Out): Node[] {
+	const isVpc = (n: Node) => /^vpc (\d+|peer-link)$/i.test(n.text);
+	const [was, is] = [run, want].map((nodes) => nodes.find((n) => VPC.test(n.text)));
+	const newDomain = !!was && !!is && was.key !== is.key;
+	if (newDomain) out.warnings.add(`Changing ${was.text} to ${is.text} removes the vPC domain and stops vPC until all of it is set again. NX-OS can still be removing the old domain when the new one is entered: if it says so, wait and enter "${is.text}" again before the rest.`);
+	const holder = new Map(want.filter(isInterface).flatMap((n) => n.children.filter(isVpc).map((c) => [c.lower, n.key] as const)));
+	return run.map((r) => {
+		const mine = isInterface(r) ? r.children.filter(isVpc) : [];
+		const lost = mine.filter((c) => holder.get(c.lower) !== r.key && (newDomain || holder.has(c.lower)));
+		if (lost.length) {
+			emit(out, 9, r.text, [r.text], lost.map((c) => ({ text: `no ${c.text}`, note: { level: 'warning', message: 'This stops vPC on the port-channel until its new lines are set.' } })));
+			count(out, r.text, 'removed', lost.length);
+		}
+		return { ...r, children: r.children.filter((c) => !(newDomain ? mine : lost).includes(c)) };
+	});
+}
+
+// "no ip msdp peer X" is assumed to take the peer's other lines with it, so with another line for the
+// peer they are all removed first and set again after.
+function rebuildMsdp(run: Node[], want: Node[], out: Out): Node[] {
+	const peerOf = (n: Node) => /^ip msdp peer (\S+)/i.exec(n.text)?.[1];
+	const again = run.filter((r) => peerOf(r) && !want.some((w) => w.key === r.key) && want.some((w) => peerOf(w) === peerOf(r)));
+	let left = run;
+	for (const r of again) {
+		const about = left.filter((n) => n !== r && /^ip msdp /i.test(n.text) && n.source.words.includes(peerOf(r)!));
+		const lines = [...about, r].map((n) => ({ text: `no ${n.text}` }));
+		emit(out, 49, r.text, [], lines.map((l, i) => (i < lines.length - 1 ? l : { ...l, note: { level: 'warning', message: 'The peer is removed and configured again, so its MSDP session goes down in between.' } })));
+		count(out, r.text, 'changed');
+		left = left.filter((n) => n !== r && !about.includes(n));
+	}
+	return left;
+}
+
 // An address that moves from one interface to another: the device refuses an address that overlaps
 // one of another interface, so the old interface gives it up before any is set. Gives the running
 // configuration as it is after that.
@@ -1265,12 +1422,13 @@ function freeAddresses(run: Node[], want: Node[], out: Out): Node[] {
 
 export function remediate(runningText: string, intendedText: string, platformChoice: PlatformChoice = 'auto'): Remediation {
 	const platform = platformChoice === 'auto' ? detectPlatform(`${runningText}\n${intendedText}`) : platformChoice;
-	const read = readBoth(parseTree(runningText), parseTree(intendedText), platform);
+	const trees = [parseTree(runningText), parseTree(intendedText)];
+	const read = readBoth(trees[0], trees[1], platform);
 	const want = toNodes(read.want);
-	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set(read.warnings) };
+	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set(read.warnings), passive: passiveDefaults(want) };
 	const takers = new Set<Node>();
-	const read1 = toNodes(read.run);
-	const run = freeAddresses(platform === 'nxos' ? freeVnis(read1, want, out) : read1, want, out).map((n) => {
+	const read1 = rebuildMsdp(toNodes(read.run), want, out);
+	const run = freeAddresses(platform === 'nxos' ? freeVpcs(freeVnis(read1, want, out), want, out) : read1, want, out).map((n) => {
 		const w = platform === 'ios' && n.lower.startsWith('router bgp ') && want.find((x) => x.key === n.key);
 		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [n.text], out.warnings, takers) } : n;
 	});
@@ -1336,6 +1494,10 @@ export function remediate(runningText: string, intendedText: string, platformCho
 				inPlaceOf.set(successor, r);
 				continue;
 			}
+			if (VPC.test(r.text)) {
+				emit(out, phaseOf(successor.text, false), r.text, [], [{ text: `no ${r.text}`, note: { level: 'warning', message: 'This stops vPC. The commands below set all of it again.' } }]);
+				continue;
+			}
 			const vrf = /^(ip vrf|vrf definition)\b/i.test(r.text);
 			const message = vrf
 				? 'IOS holds one VRF by this name, so the old form is removed first. This takes the addresses off all its interfaces until the commands below set them again.'
@@ -1349,6 +1511,10 @@ export function remediate(runningText: string, intendedText: string, platformCho
 		}
 		if (platform === 'nxos' && /^vdc \S+ id \d+$/i.test(r.text)) {
 			out.warnings.add(`The intended configuration has no "${r.text}". NX-OS writes this section itself, so the commands leave it as it is.`);
+			continue;
+		}
+		if (ALWAYS.test(r.text)) {
+			diffChildren(r.children, [], [r.text], out, 50, r.text);
 			continue;
 		}
 		if (LEFT_OFF.test(r.text)) {
@@ -1425,6 +1591,13 @@ export function remediate(runningText: string, intendedText: string, platformCho
 	if (blocks.some((b) => b.lines.some((l) => /^(no )?aaa new-model$/i.test(l.text)))) {
 		out.warnings.add('"aaa new-model" changes how every line logs in as soon as it is entered. Check that a local user works before you turn it on or off.');
 	}
+
+	if (platform === 'ios' && blocks.some((b) => /^router isis\b/i.test(b.context[0] ?? '') && b.lines.some((l) => /^(no )?passive-interface /i.test(l.text)))) {
+		out.warnings.add('IOS may add or remove "ip router isis" on an interface by itself when "passive-interface" under router isis changes. Check that line on those interfaces after.');
+	}
+
+	const parts = runningText.trim() === intendedText.trim() ? [] : untestedParts(platform, ...trees);
+	if (parts.length) out.warnings.add(untestedWarning(parts));
 
 	const text = render(blocks, platform);
 
