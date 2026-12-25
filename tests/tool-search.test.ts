@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toolGroups } from '../src/data/tools';
-import { foldText, matches, namesOtherVendor, nearest, score, searchFields, searchWords } from '../src/lib/tool-search';
+import { foldText, matches, namesAdvisories, namesOtherVendor, nearest, score, searchFields, searchWords } from '../src/lib/tool-search';
 
 // The same text the tools index searches through for each tool.
 const tools = toolGroups.flatMap((group) =>
@@ -59,6 +59,11 @@ describe('tools index search', () => {
 		expect(namesOtherVendor('asa')).toBe(true);
 		expect(namesOtherVendor('nexus')).toBe(false);
 		expect(namesOtherVendor('ease')).toBe(false);
+	});
+
+	it('knows a search for vendor CVEs, which are not a tool', () => {
+		for (const query of ['cve', 'CVE-2026-1234', 'cisco advisories', 'psirt', 'vulnerability']) expect(namesAdvisories(query)).toBe(true);
+		for (const query of ['cvd', 'advertised routes', 'receive', 'keyvault']) expect(namesAdvisories(query)).toBe(false);
 	});
 
 	it('ranks a tool named for the search first, so Enter opens what was meant', () => {

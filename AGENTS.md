@@ -269,8 +269,8 @@ keep that file, and strike items through with the date when done.
   well as Cisco, so its source line, the home page and About do not say Cisco alone.
 - `/changes/` ("What changed", `src/pages/changes.astro`, 2026-12-21, Rajavel's choice) lists new
   tools and changes a visitor would notice, newest first, by month, so the site shows a person
-  keeps it. It is linked from a sentence on the About page, at the end of the tools index
-  lead and, since 2026-12-21 (Rajavel's choice), from the footer. Each entry's date comes from its commit or a dated note
+  keeps it. It is linked from a sentence on the About page and, since 2026-12-21
+  (Rajavel's choice), from the footer (and from the tools index lead until 2026-12-25). Each entry's date comes from its commit or a dated note
   here; small fixes are left out, and an entry about a reading not yet checked on a device says
   so. Add an entry when a tool is added or changes in a way a visitor would notice.
   A wrong answer a tool gave is always listed, however small (2026-12-24), but since 2026-12-25
@@ -331,7 +331,7 @@ keep that file, and strike items through with the date when done.
   “queries” and send only the query, and the rest run only in the browser (2026-12-05; one
   sentence since the third critique of 2026-12-08, so the list starts higher; moved from above the search on 2026-12-08, so the search comes sooner on a phone;
   hidden while a search or category is on; the CSP and relay detail is on `/privacy/`). The lead
-  under the heading is two sentences (then, since 2026-12-21, a third linking `/changes/`) and carries the home page's claim, for visitors who arrive
+  under the heading is two sentences (a third linked `/changes/` from 2026-12-21 to 2026-12-25) and carries the home page's claim, for visitors who arrive
   from search: each tool names its sources, and says so where it cannot prove an answer ("I develop
   these tools as my own project, for problems I have encountered on data center, WAN and cloud
   networks. Each names its sources, and where it cannot prove an answer, it says so.", so the claim is not read as about the networks; the same
@@ -350,6 +350,18 @@ keep that file, and strike items through with the date when done.
   (the short "IP" chip had read as the place for a subnet calculator), and "Design" to "Network
   design" (it read as visual design). The subnet and prefix calculators keep "addressing" in their
   keywords. The `c` in an old link names the old title and now opens all tools.
+- Since 2026-12-25 (from a design critique after Rajavel found the page congested; all nine
+  findings taken, Rajavel's choice), the whole list shows each tool's name and `short` line only,
+  plus "queries" on the tools that query, as that is a privacy statement. "takes" and "prints"
+  show once a search or a category is on, which replaces the 2026-12-08 choice to show them in
+  every row: with 28 tools they were nearly half the list's lines. The search still matches
+  `takes`. Rows stand further apart than the lines inside them, group headings are `--text` at
+  weight 500, and the detail lines are 0.82rem. The fourth group starts the right column (14
+  tools on each side), so check that split when a tool or group is added. One column below 46rem.
+  The lead no longer links `/changes/` (the footer and About do), and the vendor CVE line is
+  under the list. "Show all tools" shows only while searching, as the "All" chip does the same
+  for a category. A search for vendor CVEs that finds no tool links to `/advisories/`
+  (`namesAdvisories`).
 - The search matches stems at the start of words, never inside one (`src/lib/tool-search.ts`,
   2026-12-05: "ssl" had found "access-list" and "nat" "alternative"). A word with hyphens, dots
   or underscores counts joined and in its parts, so "nxos", "nx os", "vlans", "acls" and
@@ -377,7 +389,7 @@ keep that file, and strike items through with the date when done.
   Escape) and is read out in full; the other-vendor note shows above the matches too ("asa"
   finds the packet decoder). Spent chips keep their size. The services a tool queries are a
   "queries" line beside "takes" and "prints", not the globe label (the privacy paragraph says
-  “queries” line). Group headings are `--muted` on the index (the home page's stay `--faint`,
+  “queries” line). Group headings were `--muted` on the index, `--text` since 2026-12-25 (the home page's stay `--faint`,
   like the comment lines above its code). The ACL analyzer's line on the index is the config line
   with its finding's word ("Redundant") after it, as on its page: the note alone said "its
   traffic" of nothing. Four short lines lost an acronym for plain words.
@@ -462,7 +474,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 
 ## Vendor CVEs
 
-- A line under the intro of the home page and the tools index, and nowhere else, shows the newest
+- A line under the intro of the home page and under the list of the tools index (under its intro
+  too until 2026-12-25), and nowhere else, shows the newest
   CVE from a public file my Lantern app writes: "Latest advisory:", the CVE, the product, why it is
   listed, and "See all" to `/advisories/` (2026-12-21, Rajavel's choice). It stood above the
   headline until 2026-12-23, where it read as the headline's subtitle, had no label, and its red
