@@ -31,7 +31,7 @@ function comparisonSection(c: AclComparison) {
 	return make(
 		'section',
 		'compared',
-		make('div', 'head-row', make('h3', '', title), copyButton(() => comparisonText(c), 'Copy as text')),
+		make('div', 'head-row', make('h2', '', title), copyButton(() => comparisonText(c), 'Copy as text')),
 		make('p', c.changes.length || c.leftOut.length ? 'note' : 'note ok', verdict(c)),
 		c.changes.length ? make('ul', 'changes', ...c.changes.map((change) => changeRow(c, change))) : null,
 		c.leftOut.length ? make('ul', 'left-out', ...c.leftOut.map((l) => make('li', '', leftOutWords(c, l)))) : null,

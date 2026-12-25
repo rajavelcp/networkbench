@@ -146,7 +146,7 @@ export function sweepPanel(subject: () => { parsed: ParsedAny; area: string; roo
 			make('p', `note ${view.rows.some((r) => r.unreachable) ? 'bad' : 'ok'}`, view.summary),
 			...(rows.length
 				? [
-						focusableTable('Every single failure', 'sweep', ['Failure', ...counted, ''], rows),
+						focusableTable('Every single failure', 'sweep', ['Failure', ...counted, make('th', '', make('span', 'sr-only', 'Show it alone'))], rows),
 						make('p', 'hint', 'Show replaces the changes above with that failure alone. A failure’s own subnets and its router’s own routes are not counted.'),
 					]
 				: []),

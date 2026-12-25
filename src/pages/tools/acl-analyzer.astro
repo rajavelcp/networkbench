@@ -314,7 +314,7 @@ import Tool from '../../layouts/Tool.astro';
 	.compare :global(.compared) {
 		margin-top: 1.2rem;
 	}
-	.compare :global(.compared h3) {
+	.compare :global(.compared h2) {
 		margin: 0;
 		font-family: var(--font-mono);
 		font-size: 1rem;
@@ -479,7 +479,7 @@ import Tool from '../../layouts/Tool.astro';
 		}
 		.results :global(.entries tr) {
 			display: grid;
-			grid-template-columns: 2.6rem 1fr;
+			grid-template-columns: minmax(2.6rem, max-content) minmax(0, 1fr);
 			border-bottom: 1px solid var(--rule);
 		}
 		.results :global(.entries tr.remark) {

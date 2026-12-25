@@ -898,6 +898,9 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	.results :global(.value.warn .meaning) {
 		color: var(--bad);
 	}
+	.results :global(.value a) {
+		padding: 0.2rem 0;
+	}
 	.results :global(.dump) {
 		margin: 0;
 		padding: 0.8rem 1rem;
@@ -1284,12 +1287,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		font-size: 1rem;
 		font-weight: 500;
 	}
-	.results :global(.links ul) {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-	.results :global(.links li) {
+	.results :global(.links .sentence) {
 		max-width: 38em;
 		margin: 0 -0.5rem;
 		padding: 0.35rem 0.5rem;
@@ -1300,14 +1298,14 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		/* Brought into view below the map that stays at the top, not under it. */
 		scroll-margin-top: var(--map-h, 0);
 	}
-	.results :global(.links li.on) {
+	.results :global(.links .sentence.on) {
 		background: color-mix(in srgb, var(--accent) 10%, var(--bg));
 	}
 	/* Drawn inside the tint, so the focus ring never shows beside the map as it slides under. */
-	.results :global(.links li:focus-visible) {
+	.results :global(.links .sentence:focus-visible) {
 		outline-offset: -2px;
 	}
-	.results :global(.links li.warn) {
+	.results :global(.links .sentence.warn) {
 		color: var(--warn);
 	}
 	.results :global(.links .every) {
@@ -1358,7 +1356,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	}
 	.results :global(.links .every dl) {
 		display: grid;
-		grid-template-columns: minmax(7rem, max-content) 1fr;
+		grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
 		gap: 0.15rem 1rem;
 		margin: 0.35rem 0 0.5rem;
 	}
@@ -1367,6 +1365,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	}
 	.results :global(.links .every dd) {
 		margin: 0;
+		overflow-wrap: anywhere;
 	}
 	.results :global(.links .every .what) {
 		display: block;

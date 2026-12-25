@@ -88,7 +88,7 @@ export function packetRow(packet: Packet, index: number, open: boolean, firstVie
 	// sentences in Explain, where they would stand between a learner and the map.
 	const build: Record<View, () => Node[]> = {
 		fields() {
-			const fields = fieldsView(packet);
+			const fields = fieldsView(packet, index + 1);
 			markMatches = fields.markMatches;
 			markMatches(result);
 			return [...toolLinks(packet), ...fields.nodes];

@@ -1,6 +1,6 @@
 // The drawing of an OSPF area: each router and LAN at its cost from the root.
 
-import { make } from '../../lib/dom';
+import { make, scrollRegion } from '../../lib/dom';
 import { type GraphLayout, NODE } from '../../lib/ospf/view';
 import { svg } from '../../lib/svg';
 
@@ -32,7 +32,7 @@ export function drawGraph(g: GraphLayout): HTMLElement {
 			svg('text', { x: middle, y: n.y + 33, class: 'sub', 'text-anchor': 'middle' }, n.sub),
 		);
 	});
-	return make('div', 'graph-box', svg('svg', { viewBox: `0 0 ${g.width} ${g.height}`, width: g.width, height: g.height, class: 'graph', 'aria-hidden': 'true' }, ...edges, ...costs, ...nodes));
+	return scrollRegion(make('div', 'graph-box', svg('svg', { viewBox: `0 0 ${g.width} ${g.height}`, width: g.width, height: g.height, class: 'graph', 'aria-hidden': 'true' }, ...edges, ...costs, ...nodes)), 'Drawing of the area');
 }
 
 // What the drawing's marks mean, naming only those it has.

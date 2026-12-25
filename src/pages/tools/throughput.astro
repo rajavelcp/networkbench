@@ -65,7 +65,7 @@ import Tool from '../../layouts/Tool.astro';
 </Tool>
 
 <script>
-	import { $, make, params, setParams, stat, table } from '../../lib/dom';
+	import { $, make, params, scrollRegion, setParams, stat, table } from '../../lib/dom';
 	import { formState } from '../../lib/form-state';
 	import { checkNumbers } from '../../lib/number-field';
 	import { statusLine } from '../../lib/outcome';
@@ -153,14 +153,14 @@ import Tool from '../../layouts/Tool.astro';
 						'section',
 						'',
 						make('h2', '', 'Transfer time'),
-						table(
-							['', 'Rate', 'Time'],
+						scrollRegion(table(
+							['Over', 'Rate', 'Time'],
 							[
 								['One TCP stream', [formatRate(single), 'num'], [duration((data * 8) / single), 'num']],
 								['Whole link', [formatRate(link), 'num'], [duration((data * 8) / link), 'num']],
 							],
 							['', 'num', 'num'],
-						),
+						), 'Transfer time'),
 						make('p', 'legend', 'Before protocol overhead, which takes a few percent more.'),
 					)
 				: '',

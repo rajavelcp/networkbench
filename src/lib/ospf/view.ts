@@ -661,7 +661,11 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 	};
 	// Boxes widen together for a long name, such as an IPv6 prefix, so it stays inside its box.
 	const w = Math.max(NODE.width, ...[...depth.keys()].map((k) => Math.ceil(label(k).length * NODE.char + NODE.pad * 2)));
-	const x = (k: string) => NODE.margin + depth.get(k)! * (w + NODE.columnGap);
+	// The columns move apart for long costs, such as a stub router's 65535, so the two on a link stay
+	// clear of each other: at 0.3 and 0.7 along it they are 0.316 of the gap apart.
+	const digits = Math.max(1, ...[db, afterDb].flatMap((d) => adapter.links(d).map((l) => String(l.metric).length)));
+	const columnGap = Math.max(NODE.columnGap, Math.ceil((digits * NODE.char + 4) / 0.316));
+	const x = (k: string) => NODE.margin + depth.get(k)! * (w + columnGap);
 	const nodes: GraphNode[] = [...depth.keys()].map((k) => ({
 		key: k,
 		kind: k.startsWith('r:') ? 'router' : 'network',
@@ -801,7 +805,7 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 
 	const columnsUsed = Math.max(...nodes.map((n) => depth.get(n.key)!)) + 1;
 	return {
-		width: NODE.margin * 2 + columnsUsed * w + (columnsUsed - 1) * NODE.columnGap + (bulge ? NODE.columnGap / 2 : 0),
+		width: NODE.margin * 2 + columnsUsed * w + (columnsUsed - 1) * columnGap + (bulge ? NODE.columnGap / 2 : 0),
 		height: lane + NODE.margin * 2 + tallest * NODE.height + (tallest - 1) * NODE.rowGap,
 		nodeWidth: w,
 		nodes,

@@ -272,6 +272,13 @@ describe('explain: cost labels', () => {
 				}
 		}
 	});
+
+	it('keeps the two costs of a link apart when both are 65535', () => {
+		const g = explain(parseDatabase(COMPLEX_DATABASE.replace(/(TOS 0 Metrics: )\d+/g, '$165535'))).graph!;
+		const pairs = g.edges.filter((e) => e.labels[0] && e.labels[1] && g.nodes.find((n) => n.key === e.from)!.x !== g.nodes.find((n) => n.key === e.to)!.x);
+		expect(pairs.length).toBeGreaterThan(0);
+		for (const { labels: [p, q] } of pairs) expect(Math.abs(p!.x - q!.x) >= 5 * 6.6 + 2 || Math.abs(p!.y - q!.y) >= 12).toBe(true);
+	});
 });
 
 describe('explain: what if', () => {

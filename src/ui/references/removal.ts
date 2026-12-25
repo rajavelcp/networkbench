@@ -31,8 +31,8 @@ function stepBlock(step: RemovalItem[], index: number) {
 				),
 			),
 		),
-		...(byCommand ? outputBlock('Commands', commands) : [make('p', 'muted', 'Every object in this step is to be removed by hand.')]),
-		make('details', 'rollback', make('summary', '', 'Put them back'), ...outputBlock('The original lines', rollback)),
+		...(byCommand ? outputBlock('Commands', commands, `Commands, step ${index + 1}`) : [make('p', 'muted', 'Every object in this step is to be removed by hand.')]),
+		make('details', 'rollback', make('summary', '', 'Put them back'), ...outputBlock('The original lines', rollback, `The original lines, step ${index + 1}`)),
 	);
 }
 

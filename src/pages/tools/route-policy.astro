@@ -492,6 +492,7 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.batch-body {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
 		margin-top: 0.8rem;
 	}
@@ -514,7 +515,7 @@ import Tool from '../../layouts/Tool.astro';
 		}
 		.results :global(.trace tr) {
 			display: grid;
-			grid-template-columns: 2.6rem 1fr;
+			grid-template-columns: minmax(2.6rem, max-content) minmax(0, 1fr);
 			border-bottom: 1px solid var(--rule);
 		}
 		.results :global(.trace td) {

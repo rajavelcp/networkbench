@@ -1483,7 +1483,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		top: calc(100% + 4px);
 		left: 0;
 		width: max(100%, 22rem);
-		max-width: calc(100vw - 2.5rem);
+		max-width: calc(100vw - 4rem);
 		max-height: 22rem;
 		margin: 0;
 		padding: 0.25rem;
@@ -1519,6 +1519,10 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		color: var(--faint);
 		font-size: 0.78rem;
 	}
+	/* The tint takes --faint and --muted under 4.5:1. */
+	#matches :global(li:is(.active, :hover) :is(.who small, .when)) {
+		color: var(--text);
+	}
 	#matches :global(.when) {
 		flex: none;
 		color: var(--muted);
@@ -1527,6 +1531,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	}
 	#nomatch {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.15rem;
 		padding: 0.5rem 0.75rem;
 	}
@@ -1534,6 +1539,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		display: none;
 	}
 	#nomatch :global(b) {
+		overflow-wrap: anywhere;
 		font-size: 0.9rem;
 		font-weight: 500;
 	}

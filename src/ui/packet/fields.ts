@@ -1,6 +1,6 @@
 // A packet's Fields view: its headers one after another with each field's value, then its bytes.
 
-import { copier, facts, make, makeButton } from '../../lib/dom';
+import { copier, facts, make, makeButton, scrollRegion } from '../../lib/dom';
 import type { Packet } from '../../lib/packet';
 import { explain } from '../../lib/packet-explain';
 import { fieldNote } from '../../lib/packet-fields';
@@ -8,7 +8,7 @@ import type { Result as FilterResult } from '../../lib/packet-filter';
 import { fieldValue, hexText, issueNotes, rangeText, smooth, touch } from './shared';
 
 // The bytes in rows of 16, each tinted by the layer it belongs to, with the text beside them.
-function hexDump(packet: Packet): HTMLElement {
+function hexDump(packet: Packet, n: number): HTMLElement {
 	const owner = new Int16Array(packet.bytes.length).fill(-1);
 	packet.layers.forEach((layer, i) => owner.fill(i, layer.start, layer.end));
 	const cell = (i: number, text: string, gap = false) => {
@@ -32,7 +32,7 @@ function hexDump(packet: Packet): HTMLElement {
 			'\n',
 		);
 	}
-	return pre;
+	return scrollRegion(pre, `Bytes of packet ${n}`);
 }
 
 // Marks a field or a layer's heading as matched by the filter, for screen readers too.
@@ -44,8 +44,8 @@ function setMatched(element: Element, on: boolean) {
 }
 
 // The view, and what marks in it the fields and headers a display filter matched.
-export function fieldsView(packet: Packet): { nodes: Node[]; markMatches: (result: FilterResult | null) => void } {
-	const dump = hexDump(packet);
+export function fieldsView(packet: Packet, n: number): { nodes: Node[]; markMatches: (result: FilterResult | null) => void } {
+	const dump = hexDump(packet, n);
 	const cells = [...dump.querySelectorAll<HTMLElement>('.b')];
 	const bytes = make('section', 'layer', make('h4', '', 'Bytes', make('span', 'range', `tinted by header; ${touch ? 'tap' : 'point at or click'} a header’s name above to mark it`)), dump);
 	// Outer and inner, as Explain names them, so a tunnel's two IPv4 headers are told apart.

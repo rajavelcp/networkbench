@@ -158,7 +158,7 @@ import Tool from '../../layouts/Tool.astro';
 		box.replaceChildren(facts(rows));
 		if (notes.length) box.append(make('p', 'note warn', notes.join(' '), ' ', retryButton(() => fill(box, address, found))));
 		const count = Object.keys(seen).length;
-		if (count) box.append(rawResponse(seen, `raw responses (${count})`));
+		if (count) box.append(rawResponse(seen, `raw IPv${address.includes(':') ? 6 : 4} responses (${count})`));
 	}
 
 	// Says whether an address was found, as soon as that is known; the details fill in after it.

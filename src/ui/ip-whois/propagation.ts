@@ -1,7 +1,7 @@
 // The route propagation section of IP WHOIS: the graph of who hands a prefix's routes to whom, as
 // a drawing and a table.
 
-import { type Cell, make, retryButton, table } from '../../lib/dom';
+import { type Cell, make, retryButton, scrollRegion, table } from '../../lib/dom';
 import { BOX, type FamilyGraph, type RoutePath, buildPropagation, layoutGraph, shortName } from '../../lib/propagation';
 import { ripestat } from '../../lib/ripestat';
 import { describeFailure } from '../../lib/service';
@@ -88,10 +88,10 @@ function graphTable(g: FamilyGraph, slots: NameSlots) {
 		const own = ownViewOnly(g, n.asn) ? make('span', 'muted', `${from.length ? '; ' : ''}seen only as a RIS peer`) : '';
 		const got = n.column === 0 ? 'Origin' : make('span', '', ...from.flatMap((e, i) => [i ? ', ' : '', `AS${e.from} (${e.paths.toLocaleString('en')})`]), own);
 		const share = Math.round((100 * n.paths) / g.paths);
-		return [asLink(n.asn), name, [String(n.column), 'num'], got, [`${n.paths.toLocaleString('en')} (${share}%)`, 'num']];
+		return [asLink(n.asn), [name, 'wrap-any'], [String(n.column), 'num'], got, [`${n.paths.toLocaleString('en')} (${share}%)`, 'num']];
 	});
 	for (const o of g.others) rows.push([make('span', 'muted', `${o.ases.toLocaleString('en')} other ASes`), '', [String(o.column), 'num'], '', [o.paths.toLocaleString('en'), 'num']]);
-	return table(['AS', 'Holder', 'Hop', 'Gets routes from (paths)', 'Paths'], rows, ['', '', 'num', '', 'num']);
+	return table(['AS', 'Holder', 'Hop', 'Gets routes from (paths)', 'Paths'], rows, ['', '', 'num', '', 'num'], { stack: true });
 }
 const SKIPPED: Record<string, string> = { 'other-origin': 'from another origin AS', 'not-asn': 'with an AS set', loop: 'with a loop', empty: 'with no AS' };
 
@@ -130,7 +130,7 @@ export function propagationSection(prefixes: string[], { origin, totals, known }
 					'',
 					make('p', 'caption', `${g.paths.toLocaleString('en')} paths from ${g.peers.toLocaleString('en')} RIS peers${what}`, prefixesInline(g.prefixes), '.'),
 					g.notes.length ? make('ul', 'path-notes', ...g.notes.map((n) => make('li', '', n.text))) : '',
-					make('div', 'graph breakout', drawGraph(g, slots)),
+					scrollRegion(make('div', 'graph breakout', drawGraph(g, slots)), `Route propagation drawing, IPv${g.family}`),
 				);
 				if (g.skipped.length)
 					panel.append(make('p', 'legend', `Left out: ${g.skipped.map((s) => `${s.paths.toLocaleString('en')} ${s.paths === 1 ? 'path' : 'paths'} ${SKIPPED[s.reason]}`).join(', ')}.`));

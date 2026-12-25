@@ -133,7 +133,7 @@ import Tool from '../../layouts/Tool.astro';
 		const view = table(
 			showType ? ['Name', 'Type', 'TTL', 'Data'] : ['Name', 'TTL', 'Data'],
 			answers.map((a) => [
-				[a.name.replace(/\.$/, ''), sameName ? 'mono same-name' : 'mono'],
+				[a.name.replace(/\.$/, ''), sameName ? 'mono wrap-any same-name' : 'mono wrap-any'],
 				...(showType ? [[TYPE_NAMES[a.type] ?? String(a.type), 'mono'] as [string, string]] : []),
 				[String(a.TTL), 'num'],
 				[dataCell(a), 'mono wrap-any'],
@@ -182,7 +182,7 @@ import Tool from '../../layouts/Tool.astro';
 			...recordText(record),
 			table(
 				['Term', 'Meaning', 'Lookups'],
-				terms.map((t) => [[t.term, 'mono wrap-any'], t.text, [t.lookups ? String(t.lookups) : '–', 'num']]),
+				terms.map((t) => [[t.term, 'mono wrap-any'], [t.text, 'wrap-any'], [t.lookups ? String(t.lookups) : '–', 'num']]),
 				['', '', 'num'],
 				{ stack: true },
 			),
@@ -202,7 +202,7 @@ import Tool from '../../layouts/Tool.astro';
 		return emailSection(
 			'DMARC',
 			...recordText(record),
-			table(['Tag', 'Value', 'Meaning'], tags.map(({ tag, value, text }) => [[tag, 'mono'], [value, 'mono wrap-any'], text]), [], { stack: true }),
+			table(['Tag', 'Value', 'Meaning'], tags.map(({ tag, value, text }) => [[tag, 'mono'], [value, 'mono wrap-any'], [text, 'wrap-any']]), [], { stack: true }),
 			...warnings.map((text) => make('p', 'note warn', text)),
 		);
 	}

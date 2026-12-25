@@ -41,7 +41,7 @@ import Tool from '../../layouts/Tool.astro';
 </Tool>
 
 <script>
-	import { $, busyButton, copyButton, facts, filterChips, link, make, onSubmit, params, retryButton, setParams, showOnly, stat, toolHref } from '../../lib/dom';
+	import { $, busyButton, copyButton, facts, filterChips, link, make, onSubmit, params, retryButton, scrollRegion, setParams, showOnly, stat, toolHref } from '../../lib/dom';
 	import { cidr, isPublic, parseAddress, parseSubnet, relatedPrefixes, sortPrefixes, subnetOf } from '../../lib/ip';
 	import { type Position, readNeighbours } from '../../lib/neighbours';
 	import { pickPrefixes } from '../../lib/propagation';
@@ -201,7 +201,7 @@ import Tool from '../../layouts/Tool.astro';
 				'section',
 				'',
 				make('div', 'head-row', title, copyButton(() => shown.join('\n'))),
-				make('pre', 'output prefix-list', code),
+				scrollRegion(make('pre', 'output prefix-list', code), label),
 			);
 			redraws.push((match, active) => {
 				shown = active ? list.filter(match) : list;

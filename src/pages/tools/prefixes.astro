@@ -77,7 +77,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 		rangeToPrefixes,
 		subtractRanges,
 	} from '../../lib/ip';
-	import { $, copyButton, formatCount, make, params, setParams, stat, table } from '../../lib/dom';
+	import { $, copyButton, formatCount, make, params, scrollRegion, setParams, stat, table } from '../../lib/dom';
 	import { plural } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { statusLine } from '../../lib/outcome';
@@ -182,7 +182,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 					? make('p', 'note', listed.entries.length ? 'Nothing left after the exclusions.' : 'No prefixes to summarize.')
 					: fault
 						? make('p', 'note warn', 'Correct the name above to get the config lines.')
-						: make('pre', 'output', make('code', '', text())),
+						: scrollRegion(make('pre', 'output', make('code', '', text())), 'Summary'),
 				config ? make('p', 'hint about', config.notes.join(' ')) : null,
 			),
 		);
@@ -207,14 +207,16 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 				make('h2', '', 'Overlaps'),
 				found.length
 					? table(
-							['Line', 'Entry', '', 'Line', 'Entry'],
+							['Line', 'Entry', 'Relation', 'Line', 'Entry'],
 							found.map(({ inner, relation, outer }) => [
 								[String(inner.line), 'num'],
-								[label(inner), 'mono'],
+								[label(inner), 'mono wrap-any'],
 								relation,
 								[String(outer.line), 'num'],
-								[label(outer), 'mono'],
+								[label(outer), 'mono wrap-any'],
 							]),
+							[],
+							{ stack: true },
 						)
 					: make('p', 'note ok', 'No overlaps or duplicates in the list.'),
 				found.length >= ENOUGH ? make('p', 'note', `The list stops at ${found.length}. There may be more.`) : null,
@@ -244,7 +246,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 									'matches',
 									table(
 										['Line', 'Matching entry'],
-										matches.map((m) => [[String(m.line), 'num'], [label(m), 'mono']]),
+										matches.map((m) => [[String(m.line), 'num'], [label(m), 'mono wrap-any']]),
 									),
 								)
 							: null,

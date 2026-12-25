@@ -188,7 +188,9 @@ import Tool from '../../layouts/Tool.astro';
 		search.setAttribute('aria-label', 'Filter headers');
 		const headerTable = table(
 			['Name', 'Value'],
-			headers.map((h) => [[h.name, 'mono'], [decodeWords(h.value), 'mono wrap-any']]),
+			headers.map((h) => [[h.name, 'mono wrap-any name'], [decodeWords(h.value), 'mono wrap-any']]),
+			[],
+			{ stack: true },
 		);
 		const headerRows = [...headerTable.querySelectorAll<HTMLElement>('tbody tr')];
 		search.addEventListener('input', () => {
@@ -258,6 +260,9 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(td .about) {
 		margin: 0.15rem 0 0;
+	}
+	.results :global(td.name) {
+		width: 32%;
 	}
 	.results :global(td.check) {
 		width: 40%;
