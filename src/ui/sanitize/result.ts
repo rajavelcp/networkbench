@@ -1,7 +1,7 @@
 // The result of the config sanitizer: what the visitor should look at, then the sanitized
 // configuration with every replaced part marked.
 
-import { copyButton, download, make, makeButton, stat, tableFrame } from '../../lib/dom';
+import { copyButton, download, make, makeButton, scrollRegion, stat, tableFrame } from '../../lib/dom';
 import { capital, pluralCount } from '../../lib/format';
 import { type Change, type Check, type OutputLine, type Sanitized, outputText } from '../../lib/sanitize/sanitize';
 
@@ -102,10 +102,7 @@ function outputLine({ line, pieces }: OutputLine) {
 
 export function outputSection({ lines }: Sanitized) {
 	const text = () => `${outputText(lines).trimEnd()}\n`;
-	const box = make('pre', 'output sanitized', ...lines.slice(0, MAX_LINES).map(outputLine));
-	box.tabIndex = 0;
-	box.setAttribute('role', 'region');
-	box.setAttribute('aria-label', 'Sanitized configuration');
+	const box = scrollRegion(make('pre', 'output sanitized', ...lines.slice(0, MAX_LINES).map(outputLine)), 'Sanitized configuration');
 	return make(
 		'section',
 		'block',

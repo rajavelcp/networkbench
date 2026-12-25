@@ -244,12 +244,23 @@ import Tool from '../../layouts/Tool.astro';
 	}
 
 	@media (max-width: 700px) {
+		/* Out of sight, but there for a screen reader, as in a stacked table (tools.css). */
 		.results :global(.checks thead) {
-			display: none;
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
-		.results :global(.checks tr) {
+		.results :global(.checks),
+		.results :global(.checks tbody) {
+			display: block;
+		}
+		.results :global(.checks tbody tr) {
 			display: grid;
-			grid-template-columns: 1fr auto;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: baseline;
 			border-bottom: 1px solid var(--rule);
 		}
 		.results :global(.checks td) {
@@ -259,17 +270,19 @@ import Tool from '../../layouts/Tool.astro';
 			width: auto;
 			padding-bottom: 0;
 			text-align: left;
+			white-space: normal;
 		}
 		.results :global(.checks td.num:not(:empty)::before) {
 			content: 'Line ';
 		}
 		.results :global(.checks td.act) {
 			width: auto;
+			padding-bottom: 0;
 			grid-area: 1 / 2;
 		}
 		.results :global(.checks td:nth-child(2)) {
 			grid-column: 1 / -1;
-			padding-left: 0;
+			padding: 0.2rem 0 0.7rem;
 		}
 		.results :global(.sanitized .line::before) {
 			width: 2rem;

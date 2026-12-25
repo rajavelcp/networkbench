@@ -36,14 +36,14 @@ import Tool from '../../layouts/Tool.astro';
 			<div class="field">
 				<span class="side-head">
 					<label for="running">Running configuration</label>
-					<button class="link-btn" type="button" data-open="running">Open a file</button>
+					<button class="link-btn" type="button" data-open="running" aria-label="Open a file for the running configuration">Open a file</button>
 				</span>
 				<textarea id="running" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste show running-config, or drop a file here"></textarea>
 			</div>
 			<div class="field">
 				<span class="side-head">
 					<label for="intended">Intended configuration</label>
-					<button class="link-btn" type="button" data-open="intended">Open a file</button>
+					<button class="link-btn" type="button" data-open="intended" aria-label="Open a file for the intended configuration">Open a file</button>
 				</span>
 				<textarea id="intended" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the configuration the device should have, or drop a file here"></textarea>
 			</div>
@@ -309,6 +309,7 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 		const problem = tooLarge(file);
 		if (problem) {
 			results.replaceChildren(make('p', 'note bad', problem));
+			outcome.say('Not compared.');
 			return;
 		}
 		const text = await file.text();
@@ -382,6 +383,7 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 	}
 	.results :global(.notes) {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.5rem;
 		margin-bottom: 1.5rem;
 	}
@@ -398,6 +400,14 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 	.results :global(.block h2) {
 		margin: 0;
 		font-size: 1.05rem;
+	}
+	.results :global(.block > h2) {
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.data code),
+	.results :global(.head-row > .muted) {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.results :global(.head-row) {
 		display: flex;
@@ -428,8 +438,12 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 		user-select: none;
 	}
 	/* The tints take --faint under 4.5:1. */
-	.results :global(.script-line:is(.check, .warning) .script-number) {
+	.results :global(.script-line.to-check .script-number) {
 		color: var(--muted);
+	}
+	/* On the red tint --muted is under it too. */
+	.results :global(.script-line.warning .script-number) {
+		color: var(--text);
 	}
 	/* The config's own indentation is a left padding (set per line), and text-indent pulls the
 	   first line back by 2ch, so a wrapped continuation sits 2ch further in than its command. */
@@ -438,7 +452,7 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.results :global(.script-line.check) {
+	.results :global(.script-line.to-check) {
 		background: color-mix(in srgb, var(--tint-warn) 10%, transparent);
 	}
 	.results :global(.script-line.warning) {
@@ -450,10 +464,11 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 		color: var(--muted);
 		font-size: 0.82rem;
 	}
-	.results :global(.script-note.check) {
+	.results :global(.script-note.to-check) {
 		background: color-mix(in srgb, var(--tint-warn) 10%, transparent);
 	}
 	.results :global(.script-note.warning) {
+		color: var(--text);
 		background: color-mix(in srgb, var(--tint-bad) 10%, transparent);
 	}
 	.results :global(.view-switch) {
@@ -486,8 +501,10 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 		.pair {
 			grid-template-columns: 1fr;
 		}
+		/* Both boxes and the outcome take less scrolling on a phone. */
 		textarea {
-			min-height: 12rem;
+			height: 13rem;
+			min-height: 9rem;
 		}
 	}
 </style>

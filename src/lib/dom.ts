@@ -75,13 +75,18 @@ export function tableFrame(className: string, head: (string | HTMLElement)[], ro
 	);
 }
 
-// The same frame for a wide table: it takes the keyboard's focus, so the arrow keys can scroll
-// it, under a name a screen reader says, and its headings say they head a column.
+// A box that scrolls on its own takes the keyboard's focus, so the arrow keys can scroll it, under
+// a name a screen reader says.
+export function scrollRegion<T extends HTMLElement>(box: T, name: string): T {
+	box.tabIndex = 0;
+	box.setAttribute('role', 'region');
+	box.setAttribute('aria-label', name);
+	return box;
+}
+
+// The same frame for a wide table, as a scroll region whose headings say they head a column.
 export function focusableTable(name: string, className: string, head: (string | HTMLElement)[], rows: Iterable<Node>) {
-	const frame = tableFrame(className, head, rows);
-	frame.tabIndex = 0;
-	frame.setAttribute('role', 'region');
-	frame.setAttribute('aria-label', name);
+	const frame = scrollRegion(tableFrame(className, head, rows), name);
 	for (const th of frame.querySelectorAll<HTMLTableCellElement>('thead th')) th.scope = 'col';
 	return frame;
 }

@@ -3,7 +3,7 @@
 
 import { type AnsibleOptions, DEFAULT_OPTIONS, toYaml } from '../../lib/config/remediate-ansible';
 import type { Remediation, ScriptLine } from '../../lib/config/remediate';
-import { checkbox, chipSwitch, copyButton, download, make, makeButton } from '../../lib/dom';
+import { checkbox, chipSwitch, copyButton, download, make, makeButton, scrollRegion } from '../../lib/dom';
 
 interface Result {
 	fix: Remediation;
@@ -23,10 +23,12 @@ function script(lines: ScriptLine[]) {
 			const words = text.trimStart();
 			const line = make('span', 'script-text', words);
 			line.style.paddingLeft = `${text.length - words.length + 2}ch`;
-			const row = make('div', note ? `script-line ${note.level}` : 'script-line', make('span', 'script-number', String(i + 1)), line);
+			// Not "check", which tools.css has for a checkbox's label.
+			const level = note?.level === 'warning' ? 'warning' : 'to-check';
+			const row = make('div', note ? `script-line ${level}` : 'script-line', make('span', 'script-number', String(i + 1)), line);
 			if (!note) return [row];
 			const badge = note.level === 'warning' ? make('span', 'badge bad', 'warning') : make('span', 'badge warn', 'check');
-			return [row, make('div', `script-note ${note.level}`, badge, ' ', note.message)];
+			return [row, make('div', `script-note ${level}`, badge, ' ', note.message)];
 		}),
 	);
 }
@@ -51,7 +53,7 @@ const commandsView = (result: Result): Node[] => {
 
 // A playbook shown with numbered lines, as the commands are, so a long line that wraps on a phone
 // is not cut off or read as two. Copy and Download take the text itself.
-function playbook(fileName: string, render: () => string) {
+function playbook(name: string, fileName: string, render: () => string) {
 	let text = '';
 	const shown = make('div', 'yaml');
 	const getText = () => text;
@@ -60,15 +62,15 @@ function playbook(fileName: string, render: () => string) {
 		actions: make('span', 'file-actions', copyButton(getText), makeButton('btn-quiet', 'Download', () => download(fileName, text, 'text/yaml'))),
 		refresh() {
 			text = render();
-			shown.replaceChildren(plainScript(text.replace(/\n$/, '')));
+			shown.replaceChildren(scrollRegion(plainScript(text.replace(/\n$/, '')), name));
 		},
 	};
 }
 
 function ansibleView(result: Result, options: AnsibleOptions): Node[] {
 	const { fix, undo } = result;
-	const apply = playbook('remediation.yml', () => toYaml(fix, options, 'Apply the remediation'));
-	const back = playbook('undo.yml', () => toYaml(undo, options, 'Undo the remediation'));
+	const apply = playbook('Playbook', 'remediation.yml', () => toYaml(fix, options, 'Apply the remediation'));
+	const back = playbook('Playbook to undo the change', 'undo.yml', () => toYaml(undo, options, 'Undo the remediation'));
 	const hosts = make('input', 'mono-input');
 	hosts.value = options.hosts;
 	hosts.placeholder = 'CHANGE_ME';
