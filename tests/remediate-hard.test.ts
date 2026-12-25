@@ -55,9 +55,13 @@ describe('two ways of writing one thing', () => {
 		expect(fix('snmp-server community Lab RO', 'snmp-server community lab RO')).toBe('no snmp-server community Lab RO\nsnmp-server community lab RO');
 	});
 
-	it('refuses a paste that lost its indentation', () => {
+	it('refuses a paste that lost its indentation or was cut', () => {
 		const good = 'interface GigabitEthernet1\n ip address 192.0.2.1 255.255.255.0';
 		expect(handle({ running: good, intended: good.replace('\n ', '\n'), platform: 'ios' })).toMatchObject({ kind: 'error', message: expect.stringContaining('The intended configuration has “ip address 192.0.2.1 255.255.255.0” on line 2') });
+		const trunk = (vlans: string) => `interface GigabitEthernet1\n switchport trunk allowed vlan ${vlans}`;
+		for (const cut of [trunk('10,20,\n30'), `${good}\n --More-- `, 'interface GigabitEthernet1\n switchport acc vlan 10']) {
+			expect(handle({ running: cut, intended: good, platform: 'ios' }).kind).toBe('error');
+		}
 	});
 });
 
