@@ -195,16 +195,16 @@ describe('the section the device is in', () => {
 	// "address-family" under an NX-OS neighbor is the neighbor's own.
 	it('is entered again where a line could be taken by the one before', () => {
 		expect(fix(run, want, 'nxos')).toBe(
-			'router bgp 65000\n  neighbor 192.0.2.1\n    address-family l2vpn evpn\nrouter bgp 65000\n  neighbor 192.0.2.1\n    description leaf\nrouter bgp 65000\n  address-family ipv4 unicast\n    network 10.0.0.0/8',
+			'router bgp 65000\n  address-family ipv4 unicast\n    network 10.0.0.0/8\nrouter bgp 65000\n  neighbor 192.0.2.1\n    address-family l2vpn evpn\nrouter bgp 65000\n  neighbor 192.0.2.1\n    description leaf',
 		);
 	});
 
 	it('is entered by a task of its own in the playbook', () => {
 		const r = remediate(run, want, 'nxos');
 		expect(ansibleTasks(r).map((t) => [t.parents.length, t.lines.map((l) => l.text)])).toEqual([
+			[2, ['network 10.0.0.0/8']],
 			[2, ['address-family l2vpn evpn']],
 			[2, ['description leaf']],
-			[2, ['network 10.0.0.0/8']],
 		]);
 		expect(toYaml(r, DEFAULT_OPTIONS, 'x')).toContain('match: none');
 	});

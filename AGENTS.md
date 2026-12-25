@@ -1240,6 +1240,24 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
     values to a `match` line, a route-map name is set over the old one for a neighbor.
   - The random test there runs both directions on a device model that refuses what a router refuses. Give
     the model any new kind of object with rules read elsewhere, not copied from the tool.
+- The second bug search of 2026-12-25 (`tests/remediate-routing.test.ts`): NX-OS, and BGP and OSPF on both
+  platforms, against models of a Nexus and an IOS router. Nothing was tried on a device.
+  - One form for both sides (`remediate-read.ts`): areas, masks and lengths, IPv6 addresses (capitals on IOS), the
+    default qos type, `send-community both`, classful networks. IPv4 lines right under `router bgp` go under
+    `address-family ipv4` when either side has one: IOS holds them once.
+  - Where the intended side does not say whether a BGP neighbor is active for IPv4, it stays as it is, with a
+    warning if it is off. `no bgp default ipv4-unicast` on the intended side says it: off.
+  - NX-OS `ip ospf passive-interface` has three states, so a line goes with `default`, never `no` (OSPFv2 guide).
+  - From Cisco's node utils for NX-OS (github.com/cisco/cisco-network-node-utils): `vn-segment` cannot be set over
+    another, the NVE source changes only while shut, `member vni X` and `member vni X associate-vrf` exclude each
+    other. From Ansible's cisco.nxos: a `match` line adds to the one there; a network and a redistribution
+    are set over the old line. From the NX-OS guides: an empty prefix-list permits every route (warned about),
+    and `no router ospf` leaves the interface lines.
+  - Assumed: a VNI in use by one VLAN or VRF is refused on another, a port-channel member refuses switchport
+    lines, a neighbor may go with its session template, IOS wants `activate` before a neighbor's other lines in
+    an address family. The order used is right either way.
+  - Order: a neighbor or port comes up last; templates before neighbors; sections that go before lines that are set;
+    a logical interface goes after what uses it.
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a
   configuration is pasted. No "exit" lines: one too many leaves configuration mode. Where the current
