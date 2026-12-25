@@ -18,6 +18,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			},
 			{
 				date: '2026-12-25',
+				corrected: true,
+				html: 'In its first hours, the <a href="/tools/config-sanitizer/">config sanitizer</a> left some things in that it should have removed. A password or community that is also a command word or a number stayed in lines copied with a prompt and <code>no</code>, with <code>--More--</code> or with the <code>+</code> of a comparison, and in a few commands such as <code>mpls ldp password fallback</code>. So did public IPv6 prefixes shorter than /32, some public AS numbers (<code>alternate-as</code>, <code>vpls-id</code>), and device names that start like a Cisco model. An interface was renamed when an ACL had the same name. These are fixed. If you shared its output on 25 December, read it again, and change any password still in it.',
+			},
+			{
+				date: '2026-12-25',
 				html: 'The <a href="/tools/diff/">config and text compare</a> tool understands <code>show</code> output from before and after a change. It lists the routes, BGP and OSPF neighbors and interfaces that were lost, added or changed, on IOS-XE and NX-OS, and does not count ages and uptimes. I wrote it from the output Cisco’s documents print and have not checked it on a device.',
 			},
 			{

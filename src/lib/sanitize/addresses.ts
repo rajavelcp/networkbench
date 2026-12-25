@@ -40,7 +40,12 @@ const KEPT = [
 const PRIVATE = [block('10.0.0.0', 8, 4), block('100.64.0.0', 10, 4), block('172.16.0.0', 12, 4), block('192.168.0.0', 16, 4), block('fc00::', 7, 6), block('fe80::', 64, 6)];
 const GLOBAL6 = block('2000::', 3, 6);
 
-const SLOTS6 = 0xfff;
+// The twelve bits of 3fff::/20 before a /32 say which block an address was in: eight for its /28 and the
+// next four its own, so that a /29 still holds its addresses, or all twelve for its /32 when a
+// configuration holds addresses from more /28 blocks than that leaves room for.
+const slots6 = (lead: number) => 2 ** (lead - 20) - 1;
+// Blocks this short belong to a registry or to everybody, and name no owner.
+const REGISTRY6 = 16;
 // 240 to 254: 255 starts a mask.
 const FIRST_SLOT = 240n;
 const SLOTS = 15;
@@ -67,22 +72,35 @@ export class AddressMap {
 	// How many leading bits of a public IPv4 address its new first bits stand for: 8, unless a
 	// configuration holds addresses from more /8 blocks than there are free ones.
 	private lead = 8;
+	private lead6 = 28;
 
 	constructor(private coin: Coin = randomCoin) {}
 
-	// Reads the addresses to come, to choose how public blocks are laid out. True when so many
-	// blocks are in use that prefixes shorter than /16 no longer hold what they held.
-	prepare(addresses: Iterable<string>): boolean {
+	// Reads the addresses to come, to choose how public blocks are laid out. short4 is true when so
+	// many blocks are in use that prefixes shorter than /16 no longer hold what they held, and short6
+	// when IPv6 prefixes shorter than /32 do not.
+	prepare(addresses: Iterable<string>): { short4: boolean; short6: boolean } {
 		const blocks = new Map([8, 16, 24].map((lead) => [lead, new Set<bigint>()]));
+		const blocks6 = new Set<bigint>();
 		for (const text of addresses) {
 			const parsed = parseAddress(text);
-			if (!parsed || parsed.family === 6 || this.home(parsed.value, 4) !== null) continue;
-			for (const [lead, seen] of blocks) seen.add(parsed.value >> BigInt(32 - lead));
+			if (!parsed || this.home(parsed.value, parsed.family) !== null) continue;
+			if (parsed.family === 6) blocks6.add(parsed.value >> 100n);
+			else for (const [lead, seen] of blocks) seen.add(parsed.value >> BigInt(32 - lead));
 		}
 		const lead = [8, 16].find((l) => blocks.get(l)!.size <= SLOTS * 2 ** (l - 8)) ?? 24;
 		if (lead !== this.lead || blocks.get(lead)!.size + this.slots4.size > SLOTS * 2 ** (lead - 8)) this.slots4.clear();
 		this.lead = lead;
-		return lead > 8;
+		const lead6 = blocks6.size <= slots6(28) ? 28 : 32;
+		if (lead6 !== this.lead6 || blocks6.size + this.slots6.size > slots6(lead6)) this.slots6.clear();
+		this.lead6 = lead6;
+		return { short4: lead > 8, short6: lead6 > 28 };
+	}
+
+	// Whether a public IPv6 prefix is too short to hold afterwards what it held.
+	losesCover(address: string, length: number, short6: boolean): boolean {
+		const parsed = parseAddress(address);
+		return parsed?.family === 6 && length > REGISTRY6 && length < (short6 ? 32 : 28) && this.home(parsed.value, 6) === null && inside(parsed.value, 6, GLOBAL6);
 	}
 
 	// The bits an address keeps: all of them, its private block's, or null for a public one.
@@ -121,9 +139,10 @@ export class AddressMap {
 		if (home === 128) return value;
 		let out = value;
 		if (home === null && inside(value, 6, GLOBAL6)) {
-			const slot = (this.slot(this.slots6, value >> 96n) % BigInt(SLOTS6)) + 1n;
-			out = (((0x3fffn << 16n) | slot) << 96n) | (value & ((1n << 96n) - 1n));
-			home = 32;
+			const rest = BigInt(128 - this.lead6);
+			const slot = (this.slot(this.slots6, value >> rest) % BigInt(slots6(this.lead6))) + 1n;
+			out = (((0x3fffn << BigInt(this.lead6 - 16)) | slot) << rest) | (value & ((1n << rest) - 1n));
+			home = this.lead6;
 		}
 		const start = home ?? 3;
 		// fc00::/7: the bit that tells fc from fd stays too.
@@ -149,7 +168,7 @@ export class AddressMap {
 		// A prefix shorter than a block of public addresses covers more than one network.
 		const mapped = family === 4 ? this.map4(value) : this.map6(value);
 		const host = (1n << BigInt(bits - Math.min(length ?? bits, bits))) - 1n;
-		if (!(value & host) && length !== undefined && length < (family === 4 ? 8 : 32) && this.home(value, family) === null) return text;
+		if (!(value & host) && length !== undefined && length <= (family === 4 ? 7 : REGISTRY6) && this.home(value, family) === null) return text;
 		const out = value & host ? mapped : mapped & ~host;
 		return out === value ? text : formatAddress(out, family);
 	}
