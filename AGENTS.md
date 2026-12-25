@@ -1968,6 +1968,12 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
 - Small things the 2026-12-24 critique found on many pages: no text under 12px, headings that skip no
   level (a fold's first heading is an `h2`), a control that comes and goes keeps its room, and a
   button that reads as a link takes `.as-link`, underlined as links are.
+- From the phone and accessibility check of 2026-12-25 (the config sanitizer, link config checker, show
+  output compare and config remediation): a box that scrolls on its own goes through `scrollRegion`
+  (`dom.ts`), so the keyboard can reach it; a chip or button that is drawn again with the result gives its
+  focus to the new one; two "Open a file" buttons on a page each name their box (`aria-label`); a long
+  name from a paste wraps, so try one without a space; and no class called `check` on anything but a
+  checkbox's label, as `tools.css` styles it.
 - Where code goes (2026-12-22): what a tool works out is in `src/lib/`, with tests; what a large
   page draws is in `src/ui/<tool>/`, a file per part of the result; the page's script keeps the
   state, the events and the wiring. A part gets what it needs as arguments and never reads the

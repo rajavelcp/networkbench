@@ -39,7 +39,7 @@ import Tool from '../../layouts/Tool.astro';
 			<div class="field side" data-side="before">
 				<span class="side-head">
 					<label for="before">Before</label>
-					<button class="link-btn" type="button" data-open>Open a file</button>
+					<button class="link-btn" type="button" data-open aria-label="Open a file for Before">Open a file</button>
 				</span>
 				<textarea id="before" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the old text, or drop a file here"></textarea>
 				<input type="file" hidden />
@@ -47,7 +47,7 @@ import Tool from '../../layouts/Tool.astro';
 			<div class="field side" data-side="after">
 				<span class="side-head">
 					<label for="after">After</label>
-					<button class="link-btn" type="button" data-open>Open a file</button>
+					<button class="link-btn" type="button" data-open aria-label="Open a file for After">Open a file</button>
 				</span>
 				<textarea id="after" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the new text, or drop a file here"></textarea>
 				<input type="file" hidden />
@@ -85,7 +85,7 @@ import Tool from '../../layouts/Tool.astro';
 
 	<details class="reference" id="show-output">
 		<summary>What it reads in show output</summary>
-		<div>
+		<div class="ref-body">
 			<h2>Commands</h2>
 			<ul>
 				<li><code>show ip route</code> and <code>show ipv6 route</code>, with or without a VRF</li>
@@ -126,7 +126,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { debounce } from '../../lib/debounce';
 	import { type Row, type Segment, changedSegments, diffLines, hunks, prepare, toText, visibleRows } from '../../lib/diff';
 	import { EXAMPLE_AFTER, EXAMPLE_BEFORE } from '../../lib/diff-example';
-	import { $, chipSwitch, copyButton, make, onDrop, onPick, params, setParams, stat } from '../../lib/dom';
+	import { $, chipSwitch, copyButton, make, onDrop, onPick, params, scrollRegion, setParams, stat } from '../../lib/dom';
 	import { formState } from '../../lib/form-state';
 	import { pluralCount } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
@@ -230,6 +230,9 @@ import Tool from '../../layouts/Tool.astro';
 	const defaultView: View = window.matchMedia('(min-width: 700px)').matches ? 'split' : 'unified';
 	let view = defaultView;
 
+	// The chips are drawn again with the result, so the focus goes to the new one.
+	const focusChosen = (name: string) => results.querySelector<HTMLElement>(`[aria-label="${name}"] [aria-pressed="true"]`)?.focus({ preventScroll: true });
+
 	const layoutToggle = () =>
 		chipSwitch<View>(
 			[
@@ -240,6 +243,7 @@ import Tool from '../../layouts/Tool.astro';
 			(value) => {
 				view = value;
 				update();
+				focusChosen('Layout');
 			},
 			{ name: 'Layout' },
 		).row;
@@ -257,6 +261,7 @@ import Tool from '../../layouts/Tool.astro';
 			(value) => {
 				asText = value === 'text';
 				update();
+				focusChosen('Read as');
 			},
 			{ name: 'Read as' },
 		).row;
@@ -288,7 +293,7 @@ import Tool from '../../layouts/Tool.astro';
 						'section',
 						'breakout',
 						make('div', 'head-row', make('h2', '', title), make('div', 'tools', layoutToggle(), copyButton(() => toText([...visible]), 'Copy as text'))),
-						make('div', 'scroll', view === 'split' ? split(rows, visible, marks) : unified(rows, visible, marks)),
+						scrollRegion(make('div', 'scroll', view === 'split' ? split(rows, visible, marks) : unified(rows, visible, marks)), title),
 					),
 				];
 			},
@@ -453,6 +458,11 @@ import Tool from '../../layouts/Tool.astro';
 		.pair {
 			grid-template-columns: 1fr;
 		}
+		/* Both boxes and the outcome take less scrolling on a phone. */
+		.side textarea {
+			height: 13rem;
+			min-height: 9rem;
+		}
 	}
 
 	/* Show output: one table of changes for each table read. The word says what happened, the
@@ -555,7 +565,7 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(.diff tr.del td),
 	.results :global(.diff td.del) {
-		background: color-mix(in srgb, var(--del) 13%, var(--bg));
+		background: color-mix(in srgb, var(--del) 11%, var(--bg));
 	}
 	/* The tints take --faint under 4.5:1. */
 	.results :global(.diff tr:is(.add, .del) .num),
