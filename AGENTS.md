@@ -626,6 +626,9 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Pushes to other branches are built by Cloudflare as previews with `npx wrangler preview`,
   which fails without the `previews` block in `wrangler.jsonc` (added 2026-12-03); keep it.
 - The GitHub Check workflow type-checks, tests and builds every push.
+  A test may run for 60 seconds (`vitest.config.ts`, 2026-12-25): Vitest's own 5 failed two merges
+  on `main` when GitHub's machine was slow, with nothing wrong in the site. The limit only stops a
+  hang; a test of speed checks the time itself (`tests/sanitize.test.ts` counts processor time).
 - `compressHTML` is off in `astro.config.mjs` (2026-12-06): Astro 7.4's compression dropped a
   line break between text and an inline tag instead of keeping a space, so "builder</a>
   writes" and "and <code>" ran together on many pages. Pages are a little larger; do not turn
