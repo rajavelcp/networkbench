@@ -44,7 +44,7 @@ export function handle(request: PolicyRequest): PolicyResult {
 		name: m.name,
 		line: m.line,
 		sequences: m.sequences.length,
-		unmodelled: m.sequences.filter((s) => s.problems.length || s.matches.some((x) => x.kind === 'unknown') || s.sets.some((x) => x.kind === 'unknown')).length,
+		unmodelled: m.sequences.filter((s) => s.problems.length || s.unread.length || s.matches.some((x) => x.kind === 'unknown') || s.sets.some((x) => x.kind === 'unknown')).length,
 	}));
 	const map = policy.routeMaps.get(request.map) ?? policy.routeMaps.values().next().value ?? null;
 	const results = request.routes.map((input) => {

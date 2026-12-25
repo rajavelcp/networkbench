@@ -9,7 +9,7 @@
 // the rest were added by hand. Capitals count: a name written in capitals is not a command word.
 const WORDS = `
 	0x9100 0x9200 1000baset 10gbase-lr 1xrtt 2c 30a 3des 4-byte-as AES_128_CMAC AES_256_CMAC GPB Gbps Kbps Mbps RO RW gRPC a1 a2 a3 a3des a3des-cbc a4
-	aaa aaa-available aaa-server
+	aaa aaa-available aaa-server ciphers hmac-sha2-256 hmac-sha2-512 host-dependent password-encrypt read-write refuse smart strength-check
 	aaa-timeout aaa-user aal5autoppp aal5ciscoppp aal5mux aal5nlpid aal5snap abort-character absolute absolute-timeout absolute-timer abused-drugs
 	acccess-list accept accept-both accept-domain accept-lifetime accept-map-request-mapping accept-mappping accept-more-specifics accept-register
 	accept-tokens access access-class access-control access-group access-list access-list-seq-rule access-log access-map access-request access-restrict

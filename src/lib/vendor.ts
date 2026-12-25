@@ -18,6 +18,7 @@ const VENDORS: Vendor[] = [
 		name: 'Cisco IOS-XR',
 		signs: [
 			/^!! IOS XR Configuration/,
+			/^RP\/\d+\/\w+\/CPU\d+:/,
 			/^(end-policy|end-set)$/,
 			/^router static$/,
 			/^ipv4 access-list \S+$/,
@@ -34,6 +35,10 @@ const VENDORS: Vendor[] = [
 			/^access-list \S+ (line \d+ )?(extended|ethertype|webtype|advanced) /,
 			/^access-group \S+ (global|(in|out) interface \S+)/,
 		],
+	},
+	{
+		name: 'Cisco AireOS',
+		signs: [/^config (radius (auth|acct) add|wlan (create|security|enable|interface)|mgmtuser add|sysname|interface (create|address)) \S/],
 	},
 	{
 		name: 'Arista EOS',

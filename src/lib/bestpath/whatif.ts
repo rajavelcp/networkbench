@@ -130,7 +130,7 @@ export function whatIf(all: BgpPath[], s: Settings, targetId: string, prefix: st
 
 	const others = all.filter((p) => p.id !== targetId && !p.invalid);
 	const test = (paths: BgpPath[]) => outcome(paths, s, targetId);
-	const inbound = `inbound policy from ${fromWhom(target)}`;
+	const inbound = target.kind === 'local' ? 'the route-map on the network, redistribute or aggregate-address line of this router' : `inbound policy from ${fromWhom(target)}`;
 	const suggestions: Suggestion[] = [];
 	const add = <T,>(lever: Lever, found: { value: T; allOrders: boolean } | null, make: (v: T) => Omit<Suggestion, 'lever' | 'allOrders'>) => {
 		if (found) suggestions.push({ lever, allOrders: found.allOrders, ...make(found.value) });

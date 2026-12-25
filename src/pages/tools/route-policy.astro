@@ -114,6 +114,10 @@ import Tool from '../../layouts/Tool.astro';
 				is not dropped by the implicit deny at the end, but a deny sequence it reaches still drops it.
 				Cisco does not document how NX-OS evaluates <code>continue</code>, so there it is not modelled.
 			</p>
+			<p>
+				In one sequence, <code>set comm-list delete</code> is carried out before
+				<code>set community</code>, whichever comes first in the configuration.
+			</p>
 			<h3>What it reads</h3>
 			<p>
 				Matches: <code>ip address prefix-list</code>, <code>ipv6 address prefix-list</code>,
@@ -138,7 +142,8 @@ import Tool from '../../layouts/Tool.astro';
 				A decision that depends on any of these is shown as “cannot tell”: a list that is not in the
 				paste; an expanded community list; extended or large communities; a match on an attribute
 				that an earlier sequence changed through <code>continue</code>; <code>exact-match</code> with
-				a list of more than one line; and an IPv4 match on an IPv6 route or the other way round. Cisco
+				a list of more than one line; two <code>set community</code> or prepend lines in one sequence;
+				<code>continue</code> in a deny sequence; a line in the route-map that it cannot read; and an IPv4 match on an IPv6 route or the other way round. Cisco
 				recommends a separate sequence for each address family but does not document what the other
 				family’s match does, so a route-map that mixes them is often clearer split into one for IPv4
 				and one for IPv6.

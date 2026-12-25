@@ -79,8 +79,8 @@ import Tool from '../../layouts/Tool.astro';
 			<p>
 				With <code>maximum-paths</code> (eBGP) or <code>maximum-paths ibgp</code> above 1, paths
 				equal to the best in weight, local preference, AS path, origin, MED and IGP metric are
-				installed too. IOS-XE needs the same neighboring AS and installs the newest candidates
-				first; NX-OS needs the same AS path, or one of the same length with
+				installed too. Both need the same AS path, not only the same length. IOS-XE installs the
+				newest candidates first; NX-OS takes a path of the same length with
 				<code>bestpath as-path multipath-relax</code>.
 			</p>
 			<h2>How could a path win?</h2>

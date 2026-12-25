@@ -602,7 +602,6 @@ const stripConfed = (p: BgpPath) =>
 		.filter((x) => x.type !== 'confed')
 		.map((x) => (x.type === 'set' ? `{${x.asns.join(',')}}` : x.asns.join(' ')))
 		.join(' ');
-const firstAs = (p: BgpPath) => segmentsOf(p)[0]?.asns[0] ?? null;
 
 function multipath(best: BgpPath, valid: BgpPath[], s: Settings): Multipath {
 	const external = (p: BgpPath) => p.kind === 'ebgp' || p.kind === 'confed-ebgp';
@@ -628,14 +627,15 @@ function multipath(best: BgpPath, valid: BgpPath[], s: Settings): Multipath {
 		if (p.weight !== best.weight) reasons.push(differs('weight', String(p.weight), String(best.weight)));
 		const lp = (x: BgpPath) => x.localPref ?? s.defaultLocalPref;
 		if (lp(p) !== lp(best)) reasons.push(differs('local preference', String(lp(p)), String(lp(best))));
-		if (s.platform === 'ios' || s.multipathRelax) {
+		// IOS-XE: the whole AS path, as document 13753 says for releases with eiBGP multipath, which
+		// every IOS-XE has. Before that the same neighboring AS was enough.
+		if (s.platform === 'ios') {
+			if (normalizeAsPath(p.asPath) !== normalizeAsPath(best.asPath)) reasons.push(differs('AS path', `"${p.asPath}"`, `"${best.asPath}"`));
+		} else if (s.multipathRelax) {
 			const [x, y] = [asPathLength(segmentsOf(p)), asPathLength(segmentsOf(best))];
 			if (x !== y) reasons.push(differs('AS path length', String(x), String(y)));
 		} else if (stripConfed(p) !== stripConfed(best)) {
 			reasons.push(differs('AS path', `"${stripConfed(p)}"`, `"${stripConfed(best)}"`));
-		}
-		if (s.platform === 'ios' && firstAs(p) !== firstAs(best)) {
-			reasons.push(differs('neighboring AS', String(firstAs(p) ?? 'none'), String(firstAs(best) ?? 'none')));
 		}
 		if (p.origin !== best.origin) reasons.push(differs('origin', p.origin, best.origin));
 		if (effectiveMed(p, s) !== effectiveMed(best, s)) reasons.push(differs('MED', String(effectiveMed(p, s)), String(effectiveMed(best, s))));

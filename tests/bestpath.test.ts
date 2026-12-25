@@ -305,9 +305,11 @@ describe('multipath', () => {
 		}
 	});
 
-	it('needs the same neighboring AS on IOS-XE and the same AS path on NX-OS, unless relaxed', () => {
+	it('needs the same AS path, unless relaxed on NX-OS', () => {
 		const other = pair({ asPath: '65002 65100' });
-		expect(decide(other, settings('ios', { maximumPaths: 2 })).multipath?.left[0].reason).toBe('neighboring AS 65002, the best path has 65001');
+		expect(decide(other, settings('ios', { maximumPaths: 2 })).multipath?.left[0].reason).toBe('AS path "65002 65100", the best path has "65001 65100"');
+		// The same neighboring AS is not enough: document 13753 asks for the same AS path since eiBGP multipath.
+		expect(decide(pair({ asPath: '65001 65200' }), settings('ios', { maximumPaths: 2 })).multipath?.installed).toEqual(['1']);
 		expect(decide(other, settings('nxos', { maximumPaths: 2 })).multipath?.left[0].reason).toBe('AS path "65002 65100", the best path has "65001 65100"');
 		expect(decide(other, settings('nxos', { maximumPaths: 2, multipathRelax: true })).multipath?.installed).toEqual(['1', '2']);
 	});

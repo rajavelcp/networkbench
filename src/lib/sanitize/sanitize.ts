@@ -12,7 +12,7 @@ import { parseTree } from '../config/tree';
 import { parseAddress } from '../ip';
 import { otherVendor } from '../vendor';
 import { AddressMap, isMask, maskLength } from './addresses';
-import { HSRP_KEY, KEY_WORDS, LAST_RESORT, NO_SECRET, NTP_KEY_ID, SECRET_RULES, SECTION_KEY } from './secrets';
+import { COMMAND_STARTS, HSRP_KEY, KEY_WORDS, LABELLED, LAST_RESORT, NO_SECRET, NTP_KEY_ID, SECRET_RULES, SECTION_KEY } from './secrets';
 import { VOCABULARY } from './vocabulary';
 
 export const REMOVED = '<removed>';
@@ -115,11 +115,13 @@ const NAME_RULES: [RegExp, string][] = [
 	[/^name\s+(?<n>\S+)$/di, 'NAME'],
 	[/^standby\s+(?:\d+\s+)?name\s+(?<n>\S+)/di, 'NAME'],
 ];
+// "name X" in any other command, tried last, as a rule for the command gives a better replacement.
+const ANY_NAME = /\sname\s+(?!vrf\b)(?=\S*\w)(?<n>\S+)/di;
 
 // Free text to the end of the line.
-const DESCRIPTION = /^(?:(?:\d+\s+|sequence\s+\d+\s+|(?:ip\s+|ipv6\s+)?(?:access-list|prefix-list)\s+\S+\s+(?:seq\s+\d+\s+)?)?(?:remark|description)|neighbor\s+\S+\s+description)\s+(?<s>\S.*)$/di;
+const DESCRIPTION = /^(?:(?:\d+\s+|seq(?:uence)?\s+\d+\s+|(?:ip\s+|ipv6\s+)?(?:access-list|prefix-list)\s+\S+\s+(?:seq\s+\d+\s+)?)?(?:remark|description)|(?:[\w./:%-]+\s+){1,6}description|action\s+\S+\s+(?:syslog\s+(?:.*\s)?msg|puts(?:\s+nonewline)?|mail\s.*?\s(?:subject|body)))\s+(?<s>\S.*)$/di;
 // Text about the owner, also phone numbers and coordinates, hidden even when descriptions are kept.
-const OWNER = /^(?:snmp-server\s+(?:contact|location|chassis-id)|contact|location|(?:street-?address|email-contact|phone-contact|phone-number|contact-(?:name|email-addr)|contact-email-addr|customer-id|contract-id|site-id|sender\s+from|subject-name|fqdn|email|distribution-list|(?:sp-)?organization-name|dialer\s+string|isdn\s+(?:spid\d|answer\d|calling-number)|destination-pattern|answer-address|incoming\s+called-number|number(?=\s+\+?\d{3})|latitude|longitude|altitude)|name(?=\s+\S+\s+\S))\s+(?<s>\S.*)$/di;
+const OWNER = /^(?:snmp-server\s+(?:contact|location|chassis-id)|contact|location|(?:street-?address|email-contact|phone-contact|phone-number|contact-(?:name|email-addr)|contact-email-addr|customer-id|contract-id|site-id|sender\s+from|subject-name|fqdn|email|distribution-list|(?:sp-)?organization-name|dialer\s+string|isdn\s+(?:spid\d|answer\d|calling-number)|destination-pattern|answer-address|incoming\s+called-number|number(?=\s+\+?\d{3})|latitude|longitude|altitude|building|city|county|landmark|room|neighborhood|additional-location-information|post(?:al)?-code|org-?id|organization-id|e164|clid\s+network-number|call-forward\s+\S+|speed-dial\s+\d+|voicemail|dialer-string|dialer\s+(?:called|caller)|dialer\s+map\s.*(?=\s\+?\d{3,}$)|isdn\s+caller|x25\s+(?:address|map\s+\S+\s+\S+)|connection\s+(?:plar|tie-line|trunk)(?:\s+opx)?|station-id\s+(?:name|number)|pilot|num-exp|rule\s+\d+(?=\s+\/)|menu\s+\S+\s+text\s+\S+)|name(?=\s+\S+\s+\S))\s+(?<s>\S.*)$/di;
 
 // --- Words
 
@@ -128,11 +130,20 @@ const INTERFACE =
 const ENCAPSULATION = /^dot1q$/i;
 // Numbers, versions, times, ranges: 10,20-30, 1/0/1, /24, 17.9, 10.4(3), 00:05:00, 100m, -80.
 const NUMBER = /^[-+/]?\d[\d.,/:()%-]*[kmgsx]?$/i;
-const HEX = /^0x[0-9a-f]{1,8}$/i;
+// Eight digits may be an address, 0xc0a80101, unless they are a mask.
+const HEX = /^0x(?:[0-9a-f]{1,6}|f+0*|0+f*)$/i;
 // An AS-path expression: digits and operators.
 const EXPRESSION = /^[\^$_.*+?()[\]\d|\\-]+$/;
 const PUNCTUATION = /^[^\p{L}\p{N}]+$/u;
-const MAC = /^(?:[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})$/i;
+const MAC = /^(?:[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})$/i;
+// A MAC address of digits only, where the command says that it is one.
+const PLAIN_MAC = /^\d{12}$/;
+// The name of a Fibre Channel port or node, which holds a MAC address.
+const WWN = /^[0-9a-f]{2}(?::[0-9a-f]{2}){7}$/i;
+// A phone number, written as one.
+const PHONE = /^(?:\+\d{7,15}|\+?\d{1,4}(?:-\d{2,8}){2,4})$/;
+// An address with the interface it is behind: fe80::1%Vlan10
+const ZONED = /^([0-9a-f:.]+)%([A-Za-z][\w./-]*)$/i;
 const NET = /^(\d\d(?:\.[0-9a-f]{4}){0,6})\.([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\.00$/i;
 // A DHCP client identifier or another long identifier, which often holds a MAC address.
 const DOTTED_HEX = /^[0-9a-f]{2,4}(?:\.[0-9a-f]{4}){2,}(?:\.[0-9a-f]{1,4})?$/i;
@@ -164,10 +175,10 @@ const AS_POSITION = /\b(?:bgp|remote-as|local-as|confederation\s+identifier|rmt-
 const AS_LISTS = /\b(?:confederation\s+peers|alternate-as|bgp\s.*\bregexp|(?:prepend|replace)(?!\s+last-as)|as-path\s+access-list\s+\S+(?:\s+seq\s+\d+)?\s+(?:permit|deny))\s+(\S.*)$/di;
 // Communities as a regular expression: 3356:.*, _(174|3356):[0-9]+_
 const COMMUNITY_EXPRESSION = /^[\^$_.*+?()[\]\d|\\:"-]*\d[\^$_.*+?()[\]\d|\\-]*:[\^$_.*+?()[\]\d|\\:"-]*$/;
-const COMMUNITY_LINE = /\b(?:\S*community\S*|route-target|rd|rt|soo|vpls-id|comm-list)\b/i;
-const PROMPT = /^([A-Za-z][\w.-]*)((?:\([\w-]+\))?[#>]\s*)(.*)$/;
-// What a comparison of two configurations puts in front of a line.
-const DIFF_SIGN = /^[-+]\s*(?=[a-z])/i;
+const COMMUNITY_LINE = /^(?!.*\bsnmp).*\b(?:\S*community\S*|route-target|rd|rt|soo|vpls-id|comm-list)\b/i;
+const PROMPT = /^((?=[\w.-]*[A-Za-z])\w[\w.-]*|(?=\())((?:\/[A-Za-z]\w*)?(?:\([\w-]+\))?[#>]\s*)(.*)$/;
+// What a comparison of two configurations, an email or a list puts in front of a line.
+const DIFF_SIGN = /^(?:[-+]\s*|>\s*|[<|*•]\s+)+(?=[a-z!#])/i;
 const PREFIX_WORDS = /^(?:(?:no|default|do)\s+(?=\S))+/i;
 
 // What stands before the command on a line: a prompt or the sign of a comparison, and then "no",
@@ -187,7 +198,17 @@ const readable = (source: string) =>
 		.replace(/ ?<?-- ?More ?--(?:\([^)\n]*\))?>?(?:[ \x08\r]*[\x08\r](?!\n)| {0,9})/gi, '')
 		.replace(/[\x00\x08\x1b]|\p{Cf}/gu, '')
 		.replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g, ' ')
-		.replace(/\r\n?/g, '\n');
+		.replace(/\r\n?/g, '\n')
+		.normalize('NFC');
+
+// "key x" at the end of a command no rule knows, and the commands where x is no secret.
+const LAST_KEY = /\skey\s+(?!chain\b|\d{1,3}$)(?<s>\S.*)$/di;
+const KEY_COMMANDS = /^(?:crypto|ssh|key|show|clear|debug|match|collect|flow|feature|s?ntp|mka|cts|aaa|ip\s+ssh)\b/i;
+
+// How many double quotes stand between two places of a line.
+const quotesIn = (tokens: Token[], from: number, to: number) => tokens.reduce((n, t) => n + [...t.text].filter((c, i) => c === '"' && t.at + i >= from && t.at + i < to).length, 0);
+// An identifier in hexadecimal, which may hold an address: "client-identifier 0100.1122", "option 43 hex 0104".
+const isIdentifier = (tokens: Token[], i: number) => /^client-id(?:entifier)?$/i.test(tokens[i - 1]?.text) || (/^hex$/i.test(tokens[i - 1]?.text) && tokens.slice(0, i).some((t) => /^(?:option|client-id|relay-information)$/i.test(t.text)));
 
 interface Token {
 	text: string;
@@ -200,7 +221,8 @@ interface Token {
 
 const tokensOf = (line: string): Token[] => [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], at: m.index }));
 
-const EDGES = /^([("'[{]*)(.*?)([)"'\]},;]*)$/;
+// The quotes and brackets around a word, also those of a label: "key":
+const EDGES = /^([("'[{]*)(.*?)([)"'\]},;]*|["']:)$/;
 
 export class Sanitizer {
 	private addresses: AddressMap;
@@ -255,19 +277,27 @@ export class Sanitizer {
 				if (found) addName(i, bare(found), prefix);
 			}
 		});
-		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l) => l.replace(DIFF_SIGN, (sign) => sign.slice(1))).join('\n')))) if (!parseAddress(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l) => l.replace(DIFF_SIGN, (sign) => sign.replace(/\S/g, ''))).join('\n')))) if (!parseAddress(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+		raw.forEach((line, i) => {
+			const found = ANY_NAME.exec(beforeCommand(line.trim()).command)?.groups?.n;
+			if (found && !INTERFACE.test(bare(found))) addName(i, bare(found), 'NAME');
+		});
 
 		// The addresses of the paste, their first three numbers, and the prefix length each network is
 		// written with somewhere, for the lines that leave it out.
 		const found = new Set<string>();
 		const starts = new Set<string>();
+		const starts2 = new Set<string>();
 		const networks = new Map<string, number>();
 		for (const line of raw)
 			for (const m of line.matchAll(ADDRESS)) {
 				if (isMask(m[0])) continue;
 				const address = m[0].split('/')[0];
 				found.add(address);
-				if (!address.includes(':')) starts.add(address.slice(0, address.lastIndexOf('.')));
+				if (!address.includes(':')) {
+					starts.add(address.slice(0, address.lastIndexOf('.')));
+					starts2.add(address.split('.', 2).join('.'));
+				}
 				const length = m[1] !== undefined ? Number(m[1]) : lengthAfter(line.slice(m.index + m[0].length).trim().split(/\s+/));
 				if (length) networks.set(address, Math.max(length, networks.get(address) ?? 0));
 			}
@@ -276,6 +306,59 @@ export class Sanitizer {
 			if (short4) checks.push({ kind: 'block', lines: [], message: 'There are addresses from so many public blocks that public prefixes shorter than /16 may no longer cover the addresses they covered.' });
 			const wide = raw.flatMap((line, i) => ([...line.matchAll(ADDRESS)].some((m) => m[0].includes(':') && this.addresses.losesCover(m[0].split('/')[0], Number(m[1] ?? 128), short6)) ? [i + 1] : []));
 			if (wide.length) checks.push({ kind: 'block', lines: wide, message: `A public IPv6 prefix shorter than /${short6 ? 32 : 28} may no longer cover the addresses it covered.` });
+		}
+
+		// The lines with a prefix that no longer covers the addresses it covered.
+		const uncovered = (covered: Set<number>) => {
+			const uses = raw.flatMap((line, i) =>
+				[...line.matchAll(ADDRESS)].flatMap((m) => {
+					const text = m[0].split('/')[0];
+					const parsed = parseAddress(text);
+					const length = m[1] !== undefined ? Number(m[1]) : lengthAfter(line.slice(m.index + m[0].length).trim().split(/\s+/));
+					// 192.0.0.0 looks like a mask, and is left as it is, but with a length behind it is a network.
+					const mask = isMask(text);
+					if (!parsed || (mask && !length)) return [];
+					const to = mask ? parsed.value : parseAddress(this.addresses.map(text, length ?? networks.get(text)))!.value;
+					const zeros = /(?:\.0)*$/.exec(text)![0].length / 2;
+					// A network larger than the part of an address that is replaced is no point inside another.
+					const point = parsed.family === 4 ? (length ?? networks.get(text) ?? (zeros > 1 ? 32 - 8 * zeros : 32)) >= 24 : (length ?? networks.get(text) ?? 128) >= 64;
+					return [{ line: i + 1, family: parsed.family, length, value: parsed.value, to, point }];
+				}),
+			);
+			const lines = new Set<number>();
+			for (const family of [4, 6] as const) {
+				const own = new Map(uses.filter((u) => u.family === family && u.point).map((u) => [`${u.value} ${u.to}`, u]));
+				// Each address gets a number. The addresses in a block are next to each other in a sorted list, so
+				// the block holds the same ones when their numbers add up to the same, before and after.
+				const points = [...own.values()].map((u) => ({ ...u, id: 1 + Math.floor(Math.random() * 2 ** 32) }));
+				const sorted = (key: 'value' | 'to') => {
+					const list = [...points].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0));
+					const sums = [0];
+					for (const { id } of list) sums.push(sums.at(-1)! + id);
+					const sumBelow = (value: bigint) => {
+						let [low, high] = [0, list.length];
+						while (low < high) {
+							const middle = (low + high) >> 1;
+							if (list[middle][key] < value) low = middle + 1;
+							else high = middle;
+						}
+						return sums[low];
+					};
+					return (address: bigint, rest: bigint) => sumBelow(((address >> rest) + 1n) << rest) - sumBelow((address >> rest) << rest);
+				};
+				const [before, after] = [sorted('value'), sorted('to')];
+				const bits = family === 4 ? 32 : 128;
+				for (const { line, length, value, to } of uses.filter((u) => u.family === family)) {
+					if (!length || length >= bits || covered.has(line)) continue;
+					const rest = BigInt(bits - length);
+					if (before(value, rest) !== after(to, rest)) lines.add(line);
+				}
+			}
+			return [...lines].sort((a, b) => a - b);
+		};
+		if (options.addresses) {
+			const lines = uncovered(new Set(checks.flatMap((c) => c.lines)));
+			if (lines.length) checks.push({ kind: 'block', lines, message: 'This prefix does not cover the same addresses of the paste as before.' });
 		}
 
 		// AS numbers: a public one names its owner. Each gets one from the ranges for documentation.
@@ -307,7 +390,17 @@ export class Sanitizer {
 			if (/^(0*f*|f*0*)$/.test(digits) || /^(01005e|0180c2|01000c|3333|00000c07ac|00000c9ff|00005e000|0+$)/.test(digits)) return value;
 			if (!macs.has(digits)) macs.set(digits, `0200${(macs.size + 1).toString(16).padStart(8, '0')}`);
 			const out = macs.get(digits)!;
-			return value.includes('.') ? out.replace(/(.{4})(?=.)/g, '$1.') : out.replace(/(.{2})(?=.)/g, value.includes(':') ? '$1:' : '$1-');
+			const four = /^[^.:-]{4}([.:])/.exec(value);
+			if (four) return out.replace(/(.{4})(?=.)/g, `$1${four[1]}`);
+			return /^\w+$/.test(value) ? out : out.replace(/(.{2})(?=.)/g, value.includes(':') ? '$1:' : '$1-');
+		};
+
+		const wwns = new Map<string, string>();
+		const wwn = (value: string) => {
+			const key = value.toLowerCase();
+			if (/^(?:00:)+00$/.test(key)) return value;
+			if (!wwns.has(key)) wwns.set(key, `${key.slice(0, 6)}02:00:00:${(wwns.size + 1).toString(16).padStart(6, '0').replace(/(.{2})(?=.)/g, '$1:')}`);
+			return wwns.get(key)!;
 		};
 
 		const unknown = new Map<string, { alias: string; lines: Set<number> }>();
@@ -336,8 +429,17 @@ export class Sanitizer {
 				const address = parts.slice(-4).join('.');
 				return parts.length > 8 && found.has(address) ? [...parts.slice(0, -4), mapAddresses(address, [])].join('.') : word;
 			}
+			// More than four numbers with dots: an address with a port behind it, or an index that ends in one.
+			const numbers = word.split('.');
+			if (numbers.length > 4 && numbers.every((n) => /^\d+$/.test(n)))
+				for (let at = 0; at + 4 <= numbers.length; at++) {
+					const address = numbers.slice(at, at + 4).join('.');
+					if (found.has(address)) return [...numbers.slice(0, at), mapAddresses(address, []), ...numbers.slice(at + 4)].join('.');
+				}
 			const dashed = word.replaceAll('-', '.');
-			if (!word.includes('.') && QUAD.test(dashed) && found.has(dashed)) return mapAddresses(dashed, []).replaceAll('.', '-');
+			if (!word.includes('.') && QUAD.test(dashed) && parseAddress(dashed)) return mapAddresses(dashed, []).replaceAll('.', '-');
+			const two = /^(\W*)(\d{1,3})(\\?\.)(\d{1,3})\3(?!\d)/.exec(word);
+			if (two && starts2.has(`${two[2]}.${two[4]}`)) return two[1] + mapAddresses(`${two[2]}.${two[4]}.0.0`, ['/16']).split('.').slice(0, 2).join(two[3]) + word.slice(two[1].length + two[2].length + two[3].length + two[4].length);
 			return word.replace(/(?<![\d.])\d{1,3}(\\?\.)\d{1,3}\1\d{1,3}(?!\d|\\?\.\d)/g, (whole, dot: string) => {
 				const start = whole.replaceAll('\\', '');
 				return starts.has(start) ? mapAddresses(`${start}.0`, ['/24']).split('.').slice(0, 3).join(dot) : whole;
@@ -370,22 +472,26 @@ export class Sanitizer {
 				secret(scheme[2], line);
 				return put(`${scheme[1]}${REMOVED}`, 'secret');
 			}
+			if (PHONE.test(word) && word.replace(/\D/g, '').length > 8 && !QUAD.test(word.replaceAll('-', '.'))) return put(REMOVED, 'text');
+			const zoned = ZONED.exec(word);
+			if (zoned && parseAddress(zoned[1]) && INTERFACE.test(zoned[2])) return options.addresses ? put(`${mapAddresses(zoned[1], [])}%${zoned[2]}`, 'address') : undefined;
 			if (LONG_HEX.test(word) || HASH.test(word)) {
 				secret(word, line);
 				return put(REMOVED, 'secret');
 			}
 			if (options.addresses) {
-				if (MAC.test(word)) return put(mac(word), 'address');
+				if (MAC.test(word) || (PLAIN_MAC.test(word) && /\bmac\b/i.test(tokens.slice(Math.max(0, i - 2), i).map((t) => t.text).join(' ')))) return put(mac(word), 'address');
+				if (WWN.test(word)) return put(wwn(word), 'address');
 				const net = NET.exec(word);
 				if (net) return put(`${net[1]}.${system(net[2].toLowerCase())}.00`, 'address');
-			} else if (MAC.test(word) || NET.test(word)) return;
+			} else if (MAC.test(word) || WWN.test(word) || NET.test(word)) return;
 			const mapped = OID.test(word) ? word : mapAddresses(word, tokens.slice(i + 1, i + 3).map((t) => t.text));
 			const rest = OID.test(word) ? '' : word.replaceAll('\\', '').replace(ADDRESS, (whole) => (parseAddress(whole.split('/')[0]) ? ' ' : whole));
 			// Addresses with nothing but numbers around them: a prefix, a range, a port.
 			if (rest.includes(' ') && !/[a-z]/i.test(rest)) {
 				if (!options.addresses || rest === ' ' && isMask(word)) return;
 				if (!word.includes('\\')) return put(mapped, 'address');
-			} else if ((NUMBER.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) || HEX.test(word) || PUNCTUATION.test(word) || EXPRESSION.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) return options.addresses ? put(mapParts(word), 'address') : undefined;
+			} else if (!isIdentifier(tokens, i) && ((NUMBER.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) || HEX.test(word) || PUNCTUATION.test(word) || (EXPRESSION.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)))) return options.addresses ? put(mapParts(word), 'address') : undefined;
 			if (VOCABULARY.has(word) || (i === 0 && VOCABULARY.has(word.toLowerCase())) || INTERFACE.test(word) || ENCAPSULATION.test(word) || BUILT_IN.test(word) || isImage(word) || (MODEL.test(word) && BEFORE_MODEL.test(tokens[i - 1]?.text))) return;
 			// "10,Vlan20" and other lists of what may stay.
 			if (/^[\w./-]+(,[\w./-]+)+$/.test(word) && word.split(',').every((part) => NUMBER.test(part) || INTERFACE.test(part) || VOCABULARY.has(part))) return;
@@ -410,7 +516,8 @@ export class Sanitizer {
 				last = token;
 			}
 			// The quote that closes a command written in quotes stays.
-			if (first && last!.text.endsWith('"') && !first.text.slice(Math.max(0, from - first.at)).startsWith('"')) first.out += '"';
+			const quotes = quotesIn(tokens, from, to);
+			if (first && quotes % 2 && last!.text.endsWith('"') && !first.text.slice(Math.max(0, from - first.at)).startsWith('"')) first.out += '"';
 			return !!first;
 		};
 
@@ -446,9 +553,24 @@ export class Sanitizer {
 				continue;
 			}
 
+			const { device, head, command, lead } = beforeCommand(trimmed);
+			const body = trimmed.slice(head.length);
+			const readTokens = (part: string) => {
+				const tokens = tokensOf(part.slice(head.length)).map((t) => ({ ...t, at: t.at + head.length }));
+				if (head) {
+					const first: Token = { text: head.trimEnd(), at: 0, done: true };
+					if (device && options.names && aliases.has(device)) {
+						Object.assign(first, { out: aliases.get(device)! + first.text.slice(device.length), change: 'name' });
+						counts.names++;
+					}
+					tokens.unshift(first);
+				}
+				return tokens;
+			};
+
 			// Blocks: a banner, a certificate, a public key.
-			const banner = /^(banner\s+(?!\^C)\S+\s+|banner\s+(?=\^C)|aaa\s+authentication\s+(?:banner|fail-message)\s+|(?:vacant|refuse|busy)-message\s+|menu\s+\S+\s+title\s+)(\^C|\S)(.*)$/i.exec(trimmed);
-			if (banner) {
+			const banner = /^((?:(?:no|default|do)\s+)?(?:banner\s+(?!\^C)\S+\s+|banner\s+(?=\^C)|aaa\s+authentication\s+(?:banner|fail-message)\s+|(?:vacant|refuse|busy)-message\s+|menu\s+\S+\s+(?:title|prompt)\s+|(?:.*\s)?(?:login-string|auth-proxy-banner\s+(?:http|ftp|telnet))\s+|(?!.*character\b).*\s(?=(?:\^C|\x03))))(\^C|\S)(.*)$/i.exec(body);
+			if (banner && !DESCRIPTION.test(command)) {
 				const [, start, mark, rest] = banner;
 				let last = i;
 				if (!rest.includes(mark)) {
@@ -459,7 +581,10 @@ export class Sanitizer {
 					}
 				}
 				counts.texts++;
-				out.push({ line: i + 1, pieces: [[`${indent}${start}${mark}`], [REMOVED, 'text'], [mark]] });
+				const tokens = readTokens(head + start);
+				tokens.forEach((t, n) => t.done || readWord(t, n, tokens, i, false));
+				write(i, indent, head + start, tokens);
+				out.at(-1)!.pieces.push([`${/\s*$/.exec(start)![0]}${mark}`], [REMOVED, 'text'], [mark]);
 				i = last;
 				continue;
 			}
@@ -471,34 +596,45 @@ export class Sanitizer {
 				if (last >= 0) i = last;
 				continue;
 			}
-			if (/^[!#]/.test(trimmed)) {
+			if (/^[!#]/.test(body)) {
 				counts.texts++;
-				out.push({ line: i + 1, pieces: [[`${indent}${trimmed[0]} `], [REMOVED, 'text']] });
+				if (/^[!#\s]+$/.test(body)) out.push({ line: i + 1, pieces: [[rawLine]] });
+				else {
+					const tokens = readTokens(head);
+					write(i, indent, head, tokens);
+					out.at(-1)!.pieces.push([`${/\s*$/.exec(head)![0]}${body[0]} `], [REMOVED, 'text']);
+				}
 				continue;
 			}
 
-			if (HEX_LINE.test(trimmed)) {
+			// The last line of a certificate can be short. A line that starts with digits is no command either:
+			// a terminal broke the secret in the line above it.
+			const above = out.at(-1);
+			const hexRest = /^[0-9a-f]{2,8}(?:\s+[0-9a-f]{2,8})?$/i.test(trimmed) && i > 0 && HEX_LINE.test(raw[i - 1].trim());
+			const broken = !indent && /^(?=\w*\d)[0-9a-f]{5,}(?:\s|$)/i.test(trimmed) && above?.line === i && above.pieces.at(-1)?.[1] === 'secret';
+			if (broken) {
+				const [first] = trimmed.split(/\s/);
+				secret(first, i);
+				const tokens = tokensOf(trimmed);
+				Object.assign(tokens[0], { out: REMOVED, change: 'secret', done: true });
+				tokens.forEach((t, n) => t.done || readWord(t, n, tokens, i, false));
+				write(i, indent, trimmed, tokens);
+				checks.push({ kind: 'secret', lines: [i + 1], message: 'This line starts with digits and follows a secret, so it was taken for the rest of that secret and removed.' });
+				continue;
+			}
+			if (HEX_LINE.test(trimmed) || hexRest) {
 				counts.secrets++;
 				whole(i, indent + REMOVED, 'secret');
 				continue;
 			}
 
-			const { device, head, command, lead } = beforeCommand(trimmed);
-			const tokens = tokensOf(trimmed.slice(head.length)).map((t) => ({ ...t, at: t.at + head.length }));
-			if (head) {
-				const first: Token = { text: head.trimEnd(), at: 0, done: true };
-				if (device && options.names && aliases.has(device)) {
-					Object.assign(first, { out: aliases.get(device)! + first.text.slice(device.length), change: 'name' });
-					counts.names++;
-				}
-				tokens.unshift(first);
-			}
+			const tokens = readTokens(trimmed);
 
 			// Lines of hexadecimal or of a key, until "quit" or "exit".
 			if (/^(?:certificate\s|key-string$)/i.test(command)) {
 				const last = raw.findIndex((l, n) => n > i && /^\s*(?:quit|exit)\s*$/i.test(l));
 				const next = raw.findIndex((l, n) => n > i && /^\S/.test(l) && !/^(?:[0-9A-F\s]+|\S+)$/i.test(l));
-				tokens.forEach((t, n) => readWord(t, n, tokens, i, false));
+				tokens.forEach((t, n) => t.done || readWord(t, n, tokens, i, false));
 				write(i, indent, trimmed, tokens);
 				if (last > i && (next < 0 || last <= next) && raw.slice(i + 1, last).every((l) => /^\s*(?:\S+|[0-9A-F\s]*)\s*$/i.test(l))) {
 					counts.secrets++;
@@ -514,11 +650,12 @@ export class Sanitizer {
 			if (/^hsrp\s+\d/i.test(command)) inHsrp = true;
 			else if (/^(?:interface|router|vrf|vlan|line)\b/i.test(command)) inHsrp = false;
 
-			const mark = (pattern: RegExp, change: Change) => {
-				const range = pattern.exec(command)?.indices?.groups?.s;
+			// `from` is where in the command to start, for a command inside another line.
+			const mark = (pattern: RegExp, change: Change, from = 0) => {
+				const range = pattern.exec(command.slice(from))?.indices?.groups?.s;
 				if (!range) return false;
-				const value = command.slice(range[0], range[1]);
-				if (!hide(tokens, range[0] + lead.length, range[1] + lead.length, change)) return false;
+				const value = command.slice(from + range[0], from + range[1]);
+				if (!hide(tokens, from + range[0] + lead.length, from + range[1] + lead.length, change)) return false;
 				if (value === REMOVED) return true;
 				if (change === 'secret') secret(value, i);
 				else counts.texts++;
@@ -535,7 +672,20 @@ export class Sanitizer {
 				for (const pattern of SECRET_RULES) known = mark(pattern, 'secret') || known;
 				if (/^key\s/i.test(command) && !/^key\s+(chain|config-key)\s/i.test(command) && !(inKeyChain && /^key\s+[0-9a-f]{1,10}$/i.test(command))) known = mark(SECTION_KEY, 'secret') || known;
 				if (inHsrp) known = mark(HSRP_KEY, 'secret') || known;
-				if (!known && mark(LAST_RESORT, 'secret')) checks.push({ kind: 'secret', lines: [i + 1], message: 'No rule knows this command. It has a word such as “password”, so everything after that word was removed.' });
+				if (!known && mark(LAST_RESORT, 'secret')) {
+					known = true;
+					checks.push({ kind: 'secret', lines: [i + 1], message: 'No rule knows this command. It has a word such as “password”, so everything after that word was removed.' });
+				}
+				let inside = false;
+				for (const { index } of command.matchAll(COMMAND_STARTS)) {
+					// Once a rule has read the line, only another command behind a mark counts: "a ; b".
+					if (!index || (known && !/["'`|;]\s*$/.test(command.slice(0, index)))) continue;
+					const from = index + (PREFIX_WORDS.exec(command.slice(index))?.[0].length ?? 0);
+					for (const pattern of SECRET_RULES) inside = mark(pattern, 'secret', from) || inside;
+				}
+				if (inside) checks.push({ kind: 'secret', lines: [i + 1], message: 'A command inside this line holds a secret, so that was removed.' });
+				if (!known && !inside && LABELLED.map((pattern) => mark(pattern, 'secret')).some(Boolean)) checks.push({ kind: 'secret', lines: [i + 1], message: 'What follows a label such as “key:” or “community:” may be a secret, so it was removed.' });
+				if (!known && !inside && !KEY_COMMANDS.test(command) && mark(LAST_KEY, 'secret')) checks.push({ kind: 'secret', lines: [i + 1], message: 'No rule knows this command. The word after “key” may be a secret, so it was removed.' });
 			}
 
 			// The old way to write a community: the AS number in the upper 16 bits of one number.
@@ -558,6 +708,15 @@ export class Sanitizer {
 					token.done = true;
 				};
 				for (const position of command.matchAll(AS_POSITION)) replaceAt(position.indices![1]![0], position[1]);
+				// An address written as one number.
+				const decimal = /^(?:bgp\s+cluster-id|cluster-id|area|network\s.*\sarea|(?:ip\s+|ipv6\s+)?ospf\s.*\sarea)\s+(\d{8,10})\b/di.exec(command);
+				const decimalToken = decimal && tokens.find((t) => !t.done && t.at === decimal.indices![1]![0] + lead.length);
+				if (decimalToken && Number(decimal[1]) < 2 ** 32) {
+					const value = Number(decimal[1]);
+					const to = this.addresses.map([24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join('.'));
+					Object.assign(decimalToken, { out: String(parseAddress(to)!.value), change: 'address', done: true });
+					counts.addresses++;
+				}
 				const list = AS_LISTS.exec(command);
 				const community = COMMUNITY_LINE.test(command);
 				for (const token of tokens) {
@@ -594,6 +753,11 @@ export class Sanitizer {
 
 		for (const [word, { alias, lines }] of unknown) checks.push({ kind: 'word', lines: [...lines].map((l) => l + 1), word, alias, message: '' });
 		for (const [word, lines] of kept) checks.push({ kind: 'kept', lines: [...lines].map((l) => l + 1), word, message: '' });
+		// A public AS number that also stands where no rule reads it as one.
+		for (const as of knownAs) {
+			const lines = /^\d{1,3}$/.test(as) ? [] : out.filter((row) => row.pieces.some(([text, change]) => !change && text.split(/[^\d.]+/).includes(as))).map((row) => row.line);
+			if (lines.length) checks.push({ kind: 'left', lines, word: as, message: 'is an AS number that was replaced on another line. Here it looks like an ordinary number, so it was left.' });
+		}
 		counts.names = options.names ? new Set([...aliases.keys()]).size : 0;
 		return { lines: out, counts, checks };
 	}
@@ -642,7 +806,7 @@ export class Sanitizer {
 				});
 			}
 		};
-		swap(options.hide.map((w) => w.trim()).filter((w) => w.length > 1), 'gi', false, () => 'hidden', 'name');
+		swap(options.hide.map((w) => w.trim().normalize('NFC')).filter((w) => w.length > 1), 'gi', false, () => 'hidden', 'name');
 		const strong = [...secrets.keys()].filter((s) => s.length > 3 && !plain(s) && s !== REMOVED);
 		const all = `${[...VOCABULARY].join(' ')} ${INTERFACE.source}`;
 		// "inter" is part of "interface": such a secret is only looked for as a word of its own.

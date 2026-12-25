@@ -215,6 +215,87 @@ router1(config)#enable password §
 router1#username bob password 0 §
 hostname §
 username § privilege 15
+snmp-server user u auth sha512 § priv §
+snmp-server mib community-map x engineid §
+snmp-server community encrypted § RO
+netconf-yang cisco-ia snmp-community-string §
+test aaa group radius bob § legacy
+test aaa group tacacs+ bob § new-code
+test aaa group radius server 10.0.0.1 bob §
+test aaa server radius 10.0.0.1 vrf V bob §
+test aaa group radius server 10.0.0.1 auth-port 1812 acct-port 1813 bob § new-code
+ address ipv4 10.0.0.1 key 7 §
+ user u nthash 7 §
+ user u nthash 0 § group g
+ license 0 §
+ license 7 §
+ secret-key §
+license smart register idtoken § force
+bfd authentication Keyed-SHA1 key-id 1 key §
+ bfd authentication Keyed-SHA1 key-id 1 hex-key §
+ ip rsvp authentication key §
+ ip rsvp authentication key 7 §
+ nhrp authentication §
+ vrrp 1 authentication text 7 §
+ standby 1 authentication 7 §
+ encryption key 1 size 40bit §
+ encryption key 1 size 128bit 7 § transmit-key
+ cellular 0 lte profile create 1 internet chap bob §
+   Authorization: Basic §
+ fingerprint §
+crypto pki import T pkcs12 terminal §
+crypto pki import T pkcs12 bootflash:x §
+crypto pki export T pem terminal 3des §
+crypto key export rsa N pem url nvram: 3des §
+crypto key import rsa N pem terminal §
+ frobnicate 10.0.0.1 key §
+enable sec §
+en pass §
+username bob priv 15 sec 0 §
+username bob p 15 pass §
+user bob pass 0 §
+ pass §
+snmp-s com § ro
+snmp-server h 10.0.0.1 §
+tacacs-s k §
+crypto isa key § addr 10.0.0.1
+ key-str 7 §
+ neigh 10.0.0.1 pass §
+ntp auth 1 md5 §
+ stand 1 auth §
+vtp pass §
+"community": "§",
+"key": "§",
+<community>§</community>
+<key>§</key>
+key: §
+Community name: §
+pass: §
+> snmp-server community § RO
+12: snmp-server community § RO
+r1.cfg:snmp-server community § RO
+r1.cfg-12-snmp-server community § RO
+%PARSER-5-CFGLOG_LOGGEDCMD: User:bob  logged command:snmp-server community § RO
+   3    1        bob@vty0      |snmp-server community § RO
+r1/admin# snmp-server community § RO
+(config)# snmp-server community § RO
+snmp-server community x RO ; ntp authentication-key 1 md5 §
+ action 1.0 cli command "snmp-server community § RO"
+ cli snmp-server community § RO
+alias exec x snmp-server community § RO
+ e164 §
+ clid network-number §
+ call-forward busy §
+ speed-dial 1 § label "Bob"
+ voicemail §
+ dialer-string §
+ dialer caller §
+ isdn caller §
+ connection plar §
+ vrrp 1 description §
+ action 1.0 syslog msg "§"
+ building §
+ postal-code §
 snmp-server user § g
 ip domain name §
 ip domain-name §
@@ -242,6 +323,17 @@ describe('a secret in every command form', () => {
 	it('hides it after a prompt, "no", the sign of a comparison or what a terminal adds', () => {
 		const starts = ['r1(config)#no ', 'r1(config)# do ', 'default ', '+', '- ', ' --More--         ', ` --More-- ${'\b'.repeat(9)}        ${'\b'.repeat(8)}`, '--More--\r        \r', '\x1b[K', '\u202a'];
 		for (const start of starts) for (const form of ['snmp-server community § RO', 'enable password §', 'neighbor 10.0.0.1 password 7 §', 'username bob secret §']) expect(clean(start + form.replace('§', 'multicast')), start + form).not.toContain('multicast');
+	});
+
+	it('reads "key" as a number or a list where it is one, in commands that hold no secret', () => {
+		for (const line of ['ip ospf authentication key-chain default', 'crypto key generate rsa modulus 2048', 'crypto pki export default pem terminal', 'authentication pre-share', 'authentication remote pre-share', 'pass', 'pass log', 'ppp authentication chap callin', 'key config-key password-encrypt', 'password strength-check', 'snmp-server enable traps snmp authentication linkdown', 'set community 65000:1 additive', 'aaa authentication enable default group tacacs+ enable'])
+			expect(clean(line)).toBe(line);
+	});
+
+	it('hides the rest of a secret that the terminal broke over two lines, and points at it', () => {
+		const { lines, checks } = new Sanitizer().run(`snmp-server user u network-admin auth md5 0x${'12'.repeat(11)} priv 0x12345678\n90123456789012 localizedkey\ninterface Vlan1`, DEFAULTS);
+		expect(outputText(lines)).toBe('snmp-server user user-1 network-admin auth md5 <removed> priv <removed>\n<removed> localizedkey\ninterface Vlan1');
+		expect(checks.map((c) => [c.kind, c.lines])).toContainEqual(['secret', [2]]);
 	});
 
 	it('hides a password that is also the user name', () => {
@@ -279,6 +371,6 @@ describe('a secret in every command form', () => {
 
 	it('hides it with names, addresses and descriptions kept', () => {
 		const kept = { ...DEFAULTS, names: false, addresses: false, text: false };
-		for (const form of FORMS.filter((f) => !/(^!|^#|description|remark|hostname|username §|user §|domain|contact|location|pattern)/.test(f))) expect(clean(form.replaceAll('§', '48151623'), kept), form).not.toContain('48151623');
+		for (const form of FORMS.filter((f) => !/(^!|^#|description|remark|hostname|username §|user §|domain|contact|location|pattern|msg)/.test(f))) expect(clean(form.replaceAll('§', '48151623'), kept), form).not.toContain('48151623');
 	});
 });

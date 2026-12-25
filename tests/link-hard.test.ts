@@ -229,14 +229,152 @@ describe('BGP', () => {
 	});
 });
 
+// Found by a second search on the same day, which looked at what the first had not: unused VLAN
+// interfaces, the state of a VLAN, members against their port-channel, broken pastes, and OSPF and
+// BGP settings no row was about.
+describe('second search', () => {
+	const V4A = 'no switchport\nip address 192.0.2.1 255.255.255.252';
+	const V4B = 'no switchport\nip address 192.0.2.2 255.255.255.252';
+	const V6 = 'no switchport\nipv6 enable';
+
+	it.each([
+		['is paged', ` ${TRUNK}\n --More--         switchport trunk native vlan 9`, /line 5 .*terminal length 0/],
+		['has a wrapped list', ` switchport trunk allowed vlan 10,20,\n30,40\n ${TRUNK}`, /cut in two/],
+		['has a list wrapped inside a number', ` switchport trunk allowed vlan 10,2\n0\n ${TRUNK}`, /cut in two/],
+		['has short commands', ` ${TRUNK}\n sw trunk native vlan 9`, /short form/],
+		['has a wrapped description', ` description uplink to\ncore\n ${TRUNK}`, /without the spaces/],
+		['has one interface under another', ` ${TRUNK}\n interface GigabitEthernet1/0/2\n  shutdown`, /without the spaces/],
+	])('refuses a paste that %s', (_, lines, message) => {
+		const a = `hostname A\nservice timestamps log datetime\ninterface GigabitEthernet1/0/1\n${lines}`;
+		expect(handle({ a, b: ios2(TRUNK), platformA: 'auto', platformB: 'auto', portA: '', portB: '' })).toMatchObject({ kind: 'error', message: expect.stringMatching(message) });
+	});
+	it('takes the digits of a certificate for what they are', () => {
+		expect(open(run(ios(TRUNK, 'crypto pki certificate chain X\n certificate 01\n  30820330 30820218\n  3082\n  \tquit'), ios2(TRUNK)))).toEqual([]);
+	});
+	it('does not offer a port for a description that names a device like it', () => {
+		const two = (name: string, to: string) => `hostname ${name}\ninterface Gi1/0/1\n description to ${to}\n ${TRUNK}\ninterface Gi1/0/2\n ${TRUNK}`;
+		expect(run(two('CORE1', 'ACC10'), two('ACC1', 'CORE12')).comparison).toBeNull();
+		expect(run(two('CORE1', 'ACC1-Gi1/0/1'), two('ACC1', 'the-CORE1')).a.port).toBe('gigabitethernet1/0/1');
+	});
+
+	it('takes a VLAN interface without an address for unused', () => {
+		const unused = 'interface Vlan1\n no ip address\n shutdown';
+		expect(open(run(ios(TRUNK, unused), ios2(TRUNK, unused)))).toEqual([]);
+		expect(open(run(ios(TRUNK, unused), ios2(TRUNK, 'interface Vlan1\n ip address 192.0.2.2 255.255.255.0')))).toEqual([]);
+		const off = (n: number) => `interface Vlan10\n ip address 192.0.2.${n} 255.255.255.0\n shutdown`;
+		expect(said(run(ios(TRUNK, off(1)), ios2(TRUNK, off(2))), 'State', 'Vlan10')).toBe('warning');
+	});
+	it('takes one anycast gateway address at both ends for meant', () => {
+		const svi = (more: string) => `interface Vlan10\n no shutdown\n ip address 192.0.2.1/24\n${more}`;
+		const any = ' fabric forwarding mode anycast-gateway';
+		const pair = (a: string, b: string) => said(run(nx(NX_TRUNK, svi(a)), nx(NX_TRUNK, svi(b)).replace('N1', 'N2')), 'IPv4 address');
+		expect([pair(any, any), pair(any, '')]).toEqual(['same', 'fault']);
+	});
+	it('sees a VLAN that is not there or is switched off, on an access port and towards a router too', () => {
+		const access = 'switchport mode access\nswitchport access vlan 30';
+		expect(said(run(ios(access, 'vlan 10,20'), ios2(access, 'vlan 30')), 'VLANs created')).toBe('warning');
+		expect(said(run(ios(access, 'vlan 30\n shutdown'), ios2(access, 'vlan 30')), 'VLAN state')).toBe('warning');
+		const trunk = `${TRUNK}\nswitchport trunk allowed vlan 30`;
+		expect(row(run(ios(trunk, 'vlan 30\n state suspend'), ios2(trunk, 'vlan 30')), 'VLAN state')).toMatchObject({ result: 'warning', a: { line: 7 }, b: { text: '' } });
+		expect(said(run(ios(V4A), ios2(access, 'vlan 10,20')), 'VLANs created')).toBe('warning');
+		expect(open(run(ios(access, 'vlan 30'), ios2(access, 'vlan 30\n name USERS')))).toEqual([]);
+	});
+	it('does not ask for every VLAN of a wide range', () => {
+		const wide = `${TRUNK}\nswitchport trunk allowed vlan 2-4094`;
+		expect(open(run(ios(wide, 'vlan 10,20'), ios2(wide, 'vlan 10,20')))).toEqual([]);
+		expect(row(run(ios(wide, 'vlan 10,20'), ios2(wide, 'vlan 10')), 'VLANs created')?.b.text).toBe('no VLAN 20');
+	});
+	it('says what it does not follow: VLAN mapping, service instances', () => {
+		expect(said(run(nx(`${NX_TRUNK}\nswitchport vlan mapping 10 20`), ios(TRUNK)), 'VLAN mapping')).toBe('unknown');
+		const r = run(ios('no ip address\nservice instance 10 ethernet\n encapsulation dot1q 10\n bridge-domain 10'), nx(NX_TRUNK));
+		expect([said(r, 'Service instances'), row(r, 'Untagged VLAN')]).toEqual(['unknown', undefined]);
+	});
+	it('sees ISL at one end, and untagged packets only one end has an address for', () => {
+		expect(said(run(ios(`switchport trunk encapsulation isl\n${TRUNK}`), ios2(`switchport trunk encapsulation dot1q\n${TRUNK}`)), 'Trunk tagging')).toBe('fault');
+		expect(said(run(ios(`switchport trunk encapsulation isl\n${TRUNK}`), ios2(TRUNK)), 'Trunk tagging')).toBe('unknown');
+		const sub = (n: number) => `interface GigabitEthernet1/0/1.10\n encapsulation dot1Q 10\n ip address 198.51.100.${n} 255.255.255.0`;
+		expect(open(run(ios(V4A, sub(1)), ios2('no ip address', sub(2))))).toEqual(['warning: Untagged packets']);
+	});
+
+	it('compares a member with its port-channel, also where a line is missing', () => {
+		const po = (whole: string, member: string, name = 'A') => `hostname ${name}\nfeature lacp\ninterface port-channel1\n switchport\n${indent(whole)}\ninterface Ethernet1/1\n no shutdown\n channel-group 1 mode active\n${indent(member)}`;
+		const good = po(TRUNK, NX_TRUNK, 'B');
+		const member = (whole: string, lines: string) => said(run(po(whole, lines), good, { portA: 'e1/1', portB: 'e1/1' }), 'Member of port-channel1');
+		expect(member(TRUNK, NX_TRUNK)).toBeUndefined();
+		expect(member(TRUNK, `${NX_TRUNK}\nswitchport trunk allowed vlan 5`)).toBe('warning');
+		expect(member(TRUNK, 'switchport\nswitchport trunk allowed vlan 5')).toBe('warning');
+		expect(member(TRUNK, 'no switchport')).toBe('warning');
+		expect(member(`${TRUNK}\nmtu 9216`, NX_TRUNK)).toBe('warning');
+		expect(member(TRUNK, '')).toBe('unknown');
+	});
+	it('counts the members against “min-links”', () => {
+		const po = (least: string, name: string) => `hostname ${name}\ninterface Port-channel1\n ${TRUNK}\n${indent(least)}\ninterface GigabitEthernet1/0/1\n ${TRUNK}\n channel-group 1 mode active`;
+		const whole = { portA: 'po1', portB: 'po1' };
+		expect(said(run(po('port-channel min-links 2', 'A'), po('', 'B'), whole), 'Minimum links')).toBe('warning');
+		expect(said(run(po('port-channel min-links 1', 'A'), po('', 'B'), whole), 'Minimum links')).toBe('same');
+	});
+	it('does not take the MTU of a Nexus switch port for 1500 when a network-qos policy sets one', () => {
+		const jumbo = 'policy-map type network-qos JUMBO\n  class type network-qos class-default\n    mtu 9216\n';
+		const apply = 'system qos\n  service-policy type network-qos JUMBO';
+		expect(said(run(nx(NX_TRUNK, jumbo + apply), ios(TRUNK)), 'Port MTU')).toBe('unknown');
+		expect(said(run(nx(NX_TRUNK, jumbo), ios(TRUNK)), 'Port MTU')).toBe('same');
+		expect(said(run(nx(`${NX_TRUNK}\nmtu 9216`, jumbo + apply), ios(TRUNK)), 'Port MTU')).toBe('warning');
+	});
+	it('lets a later address replace an earlier one', () => {
+		expect(open(run(ios(`no switchport\nip address 192.0.2.2 255.255.255.252\n${V4A}`), ios2(V4B)))).toEqual([]);
+	});
+
+	const OSPF = 'ip ospf 1 area 0';
+	it.each([
+		['Process', 'ip ospf shutdown', 'router ospf 1', 'fault'],
+		['TTL security', 'ip ospf ttl-security hops 1', 'router ospf 1', 'fault'],
+		['TTL security', '', 'router ospf 1\n ttl-security all-interfaces', 'fault'],
+		['TTL security', 'ip ospf ttl-security disable', 'router ospf 1\n ttl-security all-interfaces', undefined],
+		['Hello interval', 'ip ospf dead-interval minimal hello-multiplier 4', 'router ospf 1', 'fault'],
+	])('OSPF, %s: “%s” with “%s”', (setting, port, router, expected) => {
+		expect(said(run(ios(`${V4A}\n${OSPF}\n${port}`, router), ios2(`${V4B}\n${OSPF}\nip ospf dead-interval 1`, 'router ospf 1')), setting)).toBe(expected);
+	});
+	it('takes back an area type, and lets fast Hellos differ in number', () => {
+		const at = (a: string, b: string, more = '') => run(ios(`${V4A}\nip ospf 1 area 5\n${more && `${more} 3`}`, `router ospf 1\n${a}`), ios2(`${V4B}\nip ospf 1 area 5\n${more && `${more} 5`}`, `router ospf 1\n${b}`));
+		expect(said(at(' area 5 stub\n no area 5 stub', ' area 5 stub'), 'Area type')).toBe('fault');
+		expect(open(at('', '', 'ip ospf dead-interval minimal hello-multiplier'))).toEqual([]);
+	});
+	it('compares OSPFv3 instances, and reads the area before the address family', () => {
+		const pair = (a: string, b: string) => run(ios(`${V6}\n${a}`, 'router ospfv3 1'), ios2(`${V6}\n${b}`, 'router ospfv3 1'));
+		expect(said(pair('ospfv3 1 ipv6 area 0 instance 5', 'ospfv3 1 ipv6 area 0'), 'Instance ID')).toBe('fault');
+		expect(said(pair('ospfv3 1 area 1 ipv6', 'ospfv3 1 ipv6 area 0'), 'Area')).toBe('fault');
+		expect(pair('ospfv3 1 area 0 ipv4', 'ospfv3 1 ipv6 area 0').comparison!.unread.a.map((u) => u.text)).toEqual(['ospfv3 1 area 0 ipv4']);
+	});
+
+	const bgp = (a: string, b: string, asB = '65002') => run(ios(V4A, `router bgp 65001\n${indent(a)}`), ios2(V4B, `router bgp ${asB}\n${indent(b)}`));
+	const TO_B = 'neighbor 192.0.2.2 remote-as 65002';
+	const TO_A = 'neighbor 192.0.2.1 remote-as 65001';
+	it('sees one BGP router ID at both ends', () => {
+		const id = 'bgp router-id 192.0.2.9';
+		expect(said(bgp(`${id}\nneighbor 192.0.2.2 remote-as 65001`, `${id}\n${TO_A}`, '65001'), 'Router ID', 'BGP')).toBe('fault');
+		expect(said(bgp(`${id}\n${TO_B}`, `${id}\n${TO_A}`), 'Router ID', 'BGP')).toBe('warning');
+		expect(open(bgp(`${id}\n${TO_B}`, TO_A))).toEqual([]);
+	});
+	it('lets a later neighbor line replace or remove an earlier one', () => {
+		expect(said(bgp(`${TO_B}\nneighbor 192.0.2.2 remote-as 65003`, TO_A), 'AS number of R2')).toBe('fault');
+		expect(said(bgp(`${TO_B}\nno neighbor 192.0.2.2`, TO_A), 'Neighbor')).toBe('fault');
+		const key = 'password SAME';
+		expect(said(bgp(`${TO_B}\nneighbor 192.0.2.2 ${key}\nno neighbor 192.0.2.2 password`, `${TO_A}\nneighbor 192.0.2.1 ${key}`), 'Password')).toBe('fault');
+	});
+	it('says that no address family in common means no session', () => {
+		const only = `${TO_B}\naddress-family ipv4\n no neighbor 192.0.2.2 activate\naddress-family vpnv4\n neighbor 192.0.2.2 activate`;
+		expect(said(bgp(only, TO_A), 'Address family vpnv4')).toBe('fault');
+	});
+});
+
 // Every setting above thrown together at random: swapping the ends must not change an answer.
 describe('random links', () => {
 	let seed = 11;
 	const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
 	const some = (items: string[]) => items.filter(() => !next(4)).join('\n');
-	const L2 = [TRUNK, 'switchport mode access', 'switchport trunk native vlan 10', 'switchport trunk allowed vlan 10,20', 'no switchport trunk allowed vlan', 'channel-group 1 mode active', 'channel-group 1 mode passive', 'spanning-tree portfast trunk', 'spanning-tree bpduguard enable', 'source template T', 'speed nonegotiate', 'fec cl74', 'fec rs-fec', 'shutdown'];
-	const L3 = ['ip address 192.0.2.5 255.255.255.0 secondary', 'ipv6 address FE80::1 link-local', 'ipv6 address autoconfig', 'ip address dhcp', 'ip ospf 1 area 0', 'ip ospf authentication message-digest', 'ip ospf message-digest-key 1 md5 X', 'ip ospf authentication-key Y', 'ip ospf mtu-ignore', 'mtu 9000', 'vrf forwarding V'];
-	const REST = ['vlan dot1q tag native', 'spanning-tree portfast default', 'system mtu 9000', 'system mtu jumbo 9100', 'router ospf 1\n passive-interface default', 'template T\n switchport mode trunk', 'interface Port-channel1\n switchport mode trunk', 'interface Vlan10\n ip address 198.51.100.1 255.255.255.0'];
+	const L2 = [TRUNK, 'switchport mode access', 'switchport trunk native vlan 10', 'switchport trunk allowed vlan 10,20', 'no switchport trunk allowed vlan', 'channel-group 1 mode active', 'channel-group 1 mode passive', 'spanning-tree portfast trunk', 'spanning-tree bpduguard enable', 'source template T', 'speed nonegotiate', 'fec cl74', 'fec rs-fec', 'shutdown', 'switchport vlan mapping 10 20', 'switchport trunk encapsulation isl'];
+	const L3 = ['ip address 192.0.2.5 255.255.255.0 secondary', 'ipv6 address FE80::1 link-local', 'ipv6 address autoconfig', 'ip address dhcp', 'ip ospf 1 area 0', 'ip ospf authentication message-digest', 'ip ospf message-digest-key 1 md5 X', 'ip ospf authentication-key Y', 'ip ospf mtu-ignore', 'mtu 9000', 'vrf forwarding V', 'ip ospf shutdown', 'ip ospf ttl-security', 'ip ospf dead-interval minimal hello-multiplier 3', 'service instance 1 ethernet'];
+	const REST = ['vlan dot1q tag native', 'spanning-tree portfast default', 'system mtu 9000', 'system mtu jumbo 9100', 'router ospf 1\n passive-interface default', 'template T\n switchport mode trunk', 'interface Port-channel1\n switchport mode trunk', 'interface Vlan10\n ip address 198.51.100.1 255.255.255.0', 'interface Vlan1\n no ip address\n shutdown', 'vlan 10\n state suspend', 'vlan 20,30', 'policy-map type network-qos Q\n class type network-qos class-default\n  mtu 9216\nsystem qos\n service-policy type network-qos Q'];
 	const make = (n: number) => {
 		const lines = next(2) ? some(L2) : `no switchport\nip address 192.0.2.${n} 255.255.255.0\n${some(L3)}`;
 		const bgp = next(2) ? '' : `router bgp 65001\n neighbor 192.0.2.${3 - n} remote-as ${65001 + next(2)}\n${indent(some([`neighbor 192.0.2.${3 - n} shutdown message x`, `neighbor 192.0.2.${3 - n} transport connection-mode passive`, `neighbor 192.0.2.${3 - n} ttl-security hops 1`]))}`;

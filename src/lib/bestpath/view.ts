@@ -274,7 +274,9 @@ export function explain(parsed: ParsedOutput, s: Settings, configNotes: string[]
 	const best = d.best;
 	switch (d.status) {
 		case 'decided':
-			headline = { tone: 'ok', text: `Path ${best} is the best path.` };
+			headline = parsed.unreadPaths
+				? { tone: 'warn', text: `Path ${best} is the best of the paths that were read, but ${parsed.unreadPaths} of the output’s paths could not be read or ${parsed.unreadPaths === 1 ? 'is' : 'are'} missing, and could win.` }
+				: { tone: 'ok', text: `Path ${best} is the best path.` };
 			break;
 		case 'depends-on-order':
 			headline = { tone: 'warn', text: `The best path depends on the order the paths arrived in, which the output does not show: ${listed(d.candidates.map(pathName))} could each be best.` };
@@ -302,7 +304,8 @@ export function explain(parsed: ParsedOutput, s: Settings, configNotes: string[]
 	} else if (d.status !== 'decided' && marked.length) messages.push({ tone: '', text: `The router chose ${paths(marked)}.` });
 	else if (parsed.noBest && best) {
 		messages.push({ tone: 'bad', text: 'The router says it has no best path, and the output does not show why. What this tool gives is only what the listed values would decide.' });
-	} else if (!marked.length) messages.push({ tone: '', text: 'The output does not mark a best path.' });
+	} else if (!marked.length && parsed.listedBest !== null) messages.push({ tone: 'warn', text: `The router chose path ${parsed.listedBest}, which was not read.` });
+	else if (!marked.length) messages.push({ tone: '', text: 'The output does not mark a best path.' });
 
 	if (d.usedRouterMarker) {
 		messages.push({

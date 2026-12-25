@@ -9,6 +9,8 @@
 //   sequence, or the next one; if that one does not match, evaluation falls through to the next.
 //   Additive sets (prepend, community additive) build up; others take the last value. A route
 //   permitted on the way is not caught by the implicit deny at the end.
+// - In one sequence "set comm-list delete" comes before "set community", whatever their order
+//   (the command references of both platforms).
 //
 // Where the documentation does not settle a case (a list that does not exist, a match on an
 // attribute an earlier sequence changed, an IPv4 match on an IPv6 route), the answer is null:
@@ -295,13 +297,47 @@ function sequenceMatches(policy: Policy, s: Sequence, route: Route, changed: Set
 
 const U32 = 0xffffffff;
 
-function applySet(policy: Policy, set: SetClause, route: Route, changed: Set<Attribute>, unsure: string[]): SetResult {
+// The attribute a set line is about, also when the line itself is not modelled.
+const TOUCHED: [RegExp, Attribute][] = [
+	[/^set\s+(community|comm-list)\b/i, 'communities'],
+	[/^set\s+as-path\b/i, 'asPath'],
+	[/^set\s+metric(\s|$)/i, 'med'],
+	[/^set\s+local-preference\b/i, 'localPref'],
+	[/^set\s+tag\b/i, 'tag'],
+	[/^set\s+(ip|ipv6)\s+next-hop\b/i, 'nextHop'],
+];
+
+// Lines of one sequence that set the same thing, where it matters whether the second one replaces
+// the first or adds to it.
+const SAME_COMMAND: { name: string; attribute: string; of: (s: SetClause) => boolean; matters: (s: SetClause[]) => boolean }[] = [
+	{ name: 'set community', attribute: 'communities', of: (s) => s.kind === 'community' || s.kind === 'community-none', matters: () => true },
+	{ name: 'set as-path prepend', attribute: 'AS path', of: (s) => s.kind === 'prepend' || s.kind === 'prepend-last-as', matters: () => true },
+	{ name: 'set metric', attribute: 'MED', of: (s) => s.kind === 'metric', matters: (all) => all.some((s) => s.kind === 'metric' && s.op !== '=') },
+];
+
+function applySets(policy: Policy, sets: SetClause[], route: Route, changed: Set<Attribute>, unsure: string[]): SetResult[] {
+	const ordered = [...sets.filter((s) => s.kind === 'comm-list-delete'), ...sets.filter((s) => s.kind !== 'comm-list-delete')];
+	const repeated = SAME_COMMAND.filter((c) => {
+		const same = sets.filter(c.of);
+		return same.length > 1 && c.matters(same);
+	});
+	return ordered.map((set) => {
+		const command = repeated.find((c) => c.of(set));
+		return applySet(policy, set, route, changed, unsure, command && { problem: `The sequence has more than one "${command.name}" line; Cisco does not document whether the second replaces the first or adds to it.`, attribute: command.attribute });
+	});
+}
+
+function applySet(policy: Policy, set: SetClause, route: Route, changed: Set<Attribute>, unsure: string[], repeated?: { problem: string; attribute: string }): SetResult {
 	const result: SetResult = { line: set.line, text: set.text };
+	const touched = TOUCHED.find(([re]) => re.test(set.text))?.[1];
 	const fail = (problem: string, attribute: string) => {
 		result.problem = problem;
+		// A later match on it cannot be told either.
+		if (touched) changed.add(touched);
 		if (!unsure.includes(attribute)) unsure.push(attribute);
 		return result;
 	};
+	if (repeated) return fail(repeated.problem, repeated.attribute);
 	switch (set.kind) {
 		case 'local-preference':
 			result.change = `Local preference ${route.localPref} → ${set.value}`;
@@ -318,6 +354,7 @@ function applySet(policy: Policy, set: SetClause, route: Route, changed: Set<Att
 			changed.add('tag');
 			return result;
 		case 'metric': {
+			if (set.op !== '=' && changed.has('med')) return fail('An earlier sequence set the MED; Cisco does not document whether this line counts from that value or replaces it.', 'MED');
 			const value = set.op === '=' ? set.value : set.op === '+' ? route.med + set.value : route.med - set.value;
 			if (value < 0 || value > U32) return fail(`The MED would go ${value < 0 ? 'below 0' : 'above 4294967295'}; what the router does then is not documented.`, 'MED');
 			result.change = `MED ${route.med} → ${value}`;
@@ -382,12 +419,12 @@ function applySet(policy: Policy, set: SetClause, route: Route, changed: Set<Att
 			if (!value) return fail('peer-address needs the neighbor address, which is not given.', 'next hop');
 			const before = route.nextHop ? formatAddress(route.nextHop.value, route.nextHop.family) : 'none';
 			route.nextHop = value;
-			result.change = `Next hop ${before} → ${formatAddress(value.value, value.family)}`;
+			result.change = `Next hop ${before} → ${formatAddress(value.value, value.family)}${set.kind === 'next-hop-peer' ? ' (inbound; in an outbound route-map it is this router’s own address)' : ''}`;
 			changed.add('nextHop');
 			return result;
 		}
 		case 'unknown':
-			return fail(set.problem, set.text);
+			return fail(set.problem, touched ? ATTRIBUTE_NAME[touched] : set.text);
 	}
 }
 
@@ -415,12 +452,18 @@ export function evaluate(policy: Policy, map: RouteMap, input: Route): Evaluatio
 		unsure: permitted ? unsure : [],
 	});
 
+	if (map.unread.length) return finish(null, null, map.unread[0].reason);
+
 	let i = 0;
 	while (i < map.sequences.length) {
 		const s = map.sequences[i];
 		const t = trace[i];
 		const { result, matches } = sequenceMatches(policy, s, route, changed);
 		t.matches = matches;
+		if (s.unread.length) {
+			t.status = 'cannot tell';
+			return finish(null, null, `Sequence ${s.seq}: ${s.unread[0].reason}`);
+		}
 		if (result === false) {
 			t.status = 'no match';
 			i++;
@@ -433,10 +476,11 @@ export function evaluate(policy: Policy, map: RouteMap, input: Route): Evaluatio
 		t.status = 'matched';
 		if (!s.matches.length) t.note = 'No match lines: matches every route.';
 		if (s.action === 'deny') {
+			if (s.continue) return finish(null, null, `Sequence ${s.seq}: ${s.problems.join(' ')}`);
 			if (s.sets.length) t.note = 'Set lines in a deny sequence do nothing.';
 			return finish(false, s.seq, `Sequence ${s.seq} is a deny${permittedBy !== null ? ', reached by continue' : ''}.`);
 		}
-		t.sets = s.sets.map((set) => applySet(policy, set, route, changed, unsure));
+		t.sets = applySets(policy, s.sets, route, changed, unsure);
 		if (!s.continue) return finish(true, s.seq, `Sequence ${s.seq} permits the route.`);
 		if (s.problems.length) {
 			t.note = s.problems.join(' ');

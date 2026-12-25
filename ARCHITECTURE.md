@@ -622,10 +622,12 @@ NX-OS `system qos` are not modelled.
    - the first matching sequence decides: deny drops the route, permit applies its set lines; a
      route that matches nothing is denied;
    - IOS-XE `continue` applies the set lines and goes on to the named or the next sequence;
-     additive sets (prepend, `community additive`) build up, others take the last value.
+     additive sets (prepend, `community additive`) build up, others take the last value;
+   - within a sequence, `set comm-list delete` comes before `set community`.
 
    Where the documentation does not settle a case (a missing list, a match on an attribute an
-   earlier sequence changed, an IPv4 match on an IPv6 route), the result is "cannot tell", with
+   earlier sequence changed, an IPv4 match on an IPv6 route, a repeated `set community`), or a line
+   of the route-map was not read, the result is "cannot tell", with
    the reason, never a guess.
 4. **Output.** For each route: the deciding sequence, why each match line matched or not
    ("Sequence by sequence"), and the attributes before and after ("Attributes").
@@ -642,6 +644,7 @@ documents and RFCs, with the results they state, through this tool, the best-pat
 analyzer, config remediation, the QoS analyzer, the OSPF explainer and the reference audit. `tests/policy.test.ts` covers reading and evaluation, and pins every try of
 both samples (`?example=simple`, `?example=complex`, from `examples.ts`).
 `tests/policy-analyze.test.ts` runs random cross-checks of every finding against the evaluator.
+`tests/bgp-hard.test.ts` has awkward pastes for this tool and the best-path explainer.
 
 **Not covered.** There is no lab to check against, so the engine follows Cisco's documentation for
 IOS-XE and NX-OS, and the page says so. Dual-stack route-maps are strict: an IPv4 match on an
@@ -671,7 +674,8 @@ make "decides the same way" hard to prove.
    type, next hop and IGP metric, neighbor, router ID, originator and cluster list, validity, and
    the router's best and multipath marks (and on NX-OS its "not best reason"). The formats come
    from Cisco's published samples. A line it does not read is named under the result; AIGP and
-   cost communities make the decision "not modelled". IOS-XE lists the paths newest first, so
+   cost communities, and RPKI states that differ, make the decision "not modelled". A path that
+   could not be read is counted (`unreadPaths`), and the headline says it could win. IOS-XE lists the paths newest first, so
    without deterministic-med that gives the order of arrival (`withArrival`).
 3. **Deciding** (`decide.ts`). Each platform's steps from its own document: weight, local
    preference, locally originated, AS path length, origin, MED (only between paths from the same
@@ -971,7 +975,8 @@ in a lab first.
    uses its port-channel's lines for VLANs and MTU. Whether a port switches or routes comes from its
    own lines; a Nexus port with none is “not known”, as the default differs by model. Interface ranges
    are written out, the lines of an interface template or port profile come before the interface's own,
-   and a later “no” takes a setting back. A paste without indentation is refused.
+   and a later “no” takes a setting back. A paste is refused when lines are lost in it: without
+   indentation, with `--More--`, with a line cut in two, or with short commands.
 4. **Comparing** (`compare.ts`). Port, port-channel mode and members, trunk or access (with what DTP
    makes of a dynamic mode), native, access and allowed VLANs, spanning tree, MTU. Then the routed
    interfaces that meet on the wire: the port itself, subinterfaces by tag, and the VLAN interfaces
@@ -985,14 +990,14 @@ in a lab first.
    never leave the worker: a row says only that they match, differ or cannot be compared, and lines
    listed as not compared have theirs masked.
 
-**How it is tested.** `tests/link-hard.test.ts` holds the wrong answers a bug search found.
+**How it is tested.** `tests/link-hard.test.ts` holds the wrong answers two bug searches found.
 `tests/link.test.ts` pins every finding of both samples, checks every pair of
 channel modes and the trunk modes against the tables in Cisco's guides, breaks each OSPF and BGP
 setting in turn, and compares 1,500 random links from both ends: swapping the two must give the
 same answer.
 
 **Not covered.** Spanning-tree modes and priorities, first-hop redundancy, EIGRP, IS-IS, BFD, UDLD,
-tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addresses.
+tunnels, private VLANs, VLAN mapping, service instances, VXLAN, double VLAN tags and BGP between link-local addresses.
 
 #### Config sanitizer
 
@@ -1015,11 +1020,16 @@ tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addre
    made once for the bits before it, so two addresses share as many leading bits afterwards as before.
    Private addresses stay in their block; public ones move to 240.0.0.0/4 and 3fff::/20. Masks,
    multicast, loopback and documentation addresses stay. Public IPv6 prefixes keep what they hold from
-   /28 on; a shorter one is changed too, and listed as it may not.
+   /28 on; a shorter one is changed too, and listed as it may not. Then the tool compares, for
+   every prefix in the paste, which of its addresses it holds before and after, and lists the lines
+   where that differs.
 4. **Line by line.** What stands before a command (a prompt, `no`, `do`, the `+` or `-` of a
-   comparison, a terminal's `--More--`) is set aside first, as the rules read from its start. Banners, certificates and comments go whole. `SECRET_RULES` (`secrets.ts`) mark
-   the secret in the commands known to hold one, and `LAST_RESORT` removes all that follows a word such
-   as "password" in a command no rule knows. Each word left must then be a command word
+   comparison, the `>` of an email, a terminal's `--More--`) is set aside first, as the rules read from
+   its start. Banners, certificates, comments and any text between `^C` marks go whole. `SECRET_RULES`
+   (`secrets.ts`) mark the secret in the commands known to hold one, also when a word is cut short
+   (`enable sec`), and `LAST_RESORT` removes all that follows a word such as "password" in a command
+   no rule knows. `COMMAND_STARTS` finds a command inside another line (a script, a log message, the
+   output of grep), and the rules read it from there. Each word left must then be a command word
    (`vocabulary.ts`), a number, a mask or an interface name, or it is replaced and listed.
 5. **A second look.** The output is searched once more for every secret and name found, in case one
    stands inside a kept description. One that is also a command word or a number is only listed.
@@ -1027,7 +1037,7 @@ tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addre
    visitor chooses to keep is kept for that paste only.
 
 **How it is tested.** `tests/sanitize-secrets.test.ts` plants six kinds of secret, among them command
-words and plain numbers, in about 210 forms of command, and none may be in the output.
+words and plain numbers, in about 280 forms of command, and none may be in the output.
 `tests/sanitize.test.ts` checks that random addresses share as many leading bits as before, that nothing
 of the owner is left in the samples, and that the reference audit finds the same faults in the output as
 in the configuration.

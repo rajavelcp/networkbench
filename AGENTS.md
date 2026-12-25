@@ -799,6 +799,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   case "not modelled" rather than guess.
 - As with the ACL analyzer, a line that is not understood is never guessed: a sequence using it
   is "not modelled", with the reason.
+- After the bug search of 2026-12-25 (`tests/bgp-hard.test.ts`): a line is never dropped in silence. A
+  route-map line that is not read, or an indented line inside a sequence, makes the answer "cannot
+  tell" (`unread`); `!` does not end a sequence; "no" lines take out what they name. `set comm-list
+  delete` comes before `set community` (both command references). Two `set community` or prepend
+  lines in one sequence, and `continue` in a deny sequence, are "cannot tell".
 - Dual-stack route-maps stay strict: an IPv4 match on an IPv6 route (or the reverse) is "cannot
   tell", because neither platform documents it. The page suggests one route-map per family.
 - `src/lib/policy/examples.ts` holds a simple and a complex sample with routes to try
@@ -829,6 +834,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   "(inaccessible)" marks. A line it does not read is named in `notes`, never skipped silently;
   AIGP and cost communities make the path "not modelled". `settingsFromConfig` reads only the
   `router bgp` section, and leaves a setting with two values (two VRFs) unset with a note.
+  Since 2026-12-25: dampened, history and not synchronized paths are not candidates; paths with
+  different RPKI states are "not modelled" (Cisco compares the state before weight); a path that was
+  not read is counted (`unreadPaths`), and the headline then says it could win.
+- IOS-XE multipath needs the same AS path, not only the same neighboring AS: document 13753 gives the
+  latter for releases before eiBGP multipath (corrected 2026-12-25).
 - Engine: `src/lib/bestpath/decide.ts`, tests in `tests/bestpath.test.ts`. Sources are named at
   the top of the file: Cisco documents 13753 and 16046 for IOS-XE, the Nexus 9000 10.6(x)
   unicast routing guide for NX-OS. Each platform follows its own document; where one is silent
@@ -1268,8 +1278,17 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   own, keys encrypted for their device, a peer group that was not pasted. Since the bug search of
   2026-12-25 also: a Nexus port without `no shutdown` (its guide's default is shut down), and a
   routing process, template, port profile or port-channel interface the paste does not hold.
-- A paste that lost its indentation is refused (`strayLine`), as every setting would read as a default
-  and two such ends would fit.
+- A paste whose lines cannot all be read is refused (`brokenLine`), as the lost settings would read as
+  defaults and two such ends would fit: no indentation, `--More--`, a line cut in two, short commands.
+- A VLAN interface without an address is unused (`interface Vlan1`, `no ip address`, on most
+  Catalysts), so it gives no row, also when it is shut down.
+- A member is compared with its port-channel by what each ends up as, not line by line: a member
+  without the port-channel's lines is suspended too.
+- The MTU of a Nexus switch port without its own `mtu` is "Cannot tell" when a network-qos policy sets
+  one, as some models take it from there. Layer 3 ports always have their own.
+- One BGP router ID at both ends is a mismatch inside an AS and "Check" between two (RFC 6286).
+- OSPF TTL security at one end is a mismatch: the other end sends with TTL 1. Read in a lesson of
+  NetworkLessons, as Cisco's guide could not be opened from the cloud.
 - A line hidden from "Not compared" (`COMPARED` in `compare.ts`) must be one a row is about.
 - The link is offered only when the pastes point at one pair. With a tie, or when the visitor has
   chosen one end, nothing is filled in.
@@ -1301,6 +1320,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   more than its comment said (any `…_INTERFACE_TEMPLATE`, any word that starts like a model or an
   image, `password fallback` without a key chain). A pattern for what may stay lists what Cisco
   writes, whole; and a new rule is tried after a prompt, `no`, `+` and `--More--` too.
+- A second search the same day found what was left because a rule needs its command whole and at the
+  start of the line: cut short (`enable sec`), in a script or a log message, or after a file name. A
+  new rule also goes through `COMMAND_STARTS`: add its first word there when it begins with `^`.
+- The lines whose prefix covers other addresses than before are found by comparing, not by reasoning
+  (`uncovered` in `sanitize.ts`). Keep it when the address map changes.
 - Replacements are random and not kept, so there is no table to turn the output back.
 - Public IPv4 addresses go to 240.0.0.0/4, not to the documentation blocks: three /24s cannot hold a
   network's subnets apart.

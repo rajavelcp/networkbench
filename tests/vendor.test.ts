@@ -18,6 +18,8 @@ const OTHERS: [string, string, number][] = [
 	['Juniper Junos', JUNOS, 1],
 	['Juniper Junos', 'version 21.4R3;\nsystem {\n    host-name r1;\n}\n', 2],
 	['Cisco IOS-XR', 'hostname xr1\ninterface MgmtEth0/RP0/CPU0/0\n ipv4 address 192.0.2.1 255.255.255.0\n', 2],
+	['Cisco IOS-XR', 'RP/0/RP0/CPU0:r1#show run\nhostname r1\n', 1],
+	['Cisco AireOS', 'config sysname wlc\nconfig radius auth add 1 192.0.2.1 1812 ascii x\n', 1],
 	['Cisco IOS-XR', 'route-policy PASS\n  pass\nend-policy\n', 3],
 	['Cisco IOS-XR', 'ipv4 access-list EDGE\n 10 permit tcp any host 192.0.2.10 eq 443\n', 1],
 	['Cisco ASA or FTD', 'hostname fw1\ninterface GigabitEthernet0/0\n nameif outside\n security-level 0\n', 3],

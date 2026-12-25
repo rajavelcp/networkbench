@@ -6,7 +6,7 @@
 import { type Family, formatAddress, parseAddress, parseSubnet } from '../ip';
 import { listed } from '../format';
 import { interfaceName } from '../config/references';
-import type { ConfigLine } from '../config/tree';
+import { type ConfigLine, walk } from '../config/tree';
 import { type Device, type Interface, addressesOf } from './read';
 import { type Cell, type Section, Rows } from './result';
 import { sameSecret } from './secret';
@@ -32,6 +32,8 @@ interface Peer {
 
 interface Bgp {
 	as: string;
+	// The router IDs that a line sets, by VRF.
+	routerIds: Map<string, { id: string; line: number }>;
 	identifier: string | null;
 	members: string[];
 	defaultIpv4: boolean;
@@ -70,6 +72,21 @@ function newPeer(name: string, vrf: string, line: number): Peer | null {
 	return at && { ...at, range: range ? name : null, vrf, line, lines: [], missing: [] };
 }
 
+// The lines of a neighbor that hold once each has been typed: "no" takes one back, and a second
+// remote-as or password replaces the first.
+const ONCE = /^(remote-as|update-source|password|ebgp-multihop|ttl-security|local-as|peer-group|transport connection-mode) \S/i;
+function add(lines: PeerLine[], next: PeerLine) {
+	const command = next.text.toLowerCase();
+	const undone = command.startsWith('no ') ? command.slice(3) : null;
+	const once = ONCE.exec(command)?.[1];
+	for (let n = lines.length - 1; n >= 0; n--) {
+		const earlier = lines[n].text.toLowerCase();
+		if (lines[n].family !== next.family) continue;
+		if (undone === null ? earlier === `no ${command}` || (once && earlier.startsWith(`${once} `)) : earlier === undone || earlier.startsWith(`${undone} `)) lines.splice(n, 1);
+	}
+	lines.push(next);
+}
+
 function readIos(router: ConfigLine, out: Bgp) {
 	// The lines of each neighbor or group, by VRF and name.
 	const named = new Map<string, { vrf: string; name: string; line: number; lines: PeerLine[] }>();
@@ -87,12 +104,15 @@ function readIos(router: ConfigLine, out: Bgp) {
 			if (template) templates.set(template[1], node);
 			const listen = /^bgp listen range (\S+) peer-group (\S+)$/i.exec(t);
 			if (listen) ranges.push({ range: listen[1], group: listen[2], vrf, line: node.line });
-			const m = /^(no )?neighbor (\S+) (.+)$/i.exec(t);
+			const m = /^(no )?neighbor (\S+)(?: (.+))?$/i.exec(t);
 			if (!m) continue;
 			const name = canonical(m[2])?.address ?? m[2];
 			const key = `${vrf} ${name}`;
+			// "no neighbor X", and "no neighbor X remote-as", remove the neighbor.
+			if (m[1] && /^(remote-as\b.*)?$/i.test(m[3] ?? '')) named.delete(key);
+			if (!m[3] || (m[1] && /^remote-as\b/i.test(m[3]))) continue;
 			if (!named.has(key)) named.set(key, { vrf, name, line: node.line, lines: [] });
-			named.get(key)!.lines.push({ text: `${m[1] ? 'no ' : ''}${m[3]}`, line: node.line, family });
+			add(named.get(key)!.lines, { text: `${m[1] ? 'no ' : ''}${m[3]}`, line: node.line, family });
 		}
 	};
 	read(router.children, 'default', '');
@@ -173,7 +193,8 @@ function readNxos(router: ConfigLine, out: Bgp) {
 			// Its own lines before those of its templates.
 			const lines = flat(node.children, peer, new Set());
 			const own = new Set(node.children.map((c) => c.line));
-			peer.lines.push(...lines.filter((l) => own.has(l.line)), ...lines.filter((l) => !own.has(l.line)));
+			for (const l of lines) if (own.has(l.line)) add(peer.lines, l);
+			peer.lines.push(...lines.filter((l) => !own.has(l.line)));
 			out.peers.push(peer);
 		}
 	};
@@ -184,8 +205,14 @@ export function readBgp(d: Device): Bgp | null {
 	const router = d.tree.find((n) => n.lower[0] === 'router' && n.lower[1] === 'bgp' && n.words[2]);
 	if (!router) return null;
 	const top = (pattern: RegExp) => router.children.map((c) => pattern.exec(text(c))).find(Boolean) ?? null;
+	const routerIds: Bgp['routerIds'] = new Map();
+	for (const node of walk(router.children)) {
+		const m = /^(?:bgp )?router-id (\d\S+)$/i.exec(text(node));
+		if (m) routerIds.set(/^(?:vrf|address-family .+ vrf) (\S+)$/i.exec(node.parent === router ? '' : text(node.parent!))?.[1] ?? 'default', { id: m[1], line: node.line });
+	}
 	const out: Bgp = {
 		as: asNumber(router.words[2]),
+		routerIds,
 		identifier: top(/^(?:bgp )?confederation identifier (\S+)$/i)?.[1] ?? null,
 		members: (top(/^(?:bgp )?confederation peers (.+)$/i)?.[1] ?? '').split(' ').filter(Boolean).map(asNumber),
 		defaultIpv4: !top(/^no bgp default ipv4-unicast$/i),
@@ -358,6 +385,11 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 	checkAs(b, pb, rb, a, pa);
 
 	const [ea, eb] = [external(a, pa, ra), external(b, pb, rb)];
+	const [ia, ib] = [a.bgp.routerIds.get(pa.vrf), b.bgp.routerIds.get(pb.vrf)];
+	if (ia && ib) {
+		const [equal, inside] = [ia.id === ib.id, ea === false || eb === false];
+		rows.add('Router ID', { text: ia.id, line: ia.line }, { text: ib.id, line: ib.line }, !equal ? 'same' : inside ? 'fault' : 'warning', equal ? `Both ends have the same BGP router ID, which Cisco’s document gives as a reason for a session to be refused (“BGP identifier wrong”).${inside ? '' : ' RFC 6286 allows it between two AS numbers, so it depends on the software.'}` : '');
+	}
 	const ttl = (p: Peer): Cell => {
 		const line = get(p, /^(ttl-security hops \d+|ebgp-multihop(?: \d+)?|disable-connected-check)$/i);
 		return line ? { text: line.m[1], line: line.line } : { text: 'not set' };
@@ -388,12 +420,14 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 	const bare = [!fa.size && a, !fb.size && b].filter(Boolean) as End[];
 	const needs = bare.filter((e) => e.d.platform === 'nxos');
 	if (!fa.size && !fb.size) rows.add('Address family', { text: 'none' }, { text: 'none' }, partial ? 'unknown' : 'fault', needs.length ? `NX-OS opens a session only when the neighbor has an address family, and ${listed(needs.map((e) => e.d.name))} has none.` : 'No address family is active at either end, so no routes are exchanged.');
+	// Nothing in common, or a Nexus with none: there is no session at all.
+	const apart = fa.size > 0 && fb.size > 0 ? ![...fa.keys()].some((name) => fb.has(name)) : needs.length > 0;
 	for (const name of new Set([...fa.keys(), ...fb.keys()])) {
 		const [x, y] = [fa.get(name), fb.get(name)];
 		// IOS turns IPv4 on for an IPv6 neighbor too, unless told not to; alone, that says nothing.
 		if (!(x && y) && (x ?? y)!.line === undefined && pa.family === 6) continue;
 		const show = (f: { line?: number } | undefined): Cell => (f ? { text: f.line === undefined ? 'active (default)' : 'active', line: f.line } : { text: 'not active' });
-		rows.add(`Address family ${name}`, show(x), show(y), x && y ? 'same' : partial ? 'unknown' : 'warning', x && y ? '' : 'It is active at one end only, so no routes of this family are exchanged.');
+		rows.add(`Address family ${name}`, show(x), show(y), x && y ? 'same' : partial ? 'unknown' : apart ? 'fault' : 'warning', x && y ? '' : needs.length ? `${listed(needs.map((e) => e.d.name))} has no address family for this neighbor, and NX-OS opens a session only with one.` : apart ? 'The two ends have no address family in common, so the session is refused.' : 'It is active at one end only, so no routes of this family are exchanged.');
 	}
 	return { title: rows.title, rows: rows.rows };
 }
@@ -402,7 +436,7 @@ function compareSession(a: End, pa: Peer, b: End, pb: Peer): Section {
 export function compareBgp(da: Device, db: Device, link: { a: Set<Interface>; b: Set<Interface> }): Section[] {
 	const [ba, bb] = [readBgp(da), readBgp(db)];
 	if (!ba && !bb) return [];
-	const none: Bgp = { as: '', identifier: null, members: [], defaultIpv4: true, localAs: new Map(), peers: [], down: false, direct: [] };
+	const none: Bgp = { as: '', routerIds: new Map(), identifier: null, members: [], defaultIpv4: true, localAs: new Map(), peers: [], down: false, direct: [] };
 	const a: End = { d: da, bgp: ba ?? none, has: owned(da) };
 	const b: End = { d: db, bgp: bb ?? none, has: owned(db) };
 	const sections: Section[] = [];

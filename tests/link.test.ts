@@ -349,7 +349,7 @@ describe('BGP', () => {
 		const wrong = run(ios('no switchport\nip address 192.0.2.1 255.255.255.248', 'router bgp 65001\n neighbor 192.0.2.3 remote-as 65002'), nx('no switchport\nip address 192.0.2.2/29'));
 		expect(said(wrong, 'Neighbor')).toBeUndefined();
 		expect(said(run(ios('no switchport\nip address 192.0.2.1 255.255.255.252', 'router bgp 65001\n neighbor 192.0.2.3 remote-as 65002'), nx(B)), 'Neighbor')).toBe('fault');
-		expect(said(pair(NEAR, FAR.replace(/\n.*address-family.*/, '')), 'Address family ipv4')).toBe('warning');
+		expect(said(pair(NEAR, FAR.replace(/\n.*address-family.*/, '')), 'Address family ipv4')).toBe('fault');
 	});
 
 	it('reads peer groups, templates and AS numbers with a dot', () => {

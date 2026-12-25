@@ -135,7 +135,39 @@ describe('addresses', () => {
 		expect(text).toMatch(/version 17\.9\.4$/);
 	});
 
+	it('says which prefixes no longer cover what they covered', () => {
+		const { checks } = run('ip prefix-list P deny 100.0.0.0/8\nip route 100.64.1.0 255.255.255.0 Null0\nip route 10.0.0.0 255.0.0.0 Null0\nrouter eigrp 1\n network 10.0.0.0\ninterface Vlan1\n ip address 10.0.0.1 255.255.255.0');
+		expect(checks.filter((c) => c.kind === 'block')).toEqual([{ kind: 'block', lines: [1], message: expect.stringContaining('cover') }]);
+	});
+
+	it('finds an address with dashes, with a port behind a dot, its first two numbers, or as one number', () => {
+		const { text } = run('ip host x 10.20.30.4\n host 10-20-30-9\n show 10.20.30.4.443\n include 10.20.\nrouter bgp 65000\n bgp cluster-id 169090564');
+		expect(text).not.toMatch(/10[.-]20[.-]|169090564/);
+		const [first, , port, start] = text.split('\n');
+		expect(port).toBe(` show ${first.split(' ').at(-1)}.443`);
+		expect(start).toBe(` include ${first.split(' ').at(-1)!.split('.', 2).join('.')}.`);
+	});
+
+	it('keeps the interface behind an IPv6 address, the NAT64 prefix and the subnet part of a general prefix', () => {
+		const { text } = run('neighbor fe80::1%Vlan10 activate\nip host x 8.8.8.8\nipv6 host y ::ffff:8.8.8.8 64:ff9b::808:808\nipv6 address default ::1:0:0:0:1/64');
+		const [zone, host, mapped, part] = text.split('\n');
+		expect(zone).toBe('neighbor fe80::1%Vlan10 activate');
+		expect(mapped).toContain(`::ffff:${host.split(' ').at(-1)} 64:ff9b::f`);
+		expect(parseAddress(/(\S+)\/64/.exec(part)![1])!.value >> 80n).toBe(0n);
+	});
+
+	it('replaces MAC addresses of digits only and Fibre Channel names, in their own form', () => {
+		expect(run('mac address 001122334455\nmac-address 0011:2233:4455\n pwwn 20:00:00:25:b5:00:00:01').text).toBe('mac address 020000000001\nmac-address 0200:0000:0001\n word-1 20:00:02:00:00:00:00:01');
+	});
+
+	it('takes no time for an AS number, and points at a public one that stands elsewhere', () => {
+		const { text, checks } = run('router bgp 3356\n10:00:00 snmp-server community x RO\nvni 3356');
+		expect(text).toContain('10:00:00 snmp');
+		expect(checks.filter((c) => c.kind === 'left')).toEqual([{ kind: 'left', lines: [3], word: '3356', message: expect.stringContaining('AS number') }]);
+	});
+
 	it('hides DHCP option values that look like a MAC address', () => {
+		expect(run(' option 150 hex 1010.1001').text).not.toContain('1010');
 		expect(run(' option 43 hex 3104.0a0a.0a0a').text).not.toContain('0a0a');
 	});
 
@@ -229,6 +261,20 @@ describe('blocks of text', () => {
 	it('removes banners, whole', () => {
 		expect(run('banner motd ^C\nWelcome to Acme\nsecret access\n^C\nend').text).toBe('banner motd ^C<removed>^C\nend');
 		expect(run('banner login #Acme only#\nend').text).toBe('banner login #<removed>#\nend');
+	});
+
+	it('removes texts between ^C marks in any command, after a prompt too, and a menu’s name', () => {
+		for (const start of ['r1(config)#banner motd ^C', ' banner text ^C', 'ip admission auth-proxy-banner http ^C', ' login-string ^C', 'menu acme-menu title ^C', '+banner motd ^C']) {
+			const { text } = run(`${start}\ncall 5551234 any time\n^C\nend`);
+			expect(text, start).toMatch(/\^C<removed>\^C\nend$/);
+			expect(text, start).not.toMatch(/5551234|acme/);
+		}
+		expect(run(' escape-character ^C\n shutdown').text).toMatch(/shutdown$/);
+	});
+
+	it('removes comments behind the sign of a comparison, and the short last line of a certificate', () => {
+		expect(run('+! call 5551234').text).toBe('+! <removed>');
+		expect(run('  30820330 30820218 A0030201\n  12345678 1234').text).toBe('  <removed>\n  <removed>');
 	});
 
 	it('goes on reading commands when a banner never ends', () => {
