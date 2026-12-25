@@ -623,6 +623,10 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Pushes to `main` on GitHub are built by Cloudflare and deployed to the Worker
   `networkbench` (`wrangler.jsonc`): the static Astro build, plus `/api/dns`, a relay for
   networks that block DNS-over-HTTPS (`worker/`). Other sessions may push too, so fetch first.
+- Cloudflare's build of `main` runs the type check and the tests before it builds
+  (`scripts/prebuild.mjs`, 2026-12-25, Rajavel's yes), as it publishes whatever GitHub's Check
+  says. If one fails, nothing is published and the live site stays as it was. This relies on
+  Cloudflare's build command being `npm run build`.
 - Pushes to other branches are built by Cloudflare as previews with `npx wrangler preview`,
   which fails without the `previews` block in `wrangler.jsonc` (added 2026-12-03); keep it.
 - The GitHub Check workflow type-checks, tests and builds every push.

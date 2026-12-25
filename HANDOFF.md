@@ -10,7 +10,8 @@ brought back on 2026-12-16).
 - To look up the domain's own records from a networkbench.net tab, use the site's relay, as the
   page's CSP allows only `connect-src 'self'`: `fetch('/api/dns?name=networkbench.net&type=MX')`.
 - Before every commit run `npm run check`, `npm test` and `npm run build` (Node.js 22). A push to
-  `main` deploys to the live site; other branches become previews.
+  `main` deploys to the live site once the type check and tests pass in Cloudflare's build; other
+  branches become previews.
 
 ## Done on 2026-12-07 (from the move off rajavel.dev)
 
