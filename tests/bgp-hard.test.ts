@@ -124,7 +124,7 @@ describe('findings', () => {
 });
 
 const s = (platform: 'ios' | 'nxos', over: Partial<Settings> = {}): Settings => ({ ...defaultSettings(platform), ...over });
-const path = (as: string, from: string, rest: string, hop = from) => `  ${as}\n    ${hop} from ${from} (${from.replace('*', '')})\n      Origin IGP, ${rest}\n`;
+const path = (as: string, from: string, rest: string, hop = from) => `  ${as}\n    ${hop} from ${from} (${from.replace(/^\*/, '')})\n      Origin IGP, ${rest}\n`;
 const ios = (best: number, ...paths: string[]) => `BGP routing table entry for 203.0.113.0/24, version 9\nPaths: (${paths.length} available, best #${best}, table default)\n${paths.join('')}`;
 const chosen = (text: string, settings = s('ios')) => {
 	const parsed = parseBgpOutput(text);
