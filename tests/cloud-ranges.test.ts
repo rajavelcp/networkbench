@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type AwsFile, type AzureFile, CLOUDS, type CloudId, describeMatch, findRange, fromAws, fromAzure, fromGoogle, parseList, rangesInside } from '../src/lib/cloud-ranges';
+import { type AwsFile, type AzureFile, CLOUDS, type CloudId, describeMatch, findRange, fromAws, fromAzure, fromGoogle, fromOracle, parseList, rangesInside } from '../src/lib/cloud-ranges';
 import { cidr, parseAddress, parseSubnet, subnetOf } from '../src/lib/ip';
 
 const at = (text: string) => {
@@ -93,6 +93,23 @@ describe('Google Cloud', () => {
 		expect(say('198.51.100.9')).toBe('Google Cloud, europe-west1');
 		expect(say('203.0.113.9')).toBe('Google Cloud, global');
 		expect(say('2001:db8:8000::1')).toBe('Google Cloud, africa-south1');
+	});
+});
+
+describe('Oracle Cloud', () => {
+	const cidrs = [
+		{ cidr: '192.0.2.0/25', tags: ['OCI'] },
+		{ cidr: '192.0.2.128/26', tags: ['OSN'] },
+		{ cidr: '192.0.2.192/26', tags: ['OSN', 'OBJECT_STORAGE'] },
+	];
+	const oracle = parseList(fromOracle({ last_updated_timestamp: '2026-01-08T04:40:59.362516', regions: [{ region: 'eu-paris-1', cidrs }] }));
+
+	it('gives the tag and region, with OSN only on its own', () => {
+		const say = (text: string) => describeMatch('oracle', findRange(oracle, at(text))!);
+		expect(oracle.published).toBe('2026-01-08');
+		expect(say('192.0.2.1')).toBe('Oracle Cloud, OCI, eu-paris-1');
+		expect(say('192.0.2.129')).toBe('Oracle Cloud, OSN, eu-paris-1');
+		expect(say('192.0.2.193')).toBe('Oracle Cloud, OBJECT_STORAGE, eu-paris-1');
 	});
 });
 

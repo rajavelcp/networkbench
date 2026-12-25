@@ -8,7 +8,7 @@ import Tool from '../../layouts/Tool.astro';
 >
 	<p class="lead">
 		Enter an address or prefix to see who announces it, its origin AS and RPKI status, who it is
-		registered to, and its cloud region if AWS, Azure or Google Cloud lists it. Enter an AS number to see its holder and registration, what it announces, who
+		registered to, and its cloud region if AWS, Azure, Google Cloud or Oracle Cloud lists it. Enter an AS number to see its holder and registration, what it announces, who
 		its neighbors are, ranked by the routes seen through each, and how its routes spread.
 	</p>
 
@@ -33,14 +33,16 @@ import Tool from '../../layouts/Tool.astro';
 	</p>
 	<p class="source">
 		The cloud service and region come from the lists <a href="https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html">AWS</a>,
-		<a href="https://www.gstatic.com/ipranges/cloud.json">Google Cloud</a> and
+		<a href="https://www.gstatic.com/ipranges/cloud.json">Google Cloud</a>,
+		<a href="https://docs.oracle.com/iaas/Content/General/Concepts/addressranges.htm">Oracle Cloud</a> and
 		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=56519">Azure</a> publish, with
 		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=57063">Azure Government</a> and
 		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=57062">Azure China</a> from lists of their own, copied to this site
 		every day and compared in your browser. The lists leave out addresses that customers bring
 		to AWS themselves, so an address without a cloud row can still be in a cloud. EC2 can be any
 		customer’s server. Google names no services, and its list is for Google Cloud customers’ addresses, not for
-		Google’s own services such as its public DNS.
+		Google’s own services such as its public DNS. For Oracle Cloud, OCI is an address in a customer’s network and OSN one of
+		Oracle’s own services.
 	</p>
 </Tool>
 
