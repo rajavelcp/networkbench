@@ -1,101 +1,30 @@
 ---
 import Base from '../layouts/Base.astro';
+import { LINKS } from '../consts';
 
-// New tools and changes a visitor would notice, newest first, by month. Each entry is dated from
-// the commit or the note in AGENTS.md that records it; small fixes are left out. Keep entries
-// true: an entry about a reading not yet checked on a device says so.
-// `corrected` marks a wrong answer a tool gave until that date: always listed, however small, with
-// what it said before, so a visitor who used it can tell whether an earlier result was affected.
-type Entry = { date: string; html: string; corrected?: true };
+// New tools and changes a visitor would notice, newest first, by month, in one to three short
+// sentences. Each entry is dated from the commit or the note in AGENTS.md that records it; small
+// fixes are left out. Keep entries true: one about a reading not yet checked on a device says so.
+type Entry = { date: string; html: string };
 const months: { name: string; entries: Entry[] }[] = [
 	{
 		name: 'December 2026',
 		entries: [
 			{
 				date: '2026-12-25',
-				corrected: true,
-				html: 'I searched <a href="/tools/config-remediation/">config remediation</a> for wrong commands and found more than 30 cases. Make any commands you have not used yet again, and check a device where you used it for one of these. It could remove what it had just set: a route-map entry changed from <code>permit</code> to <code>deny</code>, a <code>track</code>, a class-map with another match type, an ACL written by number on one side and as a section on the other. It removed a VLAN that only lost its name. It left things in place or out of place: an access group used in both directions, an SNMP community that differs in case only, the order of classes in a policy, <code>redistribute static</code> without its route-map. Some orders could cut you off or cause an outage: the old default route went before the new one was set, a neighbor was without its outbound route-map for a moment, an address was set while another interface still had it, and vty lines written as other ranges were removed first. A missing <code>no aaa new-model</code> turned AAA on, and undoing a <code>no shutdown</code> on IOS-XE shut the port. The rules come from Cisco’s command references where they state them, and I have not checked them on a device.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'A second search of the <a href="/tools/config-sanitizer/">config sanitizer</a> found more that it left in. A password or community that is only digits, or is also a command word, stayed in commands typed short (<code>enable sec</code>), in a command inside a script, a log message or the output of <code>grep</code>, in JSON and XML, and in some commands such as <code>ip rsvp authentication key</code>, <code>nthash</code>, <code>test aaa group</code> and the export of a certificate. So did phone numbers in several voice and dialer commands, and numbers and common words in a banner pasted with its prompt and in web login texts. These are fixed. It now also lists every prefix that no longer covers the same addresses. If you shared its output before this entry, read it again, and change any password still in it.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'I searched the <a href="/tools/acl-analyzer/">ACL and prefix-list analyzer</a> for wrong answers and found several. If you removed a line because of it, check the list again when it has any of these. It stopped reading a list at a comment (<code>!</code>) or an <code>evaluate</code> line, and an object group at a comment or a blank line, without saying so. It read <code>deny ipv6 any any log undetermined-transport</code> as a deny of everything and called the lines after it dead. It ignored <code>no 20</code> and the like, kept only the last part of an object group opened twice, and called a <code>fragments</code> line dead because of an earlier deny with ports, which lets later fragments pass. A line without a number got the wrong one after a number such as 15, so a good line could show as rejected. An empty list was shown as denying everything; it permits everything. “Clean up” could bring a rejected line into force and dropped some remarks.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'I searched the four calculators for wrong answers. The <a href="/tools/vlsm/">VLSM planner</a> read “Users 1,500” as 500 hosts and “VLAN20” as 20, and could give twice the size needed with 10% growth (a /20 for 1860 hosts, which fit a /21). In what is already in use, it took the masks in lines such as <code>10.0.0.0 255.255.255.0 10.0.1.0 255.255.255.0</code> for addresses, and could plan over those subnets. From a pasted route table it took the default route and the “is variably subnetted” heading for subnets in use. If you planned around a list like that, run it again.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'The <a href="/tools/prefixes/">prefix calculator</a> read those lines the same wrong way, and took an address and its mask in two CSV columns for two addresses, so its summary could miss a network or hold a mask. The <a href="/tools/subnet/">subnet calculator</a> read <code>10.1.1.1 0.0.0.0</code> as all of IPv4 (it is one host with a wildcard), refused <code>10.0.0.0/255.255.255.0</code>, and called a block such as 10.0.0.0/7 private although half of it is public.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'The <a href="/tools/mtu/">MTU calculator</a> counted the IP header twice for IPsec transport mode without a tunnel: the MTU it gave was 20 bytes too small with IPv4, 40 with IPv6. For an IP-in-IP tunnel it could refuse the NX-OS config because of a GRE key ticked before. It also gave IOS-XE lines for an MTU above 9216, which no interface takes.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'A second search of the <a href="/tools/link-check/">link config checker</a> found more wrong answers, now fixed. If you used it before this entry, run the comparison again. It could say that two ends fit with a suspended, shut down or missing access VLAN, a port-channel member without the VLANs of its port-channel, <code>ip ospf shutdown</code>, OSPF TTL security at one end, different OSPFv3 instances, one BGP router ID at both ends, no BGP address family in common, or a paste with <code>--More--</code>, a line cut in two or short commands. It took the MTU of a Nexus port for 1500 when a network-qos policy may set it. It also reported mismatches that are not: an unused <code>interface Vlan1</code> that is shut down, as on most Catalysts, and one anycast gateway address at both ends.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'I searched the <a href="/tools/link-check/">link config checker</a> for wrong answers on its first day. If you used it before this entry, run the comparison again. It could say that two ends fit when they do not: with a paste that had lost its indentation, <code>interface range</code>, a native VLAN the trunk does not allow, one link-local address at both ends, two different OSPF keys next to an old simple password, a BGP neighbor with <code>shutdown message</code> or in the wrong VRF, and Nexus neighbors without an address family. It took a Nexus port with no <code>no shutdown</code> line for up, and showed defaults for an OSPF process, template or port-channel that was not in the paste; it now says it cannot tell. It also reported mismatches that are not: <code>cl74</code> against <code>fc-fec</code>, one member of a port-channel shut down, and AS numbers from <code>alternate-as</code> or a template inside a template.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'I searched the two BGP tools for wrong answers. The <a href="/tools/route-policy/">route policy simulator</a> dropped the rest of a sequence after a <code>!</code> comment, skipped route-map lines it could not read without saying so, ran numbered AS-path and community lists in the order of the paste, ignored <code>no</code> lines, and applied <code>set community</code> before <code>set comm-list delete</code> when it was written first; Cisco does the delete first. The <a href="/tools/bgp-best-path/">best-path explainer</a> could choose a dampened path, ignored RPKI states, left out paths with <code>(via default)</code> or a VRF after the next hop, and moved the router’s best mark to another path when one was left out. For IOS-XE multipath it asked only for the same neighboring AS; Cisco asks for the same AS path. If one of these fits your configuration or output, run it again.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'In its first hours, the <a href="/tools/diff/">config and text compare</a> tool could miss a loss in <code>show</code> output, or report one that did not happen. It missed a neighbor when the same address was in two VRFs of one BGP summary, a route when the output of a VRF was filtered, an OSPFv3 neighbor of one address family when the other still had it, and everything that was gone when a command was run a second time and printed nothing. It could also call IPv4 routes lost because <code>show ipv6 route</code> was empty. If you compared output like that on 25 December, run it again.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'In its first hours, the <a href="/tools/config-sanitizer/">config sanitizer</a> left some things in that it should have removed. A password or community that is also a command word or a number stayed in lines copied with a prompt and <code>no</code>, with <code>--More--</code> or with the <code>+</code> of a comparison, and in a few commands such as <code>mpls ldp password fallback</code>. So did public IPv6 prefixes shorter than /32, some public AS numbers (<code>alternate-as</code>, <code>vpls-id</code>), and device names that start like a Cisco model. An interface was renamed when an ACL had the same name. These are fixed. If you shared its output on 25 December, read it again, and change any password still in it.',
-			},
-			{
-				date: '2026-12-25',
-				html: 'The <a href="/tools/diff/">config and text compare</a> tool understands <code>show</code> output from before and after a change. It lists the routes, BGP and OSPF neighbors and interfaces that were lost, added or changed, on IOS-XE and NX-OS, and does not count ages and uptimes. I wrote it from the output Cisco’s documents print and have not checked it on a device.',
-			},
-			{
-				date: '2026-12-25',
-				html: 'New tool: the <a href="/tools/config-sanitizer/">config sanitizer</a>. It removes passwords and keys from a Cisco IOS-XE or NX-OS configuration and replaces its names, addresses and AS numbers the same way on every line, so you can share it. Any word it does not know is replaced and listed for you to check. It cannot promise that nothing is left, so read the output before you send it. I have not checked it on a device.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> called match lines needless when it could not read them. In a class-map with two or more lines such as <code>match protocol</code> or <code>match qos-group</code>, it said each of them “changes nothing”. If you removed a line because of that, put it back. It now says so only when the other lines settle it whatever the unread ones match.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'The <a href="/tools/qos/">QoS policy analyzer</a> did not read a policer with its burst as a plain number (<code>police cir 1m 1250</code>, as Cisco’s guides write it), and then said a priority class had no policer and IOS would reject the policy. It also called 100 percent of bandwidth too much in a policy without <code>priority percent</code>. Both findings were wrong and are gone. It now reads <code>match class</code>, <code>peak-rate</code>, <code>queue-buffers</code> and <code>service-policy out</code> too.',
-			},
-			{
-				date: '2026-12-25',
-				corrected: true,
-				html: 'The <a href="/tools/config-references/">reference audit</a> reported missing objects that were not missing. It took words after a name, or in a description, for names of their own (<code>match community 2 exact</code>, <code>bgp route-map priority</code>, <code>redistribute vrf global</code>), and did not know <code>Null0</code> or an interface written in two words (<code>serial 0</code>). On a Nexus it said a range on <code>member vni</code> had no VLAN, and asked for a VLAN on a VRF’s <code>vni … l3</code>, which needs none.',
-			},
-			{
-				date: '2026-12-25',
-				html: 'I ran the worked examples in Cisco’s guides and in RFC 2328 through the QoS, OSPF and reference audit tools as well. The corrections above came from that. The <a href="/tools/ospf/">OSPF explainer</a> gave every route these documents state, apart from one behind a virtual link and one choice between a type 5 and a type 7 route, which it says it does not model. This checks the tools against documents, not against a router.',
+				html: 'New tool: the <a href="/tools/config-sanitizer/">config sanitizer</a>. It removes passwords and keys from a Cisco IOS-XE or NX-OS configuration and replaces its names, addresses and AS numbers the same way on every line, so you can share it. It cannot promise that nothing is left, so read the output before you send it. I have not checked it on a device.',
 			},
 			{
 				date: '2026-12-25',
 				html: 'New tool: the <a href="/tools/link-check/">link config checker</a>. Paste the configurations of both ends of a link, IOS-XE, NX-OS or one of each, and it names the settings that do not fit: VLANs, port-channel, spanning tree, MTU, addresses, OSPF and BGP. Its rules come from Cisco’s documents and RFC 2328, and I have not checked them on a device.',
+			},
+			{
+				date: '2026-12-25',
+				html: 'The <a href="/tools/diff/">config and text compare</a> tool understands <code>show</code> output from before and after a change. It lists the routes, BGP and OSPF neighbors and interfaces that were lost, added or changed on IOS-XE and NX-OS. I wrote it from the output Cisco’s documents print and have not checked it on a device.',
+			},
+			{
+				date: '2026-12-25',
+				html: 'I ran the worked examples in Cisco’s guides and in RFCs through the BGP, access list, remediation, QoS, OSPF and reference audit tools, and compared the answers with the results printed there. This checks the tools against documents, not against a router.',
 			},
 			{
 				date: '2026-12-24',
@@ -103,50 +32,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			},
 			{
 				date: '2026-12-24',
-				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> warns when its commands include <code>no neighbor … activate</code>. Cisco’s command reference says that line also removes the neighbor’s other configuration, and shows it for a neighbor of a VRF. Its example is less clear for other neighbors, and I have not checked either on a device. The commands to undo a change now show their warnings too.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> removed a BGP neighbor and then each of its other lines, which name a neighbor that has already gone. It now gives the one line that removes it. Taking a neighbor out of a peer group removes all its configuration, Cisco’s command reference says, and the tool did not set the rest again, so it could be lost. It now does, with a warning that the session goes down. I read this in the reference and have not checked it on a device.',
+				html: 'On IOS-XE, <a href="/tools/config-remediation/">config remediation</a> warns that <code>no neighbor … activate</code> may also remove the neighbor’s other configuration. I read this in Cisco’s command reference and have not checked it on a device. The undo commands show their warnings too.',
 			},
 			{
 				date: '2026-12-24',
 				html: '<a href="/tools/config-remediation/">Config remediation</a> changes a list of VLANs on an interface (allowed or pruned on a trunk, private VLAN mappings) with <code>add</code> and <code>remove</code>, naming only the VLANs that differ, instead of setting the whole list again. A new voice VLAN is set over the old one, without removing it first.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'The <a href="/tools/packet/">packet decoder</a> could misread a pasted hex dump without a warning. Text beside a short last line could be read as extra bytes when it held a <code>|</code> or ended in a space, and a few bytes at the end could be left out when the dump had a gap after every 8. Both are now read right. A packet on one long line could also be cut to 16 bytes; the page now names a line it cannot read for sure.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: '<a href="/tools/config-remediation/">Config remediation</a> read only part of a trunk whose allowed VLANs run over several lines (<code>switchport trunk allowed vlan 1-10</code>, then <code>… add 20,30</code>). Even with no change to make, it gave <code>switchport trunk allowed vlan 1-10</code>, which takes the added VLANs off the trunk. If you used it on such a port, check its VLANs. The lines are now one list.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: '<a href="/tools/config-remediation/">Config remediation</a> lost the order of some lists. In a prefix-list without sequence numbers it put a new entry at the end wherever you had written it, and said nothing about a changed order. An entry that moved to another number was added before the old one was removed, and IOS-XE ignores an entry the list already has, so it could be lost. Both now end in the order you wrote.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'The <a href="/tools/route-policy/">BGP route policy simulator</a> read <code>match community 2 exact</code>, as Cisco’s examples write it, as two community lists, so a route with other communities too matched when it should not. <code>exact-match</code> was right. It now reads both, and hexadecimal communities and the <code>internet</code> community on IOS-XE.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'For a Nexus IPv6 access list, the <a href="/tools/acl-analyzer/">ACL analyzer</a> and the <a href="/tools/qos/">QoS policy analyzer</a> counted router solicitations and advertisements as permitted without a line for them. Cisco’s NX-OS 10.4(x) guide says they are dropped unless you permit them, and the tools now say that.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'The <a href="/tools/bgp-best-path/">BGP best-path explainer</a> named a best path without a warning when the router’s output says “no best path”. It now points out that the router chose none.',
-			},
-			{
-				date: '2026-12-24',
-				html: 'I ran the worked examples in Cisco’s guides and in RFCs through the BGP, access list and remediation tools, and compared the answers with the results printed there. The corrections above came from that. The tools also read more: <code>eq</code> in a prefix-list, ports without <code>eq</code> in a service group, and more lines of <code>show ip bgp</code>. This checks the tools against documents, not against a router.',
 			},
 			{
 				date: '2026-12-24',
@@ -163,21 +53,6 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-24',
 				html: 'The <a href="/tools/subnet/">subnet calculator</a> and the <a href="/tools/vlsm/">VLSM planner</a> can follow the Azure or AWS subnet rules: five addresses reserved in each IPv4 subnet, and only the sizes the cloud takes. The standard rules stay the default.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'For an IPv6 network, the <a href="/tools/subnet/">subnet calculator</a> told a screen reader the wrong number of addresses: 2<sup>64</sup> was read out as 264. The number on the page was right. It now says “2 to the power 64”.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'The config tools did not agree on the platform of a partial Nexus paste. <a href="/tools/config-remediation/">Config remediation</a> and the <a href="/tools/config-references/">reference audit</a> read one without <code>feature</code> or <code>vrf context</code> lines as IOS-XE, so remediation gave <code>cisco.ios</code> tasks for it, with no warning. Every config tool now reads the platform the same way and says when nothing in the paste tells, and remediation then asks before it gives commands.',
-			},
-			{
-				date: '2026-12-24',
-				corrected: true,
-				html: 'The <a href="/tools/throughput/">throughput calculator</a> gave a rate for a packet loss of 100% or more (251.9 Kbps for 200%), and the <a href="/tools/mtu/">MTU calculator</a> gave results for an MTU over 65535, which no IP packet can have. Both now say which values they take.',
 			},
 			{
 				date: '2026-12-24',
@@ -205,26 +80,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			},
 			{
 				date: '2026-12-24',
-				corrected: true,
-				html: '<a href="/tools/config-remediation/">Config remediation</a> removed a user, <code>enable secret</code>, an AAA method list or a vty login line with <code>no</code> before it set the new value, so a session that dropped in between could not be opened again. It now sets the new value over the old one, and adds new users before it removes old ones.',
-			},
-			{
-				date: '2026-12-24',
 				html: 'The config reference audit also follows AAA servers, groups and login lists, IKE and IPsec objects, crypto maps, flow monitors, time ranges and interface templates. I read the commands from Cisco’s documents and have not checked them on a device.',
-			},
-			{
-				date: '2026-12-23',
-				corrected: true,
-				html: 'The <a href="/tools/packet/">packet decoder</a> kept only the first 16 bytes of a longer dump pasted as one line with an offset, without saying so, and could read an indented offset as packet data. It now reads the whole line. Two rare layouts were still cut until 24 December: 8-byte groups set apart by two spaces, and bytes run together in blocks of 16.',
 			},
 			{
 				date: '2026-12-22',
 				html: 'Paste a configuration once: “Open this configuration in”, under the box of each config tool, opens it in the others that have something to read in it. Your browser hands the text from tab to tab, and nothing is sent or stored.',
-			},
-			{
-				date: '2026-12-22',
-				corrected: true,
-				html: 'The config tools read a configuration from another platform, such as Junos, IOS-XR or ASA, as IOS-XE, and <a href="/tools/config-remediation/">config remediation</a> could give commands for it. They now name the platform and do not read it.',
 			},
 			{
 				date: '2026-12-22',
@@ -275,11 +135,6 @@ const months: { name: string; entries: Entry[] }[] = [
 				html: 'In the <a href="/tools/packet/">packet decoder</a>, a reply’s Explain view shows its request’s map beside it, with what it repeats from it. Fields that share a byte (DSCP and ECN, the IPv4 flags) are read bit by bit.',
 			},
 			{
-				date: '2026-12-10',
-				corrected: true,
-				html: 'The <a href="/tools/packet/">packet decoder</a>’s display filter showed packets without the field for <code>!=</code> (<code>tcp.port != 443</code> kept UDP and ARP) and could not tell for a TCP or UDP header cut short. It now matches both as Wireshark does, which I checked there with sample captures.',
-			},
-			{
 				date: '2026-12-09',
 				html: 'The <a href="/tools/packet/">packet decoder</a> lists the decoded packets with a Wireshark display filter, and says in plain words what the filter matches and in which layer.',
 			},
@@ -326,16 +181,6 @@ const months: { name: string; entries: Entry[] }[] = [
 			},
 			{
 				date: '2026-11-21',
-				corrected: true,
-				html: 'The <a href="/tools/automation-playground/">automation playground</a> gave other results than Ansible for some uses of <code>ipaddr</code>, <code>regex_replace</code>, <code>regex_search</code>, <code>bool</code> and <code>flatten</code>. They now follow the source code of Ansible’s filters.',
-			},
-			{
-				date: '2026-11-21',
-				corrected: true,
-				html: 'The <a href="/tools/prefixes/">prefix calculator</a> read <code>10.1.1.1 0.0.0.0</code> as 0.0.0.0/0. It is the single host 10.1.1.1.',
-			},
-			{
-				date: '2026-11-21',
 				html: '<a href="/tools/ip-whois/">IP WHOIS</a> shows every AS seen next to the one you looked up, and a graph of how its routes spread, both from RIPE RIS.',
 			},
 			{
@@ -349,11 +194,6 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-11-16',
 				html: 'The <a href="/tools/whois/">domain WHOIS lookup</a> answers for .me, .io, .ch and .li, whose registries are not in IANA’s RDAP list.',
-			},
-			{
-				date: '2026-11-15',
-				corrected: true,
-				html: '<a href="/tools/ip-whois/">IP WHOIS</a> called every related prefix less specific. It now tells the more specific from the less specific.',
 			},
 			{
 				date: '2026-11-15',
@@ -407,6 +247,137 @@ const months: { name: string; entries: Entry[] }[] = [
 		],
 	},
 ];
+// Wrong answers the tools gave, one entry per tool: what was wrong and what to check, in two or three
+// plain sentences, with the pull requests that hold the details. Always listed, however small. A new
+// correction goes into its tool's entry (rewrite it, move `date` to the new fix, add the pull
+// request), and the entries stay newest first, those that ask most of a visitor first within a day.
+// Never leave out that a result could cut off access, lose configuration or show a secret.
+type Correction = { tool: string; href: string; date: string; html: string; pulls?: number[] };
+const corrections: Correction[] = [
+	{
+		tool: 'Config remediation',
+		href: '/tools/config-remediation/',
+		date: '2026-12-25',
+		html: 'Some commands were wrong or in an unsafe order, and could remove settings or cut off access. If you used it, check that device, and make any commands you have not used yet again.',
+		pulls: [23],
+	},
+	{
+		tool: 'Config sanitizer',
+		href: '/tools/config-sanitizer/',
+		date: '2026-12-25',
+		html: 'It left some passwords, SNMP communities, phone numbers, public addresses and names in its output. If you shared that output, read it again and change any password still in it.',
+		pulls: [17, 22],
+	},
+	{
+		tool: 'ACL and prefix-list analyzer',
+		href: '/tools/acl-analyzer/',
+		date: '2026-12-25',
+		html: 'It could call a line dead that still matters, skip lines without saying so, and get an empty list or a Nexus IPv6 list wrong. If you removed a line because of it or used “Clean up”, check the list again.',
+		pulls: [21],
+	},
+	{
+		tool: 'Link config checker',
+		href: '/tools/link-check/',
+		date: '2026-12-25',
+		html: 'It could say that two ends fit when they do not, and report mismatches that are not there. Run the comparison again.',
+		pulls: [16, 20],
+	},
+	{
+		tool: 'VLSM planner',
+		href: '/tools/vlsm/',
+		date: '2026-12-25',
+		html: 'It could misread a host count such as “1,500”, give a subnet twice the size needed, and plan over subnets already in use. Run plans made from such a list again.',
+		pulls: [18],
+	},
+	{
+		tool: 'BGP route policy simulator',
+		href: '/tools/route-policy/',
+		date: '2026-12-25',
+		html: 'It could skip route-map lines without saying so, and read community lists, AS-path lists and <code>no</code> lines wrongly. If your policy has any of these, run it again.',
+		pulls: [19],
+	},
+	{
+		tool: 'BGP best-path explainer',
+		href: '/tools/bgp-best-path/',
+		date: '2026-12-25',
+		html: 'It could choose a dampened path, leave paths out, ignore RPKI states, and name a best path where the router had chosen none. If your output has any of these, run it again.',
+		pulls: [19],
+	},
+	{
+		tool: 'Config and text compare',
+		href: '/tools/diff/',
+		date: '2026-12-25',
+		html: 'On its first day, the comparison of <code>show</code> output could miss a lost route or neighbor, or report a loss that did not happen. Compare that output again.',
+		pulls: [15],
+	},
+	{
+		tool: 'QoS policy analyzer',
+		href: '/tools/qos/',
+		date: '2026-12-25',
+		html: 'It called match lines needless when it could not read them, and reported faults in some valid policies. If you removed a line that it said “changes nothing”, put it back.',
+		pulls: [12],
+	},
+	{
+		tool: 'Config reference audit',
+		href: '/tools/config-references/',
+		date: '2026-12-25',
+		html: 'It reported some objects as missing that were not, such as <code>Null0</code>. If you added something because of that, check whether you need it.',
+		pulls: [12],
+	},
+	{
+		tool: 'Prefix calculator',
+		href: '/tools/prefixes/',
+		date: '2026-12-25',
+		html: 'It could take a mask for an address, so a summary could miss a network or hold a mask. Run lists that contain masks again.',
+		pulls: [18],
+	},
+	{
+		tool: 'MTU calculator',
+		href: '/tools/mtu/',
+		date: '2026-12-25',
+		html: 'For IPsec transport mode without a tunnel, the MTU was 20 bytes too small with IPv4 and 40 with IPv6. It also accepted some MTU values that cannot be used.',
+		pulls: [18],
+	},
+	{
+		tool: 'Subnet calculator',
+		href: '/tools/subnet/',
+		date: '2026-12-25',
+		html: 'It read <code>10.1.1.1 0.0.0.0</code> as all of IPv4 instead of one host, and called 10.0.0.0/7 private although half of it is public. For IPv6, a screen reader heard the wrong number of addresses.',
+		pulls: [18],
+	},
+	{
+		tool: 'All config tools',
+		href: '/tools/',
+		date: '2026-12-24',
+		html: 'They read a paste from another platform, such as Junos or ASA, as IOS-XE. Config remediation and the reference audit did the same with part of a Nexus configuration. Do not use commands made from such a paste.',
+	},
+	{
+		tool: 'Packet decoder',
+		href: '/tools/packet/',
+		date: '2026-12-24',
+		html: 'It could cut or misread a pasted hex dump without a warning, and its display filter showed the wrong packets for <code>!=</code>. If a result from either mattered, run it again.',
+	},
+	{
+		tool: 'Throughput calculator',
+		href: '/tools/throughput/',
+		date: '2026-12-24',
+		html: 'It gave a rate for a packet loss of 100% or more. It now says which values it takes.',
+	},
+	{
+		tool: 'Automation playground',
+		href: '/tools/automation-playground/',
+		date: '2026-11-21',
+		html: 'Some uses of <code>ipaddr</code>, <code>regex_replace</code>, <code>regex_search</code>, <code>bool</code> and <code>flatten</code> gave other results than Ansible. Render templates that use them again.',
+	},
+	{
+		tool: 'IP WHOIS',
+		href: '/tools/ip-whois/',
+		date: '2026-11-15',
+		html: 'It called every related prefix less specific, also the more specific ones.',
+	},
+];
+// The page's source before corrections were grouped by tool (2026-12-25), with each one in full.
+const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 const day = (date: string) =>
 	new Date(date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 ---
@@ -417,7 +388,7 @@ const day = (date: string) =>
 >
 	<div class="wrap">
 		<h1>What changed</h1>
-		<p class="lead">New tools and changes to the existing ones, newest first. Small fixes are left out, but wrong answers are not: they are marked “Corrected”, with what the tool did before. If you find one, <a href="/contact/">tell me</a>. Until 7 December the tools were on rajavel.dev.</p>
+		<p class="lead">New tools and changes to the existing ones, newest first. Wrong answers a tool gave are under <a href="#corrections">Corrections</a>, with what to check if you used it. Small fixes are left out. Until 7 December the tools were on rajavel.dev.</p>
 		{
 			months.map((month) => (
 				<section>
@@ -426,13 +397,34 @@ const day = (date: string) =>
 						{month.entries.map((entry) => (
 							<li>
 								<time datetime={entry.date}>{day(entry.date)}</time>
-								<p>{entry.corrected && <strong>Corrected: </strong>}<Fragment set:html={entry.html} /></p>
+								<p set:html={entry.html} />
 							</li>
 						))}
 					</ul>
 				</section>
 			))
 		}
+		<section id="corrections">
+			<h2>Corrections</h2>
+			<p class="note">Wrong answers the tools gave, since fixed. The date is the last fix: a result from that day or earlier may be affected. The pull requests have the details, and <a href={EARLIER} rel="noopener">an earlier version of this page</a> describes each one up to December 25 in full. If you find a wrong answer, <a href="/contact/">tell me</a>.</p>
+			<ul class="changes">
+				{corrections.map((entry) => (
+					<li>
+						<time datetime={entry.date}>{day(entry.date)}</time>
+						<p>
+							<a href={entry.href}>{entry.tool}</a>: <Fragment set:html={entry.html} />
+							{entry.pulls && (
+								<span class="pulls">
+									Details: {entry.pulls.map((n, i) => (
+										<>{i > 0 && ', '}<a href={`${LINKS.source}/pull/${n}`} rel="noopener">pull request {n}</a></>
+									))}
+								</span>
+							)}
+						</p>
+					</li>
+				))}
+			</ul>
+		</section>
 	</div>
 </Base>
 
@@ -446,6 +438,14 @@ const day = (date: string) =>
 	h2 {
 		margin: 2.5rem 0 0.75rem;
 		font-size: 1.1rem;
+	}
+	.note {
+		margin: 0 0 1.25rem;
+	}
+	.pulls {
+		display: block;
+		color: var(--muted);
+		font-size: 0.92rem;
 	}
 	.changes {
 		margin: 0;
