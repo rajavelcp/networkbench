@@ -39,6 +39,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'A second search of the <a href="/tools/link-check/">link config checker</a> found more wrong answers, now fixed. If you used it before this entry, run the comparison again. It could say that two ends fit with a suspended, shut down or missing access VLAN, a port-channel member without the VLANs of its port-channel, <code>ip ospf shutdown</code>, OSPF TTL security at one end, different OSPFv3 instances, one BGP router ID at both ends, no BGP address family in common, or a paste with <code>--More--</code>, a line cut in two or short commands. It took the MTU of a Nexus port for 1500 when a network-qos policy may set it. It also reported mismatches that are not: an unused <code>interface Vlan1</code> that is shut down, as on most Catalysts, and one anycast gateway address at both ends.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'I searched the <a href="/tools/link-check/">link config checker</a> for wrong answers on its first day. If you used it before this entry, run the comparison again. It could say that two ends fit when they do not: with a paste that had lost its indentation, <code>interface range</code>, a native VLAN the trunk does not allow, one link-local address at both ends, two different OSPF keys next to an old simple password, a BGP neighbor with <code>shutdown message</code> or in the wrong VRF, and Nexus neighbors without an address family. It took a Nexus port with no <code>no shutdown</code> line for up, and showed defaults for an OSPF process, template or port-channel that was not in the paste; it now says it cannot tell. It also reported mismatches that are not: <code>cl74</code> against <code>fc-fec</code>, one member of a port-channel shut down, and AS numbers from <code>alternate-as</code> or a template inside a template.',
 			},
 			{

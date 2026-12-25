@@ -99,18 +99,20 @@ const ends = [
 			<h2>What it compares</h2>
 			<p>
 				<strong>Port</strong>: shutdown, speed, negotiation, duplex and FEC. <strong>Port-channel</strong>: the LACP,
-				PAgP or “on” mode, the number of members, and members set unlike their port-channel.
+				PAgP or “on” mode, the number of members and the minimum, and members set unlike their port-channel.
 				<strong>VLANs</strong>: access or trunk, with what a port in a dynamic mode becomes, the access,
-				native and allowed VLANs, and the tags of a router’s subinterfaces.
+				native and allowed VLANs, VLANs that do not exist or are suspended, and the tags of a router’s
+				subinterfaces.
 				<strong>Spanning tree</strong>: Bridge Assurance, edge ports, BPDU Guard and BPDU filter.
 				<strong>MTU</strong>: of the port, and of IPv4 and IPv6 packets.
 			</p>
 			<p>
 				<strong>Addresses</strong>: IPv4 and IPv6 subnets, on the port, on subinterfaces and on the VLAN
 				interfaces of every VLAN that passes. <strong>OSPF</strong> and <strong>OSPFv3</strong>: area and
-				its type, timers, network type, passive interfaces, MTU, authentication and router IDs.
+				its type, timers, network type, passive interfaces, MTU, authentication, TTL security, OSPFv3
+				instances and router IDs.
 				<strong>BGP</strong>: sessions between any two addresses of the devices, loopbacks too, with their AS
-				numbers, source addresses, TTL, passwords and address families.
+				numbers, router IDs, source addresses, TTL, passwords and address families.
 			</p>
 			<p>
 				Passwords and keys are compared where both are plain text or type 7, and never shown. Two that
@@ -119,7 +121,8 @@ const ends = [
 			<h2>What it does not compare</h2>
 			<p>
 				Spanning-tree modes and priorities, HSRP and VRRP, EIGRP, IS-IS, BFD, UDLD, MACsec, QoS, tunnels,
-				private VLANs and VXLAN are not compared. Other lines on the interfaces are listed under the
+				private VLANs and VXLAN are not compared. VLAN mapping and service instances are named, and the VLANs
+				behind them are not followed. Other lines on the interfaces are listed under the
 				result. BGP sessions between link-local addresses and subinterfaces with two VLAN tags are named
 				but not compared. The tool reads configurations only, so it knows nothing of the cable, the optics or the
 				state of the devices. Its rules come from Cisco’s documents and have not been checked on a device.

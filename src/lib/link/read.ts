@@ -76,7 +76,7 @@ function namesOf(node: ConfigLine): string[] {
 
 // The lines that hold once each has been typed: "no mtu" takes "mtu 9216" back, and "switchport"
 // takes "no switchport" back.
-function settled(lines: ConfigLine[]): ConfigLine[] {
+export function settled(lines: ConfigLine[]): ConfigLine[] {
 	let out: ConfigLine[] = [];
 	for (const node of lines) {
 		const command = node.lower.join(' ');
@@ -106,14 +106,45 @@ function withTemplates(lines: ConfigLine[], templates: Map<string, ConfigLine>, 
 	return [...from, ...lines];
 }
 
-// A line that only exists under an interface but stands at the left margin after one: the paste has
-// lost its indentation, or has the prompts of a session in it, so no line can be given to its interface.
-export function strayLine(text: string): { line: number; text: string } | null {
+// Commands typed short, which "show running-config" never prints and the rules below do not read.
+const FULL = ['switchport mode', 'switchport access vlan', 'switchport trunk native vlan', 'switchport trunk allowed vlan', 'switchport nonegotiate', 'ip address', 'encapsulation dot1q', 'channel-group', 'shutdown'].map((c) => c.split(' '));
+function isShort(words: string[]): boolean {
+	const typed = words[0] === 'no' ? words.slice(1) : words;
+	return FULL.some((full) => {
+		const common = full.slice(0, typed.length);
+		return typed[0].length > 1 && common.every((w, n) => w.startsWith(typed[n])) && common.some((w, n) => w !== typed[n]);
+	});
+}
+
+export interface Broken {
+	line: number;
+	text: string;
+	why: 'margin' | 'more' | 'wrapped' | 'short';
+}
+
+// The first sign that the lines cannot be given to their interfaces, or that some were cut: lost
+// indentation, the prompts of a session, the "--More--" of a paged terminal, a line the terminal
+// wrapped, commands typed short. Every setting lost that way would read as a default, and fit.
+export function brokenLine(text: string): Broken | null {
+	const more = text.split(/\r?\n/).findIndex((l) => /^\W*--\s?more\s?--/i.test(l));
+	if (more >= 0) return { line: more + 1, text: '--More--', why: 'more' };
 	let after = false;
-	for (const node of parseTree(text)) {
+	for (const node of walk(parseTree(text))) {
 		const command = node.words.join(' ').replace(/^\S+\(config[^)]*\)#\s*/i, '');
+		const at = (why: Broken['why']): Broken => ({ line: node.line, text: command, why });
+		const list = /^switchport trunk allowed vlan (?:(?:add|remove|except) )?(\d.*)$/i.exec(command);
+		// A certificate has lines of digits too, but under a line of its own.
+		if ((/^\d+([,-]\d+)*,?$/.test(command) && (!node.parent || /[,-]/.test(command))) || (list && !vlanList(list[1].replace(/\s+/g, '')))) return at('wrapped');
+		if (node.parent) {
+			const owner = node.parent.lower[0];
+			if (/^interface \S/i.test(command) && owner === 'interface') return at('margin');
+			if (/^(no )?(switchport\b|channel-group \d)/i.test(command) && !/^(interface|template|port-profile)$/.test(owner)) return at(/^int?/.test(owner) && 'interface'.startsWith(owner) ? 'short' : 'margin');
+			if (owner === 'interface' && isShort(node.lower)) return at('short');
+			continue;
+		}
 		if (/^interface \S/i.test(command)) after = true;
-		else if (after && /^(no )?(switchport|ip address|ipv6 address|channel-group \d|encapsulation dot1q|shutdown$|ip (router )?ospf \S+ area|vrf member)\b/i.test(command)) return { line: node.line, text: command };
+		else if (after && /^(no )?(switchport|ip address|ipv6 address|channel-group \d|encapsulation dot1q|shutdown$|ip (router )?ospf \S+ area|vrf member|mtu \d)\b/i.test(command)) return at('margin');
+		else if (/^(neighbor \S+ (remote-as|peer-group)|network [\d./ ]+ area) /i.test(command)) return at('margin');
 	}
 	return null;
 }
@@ -289,6 +320,19 @@ export function vlansCreated(d: Device): Set<number> | null {
 	return out.size > 1 ? out : null;
 }
 
+// The VLANs that are suspended or shut down, with the line that does it.
+export function vlansOff(d: Device): Map<number, number> {
+	const out = new Map<number, number>();
+	for (const node of d.tree) {
+		const m = /^(?:(shutdown) )?vlan ([\d,-]+)$/i.exec(node.words.join(' '));
+		if (!m) continue;
+		const suspended = find(node.children, /^state (active|suspend)$/i);
+		const off = m[1] ? node.line : suspended?.m[1].toLowerCase() === 'suspend' ? suspended.line : flag(node.children, 'shutdown')?.value ? flag(node.children, 'shutdown')!.line : undefined;
+		if (off !== undefined) for (const v of vlanList(m[2]) ?? []) out.set(Number(v), off);
+	}
+	return out;
+}
+
 // The tag of a routed subinterface; "native" ones send their packets untagged.
 export function tagOf(i: Interface): { vlan: number; native: boolean; double: boolean; line: number } | null {
 	const found = find(i.lines, /^encapsulation dot1q (\d+)( native)?( second-dot1q .+)?$/i);
@@ -304,17 +348,22 @@ export function addressesOf(d: Device, i: Interface, family: 4 | 6): Address[] {
 		return lender && lender !== i && !find(lender.lines, /^ip unnumbered /i) ? addressesOf(d, lender, 4) : [];
 	}
 	const out: Address[] = [];
+	let primary: Address | null = null;
 	for (const node of i.lines) {
 		const text = node.words.join(' ');
-		const m = family === 4 ? /^ip address ([\d.]+(?:\/\d+| [\d.]+))( secondary)?/i.exec(text) : /^ipv6 address ([\da-f:.]+\/\d+)(?! *link-local)/i.exec(text);
+		const m = family === 4 ? /^ip address ([\d.]+(?:\/\d+| [\d.]+))( secondary)?/i.exec(text) : /^ipv6 address ([\da-f:.]+\/\d+)\b(?! *link-local)/i.exec(text);
 		const subnet = m && parseSubnet(m[1]);
 		if (!subnet) continue;
-		// The primary address first: OSPF and BGP speak from it.
-		if (family === 4 && !m[2]) out.unshift({ subnet, line: node.line });
+		if (family === 4 && !m[2]) primary = { subnet, line: node.line };
 		else out.push({ subnet, line: node.line });
 	}
-	return out;
+	// The primary address first: OSPF and BGP speak from it. A later one replaces an earlier one.
+	return primary ? [primary, ...out] : out;
 }
+
+// Whether an interface has nothing of its own to route with, such as the "interface Vlan1" with "no
+// ip address" of most Catalysts.
+export const bare = (d: Device, i: Interface) => !i.missing.length && !addressesOf(d, i, 4).length && !learned(d, i, 4) && !runsIpv6(i);
 
 export const unnumbered = (i: Interface) => !!find(i.lines, /^ip unnumbered /i);
 export const runsIpv6 = (i: Interface) => !!find(i.lines, /^ipv6 (enable|address .+|link-local .+)$/i);
@@ -344,6 +393,18 @@ export function portMtu(d: Device, i: Interface): Value<number> {
 		return jumbo ?? number(d.tree, /^system mtu (\d+)$/i) ?? { value: 1500 };
 	}
 	return { value: 1500 };
+}
+
+// The MTU a Nexus sets for its switch ports in its network-qos policy, or null without one. The Nexus
+// 3000 (some models), 5000 and 6000 take it from there and the others from the port ("Configure and
+// Verify Maximum Transmission Unit on Cisco Nexus Platforms"), and the paste does not name the model.
+export function qosMtu(d: Device): Value<number> | null {
+	if (d.platform !== 'nxos') return null;
+	const lines = [...walk(d.tree)];
+	const used = lines.flatMap((n) => /^service-policy type network-qos (\S+)$/i.exec(n.words.join(' '))?.[1] ?? []);
+	const policy = d.tree.find((n) => used.includes(/^policy-map type network-qos (\S+)$/i.exec(n.words.join(' '))?.[1] ?? ''));
+	const mtu = policy && number([...walk(policy.children)], /^mtu (\d+)$/i);
+	return mtu && mtu.value !== 1500 ? mtu : null;
 }
 
 // The largest IP packet an interface sends, or null where the guides read do not say.

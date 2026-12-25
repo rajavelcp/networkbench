@@ -31,7 +31,9 @@ function names(text: string, d: Device, i: Interface): number {
 	if (!text) return 0;
 	const words = text.split(/[\s,;:()[\]|_<>]+/).filter(Boolean);
 	const host = d.hostname.toLowerCase();
-	const device = !!host && (words.some((w) => w === host || w.startsWith(`${host}.`)) || words.join('_').includes(host));
+	// "to-CORE1-uplink" names CORE1, and "CORE10" and "CORE1-2" are other devices.
+	const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const device = !!host && new RegExp(`(?<![a-z\\d])${escaped}(?![a-z\\d]|-\\d)`).test(words.join('_'));
 	const spaced = words.map((w, n) => (/^[a-z-]+$/.test(w) && /^\d/.test(words[n + 1] ?? '') ? `${w}${words[n + 1]}` : w));
 	const port = spaced.some((w) => /\d/.test(w) && interfaceName(w) === i.id);
 	return device ? (port ? 5 : 2) : port ? 1 : 0;
