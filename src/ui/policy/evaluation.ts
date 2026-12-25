@@ -90,17 +90,25 @@ function attributes(before: Route, after: Route, unsure: string[]) {
 	return make('div', '', tableFrame('attrs', ['Attribute', 'Before', 'After'], rows), others.length > 0 && make('p', 'muted', `Not modelled, so its effect is not shown: ${others.join('; ')}.`));
 }
 
+// A route, its result and why, which stack on a phone, each under its heading.
+function batchRow(line: string, result: Node, whyClass: string, ...why: (string | Node)[]) {
+	const cells = [make('td', 'mono', make('span', '', line)), make('td', '', make('span', '', result)), make('td', whyClass, make('span', '', ...why))];
+	cells.forEach((cell, i) => (cell.dataset.label = BATCH_HEAD[i]));
+	return make('tr', '', ...cells);
+}
+const BATCH_HEAD = ['Route', 'Result', 'Why'];
+
 // Several routes, a row each. An outcome that is text says why the line was not read.
 export function batchOf(items: { line: string; outcome: Evaluation | string }[]): Node[] {
 	if (!items.length) return [];
 	const count = (permitted: boolean | null) => items.filter(({ outcome }) => typeof outcome !== 'string' && outcome.permitted === permitted).length;
 	const rows = items.map(({ line, outcome }) => {
-		if (typeof outcome === 'string') return make('tr', '', make('td', 'mono', line), make('td', '', make('span', 'badge', 'not read')), make('td', 'what error', outcome));
+		if (typeof outcome === 'string') return batchRow(line, make('span', 'badge', 'not read'), 'what error', outcome);
 		const changes = outcome.trace.flatMap((t) => t.sets.flatMap((s) => s.change || []));
-		return make('tr', '', make('td', 'mono', line), make('td', '', verdictBadge(outcome.permitted)), make('td', 'what', outcome.reason, ...changes.map((c) => make('span', 'line-note', c))));
+		return batchRow(line, verdictBadge(outcome.permitted), 'what', outcome.reason, ...changes.map((c) => make('span', 'line-note', c)));
 	});
 	return [
 		make('p', 'muted', `${count(true)} permitted, ${count(false)} denied${count(null) ? `, ${count(null)} cannot tell` : ''}.`),
-		tableFrame('batch-table', ['Route', 'Result', 'Why'], rows),
+		tableFrame('stack batch-table', BATCH_HEAD, rows),
 	];
 }

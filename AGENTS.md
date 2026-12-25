@@ -1974,6 +1974,12 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   focus to the new one; two "Open a file" buttons on a page each name their box (`aria-label`); a long
   name from a paste wraps, so try one without a space; and no class called `check` on anything but a
   checkbox's label, as `tools.css` styles it.
+- From the same check of the older tools (2026-12-25, 112 awkward pastes and lookups): `.tool` has
+  `overflow-wrap: break-word`, which wraps a long name in plain text only. In a grid column write
+  `minmax(0, 1fr)`, not `1fr`; in a table cell or a flex row the text needs `overflow-wrap: anywhere`
+  (`wrap-any` in a `.data` table), as `break-word` does not lower the narrowest width a column can
+  take. A badge that holds a name from outside takes `badge long`. A table with long cells passes
+  `{ stack: true }` or goes in a `focusableTable`. Two scroll boxes on a page need different names.
 - Where code goes (2026-12-22): what a tool works out is in `src/lib/`, with tests; what a large
   page draws is in `src/ui/<tool>/`, a file per part of the result; the page's script keeps the
   state, the events and the wiring. A part gets what it needs as arguments and never reads the

@@ -144,7 +144,7 @@ import Tool from '../../layouts/Tool.astro';
 					'statuses',
 					...domain.status.map((s) => {
 						const [meaning, kind = ''] = STATUS[s.toLowerCase()] ?? ['', ''];
-						const badge = make('span', `badge ${kind}`, s);
+						const badge = make('span', `badge long ${kind}`, s);
 						if (meaning) badge.title = meaning;
 						return badge;
 					}),

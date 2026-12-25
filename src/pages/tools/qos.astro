@@ -353,6 +353,8 @@ import Tool from '../../layouts/Tool.astro';
 		font-size: 1.05rem;
 	}
 	.results :global(.list-head .muted) {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		font-size: 0.85rem;
 	}
 	.results :global(.entries td.num) {
@@ -399,6 +401,7 @@ import Tool from '../../layouts/Tool.astro';
 	/* The CoS choices finish the sentence they sit in, so they take its size and read as links,
 	   like the sample's tries, not as the muted small buttons elsewhere. */
 	.results :global(.cos-tries .link-btn) {
+		min-width: 1.5rem;
 		color: var(--text);
 		font-size: inherit;
 		text-decoration: underline;
@@ -521,7 +524,7 @@ import Tool from '../../layouts/Tool.astro';
 		}
 		.results :global(.entries tr) {
 			display: grid;
-			grid-template-columns: 2rem 1fr;
+			grid-template-columns: 2rem minmax(0, 1fr);
 			border-bottom: 1px solid var(--rule);
 		}
 		.results :global(.entries td) {

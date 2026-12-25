@@ -72,7 +72,7 @@ function readSentences(packet: Packet, request: Request | undefined): Sentences 
 // The sentences of a packet as a list of toggles: choosing one keeps its bytes marked on the map.
 // One per packet is in the tab order; the arrow keys move between the others.
 function sentenceItem(i: number, { text, flag = '' }: { text: string; flag?: string }) {
-	const item = make('li', flag, text);
+	const item = make('div', flag ? `sentence ${flag}` : 'sentence', text);
 	item.tabIndex = -1;
 	item.setAttribute('role', 'button');
 	item.setAttribute('aria-pressed', 'false');
@@ -126,7 +126,7 @@ function sentenceGroups(packet: Packet, { explained, own, mirrors }: Sentences, 
 			'section',
 			'group',
 			make('h4', '', e.name, make('span', 'range', e.role ? `${e.role}, ${where}` : where)),
-			items.length > 0 && make('ul', '', ...items),
+			items.length > 0 && make('div', '', ...items),
 			fields.length > 0 && everyField({ name: e.name, fields }),
 		);
 		if (!sections.has(e.layer)) sections.set(e.layer, section);
@@ -138,7 +138,7 @@ function sentenceGroups(packet: Packet, { explained, own, mirrors }: Sentences, 
 		// it is what only a reply has to say.
 		const go = makeButton('link-btn', `Go to packet ${request.n}`, () => goTo(request.n - 1));
 		groups.unshift(
-			make('section', 'group mirrors', make('h4', '', `From packet ${request.n}, the request`, make('span', 'range', go)), make('ul', '', ...mirrors.map((m, k) => sentenceItem(own + k, m)))),
+			make('section', 'group mirrors', make('h4', '', `From packet ${request.n}, the request`, make('span', 'range', go)), make('div', '', ...mirrors.map((m, k) => sentenceItem(own + k, m)))),
 		);
 	}
 	// For a reply, the headers whose sentences read word for word as in its request's: they are
@@ -216,7 +216,7 @@ function mapKey(packet: Packet, x: Explanation, request: Request | null): string
 // The keyboard's way through the sentences: one is in the tab order, and the arrow keys, Home and
 // End move between those that can be reached, which leaves out a closed fold's.
 function roveSentences(list: HTMLElement, fold: HTMLDetailsElement | null) {
-	const order = [...list.querySelectorAll<HTMLElement>('li[data-link]')];
+	const order = [...list.querySelectorAll<HTMLElement>('.sentence[data-link]')];
 	const rest = (item: HTMLElement) => {
 		for (const other of order) other.tabIndex = other === item ? 0 : -1;
 	};
@@ -339,7 +339,7 @@ export function explainView(packet: Packet, { n, title, request, preset = false,
 	};
 
 	const sentenceAt = (event: Event) => {
-		const item = (event.target as Element).closest<HTMLElement>('li[data-link]');
+		const item = (event.target as Element).closest<HTMLElement>('.sentence[data-link]');
 		return item ? Number(item.dataset.link) : null;
 	};
 	list.addEventListener('pointerover', (event) => point(sentenceAt(event)));

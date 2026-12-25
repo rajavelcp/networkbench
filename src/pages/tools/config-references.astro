@@ -288,6 +288,7 @@ import Tool from '../../layouts/Tool.astro';
 		margin-top: 0.6rem;
 	}
 	.results :global(.rollback summary) {
+		padding: 0.15rem 0;
 		cursor: pointer;
 		font-size: 0.88rem;
 	}
@@ -302,7 +303,7 @@ import Tool from '../../layouts/Tool.astro';
 		}
 		.results :global(.findings tr) {
 			display: grid;
-			grid-template-columns: 2.6rem 1fr;
+			grid-template-columns: minmax(2.6rem, max-content) minmax(0, 1fr);
 			border-bottom: 1px solid var(--rule);
 		}
 		.results :global(.findings td) {

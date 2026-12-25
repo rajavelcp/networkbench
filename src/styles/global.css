@@ -239,6 +239,7 @@ strong {
 /* Square, with a hairline edge, like the key labels and code boxes: a rounded pill was the one
    shape the site's hairline system did not have (2026-12-08). */
 .chip {
+	max-width: 100%;
 	padding: 0.25rem 0.6rem;
 	border: 1px solid var(--rule);
 	border-radius: 3px;
@@ -246,6 +247,7 @@ strong {
 	color: var(--muted);
 	font: inherit;
 	font-size: 0.84rem;
+	overflow-wrap: anywhere;
 	text-decoration: none;
 	cursor: pointer;
 }

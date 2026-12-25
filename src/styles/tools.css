@@ -5,6 +5,14 @@
 main:has(> .tool) {
 	padding-top: 2rem;
 }
+/* A long name from a paste, with no space in it, breaks rather than widen the page. In a grid, a
+   flex row or a table cell it also has to be allowed to shrink: minmax(0, 1fr), or anywhere. */
+.tool {
+	overflow-wrap: break-word;
+}
+.tool :is(h2, h3) {
+	overflow-wrap: anywhere;
+}
 
 .tool .crumb {
 	margin-bottom: 0.3rem;
@@ -30,6 +38,7 @@ main:has(> .tool) {
 /* Forms */
 .tool .form {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1.1rem;
 	margin-top: 2.5rem;
 }
@@ -41,6 +50,8 @@ main:has(> .tool) {
 }
 .tool .field {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	max-width: 100%;
 	gap: 0.35rem;
 }
 /* :where so a page's own min-width (e.g. a wide name field) wins over this default. */
@@ -128,7 +139,7 @@ main:has(> .tool) {
 	color: var(--muted);
 	font-size: 0.9rem;
 }
-.tool .hint a {
+.tool :is(.hint, .note, .facts) a {
 	padding: 0.2rem 0;
 }
 .tool .error {
@@ -277,6 +288,9 @@ main:has(> .tool) {
 	justify-content: space-between;
 	gap: 1rem;
 }
+.tool .head-row > button {
+	flex: none;
+}
 
 /* Numbers in a row of tiles, kept compact: they sum up what follows. */
 .tool .stats {
@@ -316,7 +330,7 @@ main:has(> .tool) {
 /* Label / value list. */
 .tool .facts {
 	display: grid;
-	grid-template-columns: 9rem 1fr;
+	grid-template-columns: 9rem minmax(0, 1fr);
 	margin: 0;
 	border-top: 1px solid var(--rule);
 }
@@ -346,7 +360,9 @@ main:has(> .tool) {
 }
 
 /* Data tables. */
+/* Positioned, so a screen reader heading in a wide table scrolls with it, not the page. */
 .tool .scroll {
+	position: relative;
 	overflow-x: auto;
 }
 .tool .data {
@@ -376,8 +392,13 @@ main:has(> .tool) {
 	font-size: 0.85rem;
 	white-space: nowrap;
 }
-.tool .data .wrap-any {
+.tool .data .wrap-any,
+.tool .data td.what {
 	overflow-wrap: anywhere;
+}
+/* pre-line keeps the line breaks a cell has between its items. */
+.tool .data .mono.wrap-any {
+	white-space: pre-line;
 }
 .tool .data th.num {
 	text-align: right;
@@ -503,6 +524,14 @@ main:has(> .tool) {
 	font-size: 0.78rem;
 	white-space: nowrap;
 }
+/* A badge that holds a name from a paste or a registry, not one of the tool's own words. */
+.tool .badge.long {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.tool a.badge {
+	padding-block: 0.12rem;
+}
 .tool .badge.ok {
 	background: color-mix(in srgb, var(--led) 16%, var(--bg));
 	color: var(--accent);
@@ -563,7 +592,7 @@ main:has(> .tool) {
 
 @media (max-width: 560px) {
 	.tool .facts {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.tool .facts > dt {
 		padding-bottom: 0;

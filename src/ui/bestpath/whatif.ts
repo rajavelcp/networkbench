@@ -1,7 +1,7 @@
 // "How could path N win?" on the BGP best path tool: each single change that makes it the best
 // path.
 
-import { copyButton, make, makeButton } from '../../lib/dom';
+import { copyButton, make, makeButton, scrollRegion } from '../../lib/dom';
 import { capital } from '../../lib/format';
 import type { Suggestion, WhatIf } from '../../lib/bestpath/whatif';
 
@@ -13,7 +13,7 @@ function suggestionItem(s: Suggestion, tryIt: (s: Suggestion) => void) {
 		make('div', 'suggestion-head', make('strong', '', capital(s.summary)), !s.allOrders && make('span', 'badge warn', 'only in some orders')),
 		make('p', 'muted', `Where: ${s.where}.`),
 		(s.changes.length > 1 || s.lever === 'prepend') && make('p', 'muted', s.changes.map((c) => `Path ${c.id}: ${c.text}`).join('; ')),
-		lines !== undefined && make('div', 'lines', make('pre', 'output', lines), copyButton(() => lines)),
+		lines !== undefined && make('div', 'lines', scrollRegion(make('pre', 'output', lines), 'Commands'), copyButton(() => lines)),
 		makeButton('btn-quiet try-it', 'Try it in the table', () => tryIt(s)),
 	);
 }

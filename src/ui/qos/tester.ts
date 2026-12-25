@@ -52,7 +52,7 @@ function mark(layout: Layout, result?: Classification) {
 
 // The class name in the answer leads to its row.
 function classLink(id: string, name: string, sure: boolean) {
-	const a = linkTo(name, id, `badge ${sure ? 'ok' : ''}`);
+	const a = linkTo(name, id, `badge long ${sure ? 'ok' : ''}`);
 	a.addEventListener('click', (event) => {
 		event.preventDefault();
 		const row = document.getElementById(id);

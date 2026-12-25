@@ -116,7 +116,7 @@ export function neighboursSection(t: NeighbourTable, origin: number, hasGraph: b
 			'',
 			...positionShares(n, t.ranked ? family : undefined).flatMap((p, i) => [i ? ', ' : '', make('span', 'position', POSITION_TEXT[p.position], p.share ? make('span', 'muted', ` ${p.share}`) : '')]),
 		);
-		const cellsOut: Cell[] = [asLink(n.asn), holder, country, where];
+		const cellsOut: Cell[] = [asLink(n.asn), [holder, 'wrap-any'], country, where];
 		if (!t.ranked) return cellsOut;
 		const routes = n.routes ? n.routes[family].toLocaleString('en') : '–';
 		return [[rank === undefined ? '' : String(rank), 'num'], ...cellsOut.slice(0, 3), [routes, 'num'], where];

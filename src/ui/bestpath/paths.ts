@@ -77,7 +77,7 @@ function askRow(columns: Column[], { asked, ask }: TableActions) {
 			const shown = asked === c.id;
 			const button = makeButton('btn-quiet ask', shown ? 'Shown below' : 'How could it win?', () => ask(c.id));
 			button.setAttribute('aria-pressed', String(shown));
-			button.setAttribute('aria-label', shown ? `Path ${c.id}: shown below` : `How could path ${c.id} win?`);
+			button.setAttribute('aria-label', shown ? `Shown below: path ${c.id}` : `How could it win? Path ${c.id}`);
 			return make('td', '', button);
 		}),
 	);
@@ -104,7 +104,7 @@ export function pathsTable(v: View, actions: TableActions): HTMLElement {
 	const rows = v.rows.map((row) => valueRow(row, v.columns, actions));
 	if (v.decision?.status === 'decided' && v.columns.some((c) => c.state === 'not-best')) rows.push(askRow(v.columns, actions));
 	// Focusable, so the columns past the edge can be reached with the arrow keys.
-	const box = focusableTable('The paths, one column each', 'paths', [make('th', 'label'), ...v.columns.map(columnHead)], rows);
+	const box = focusableTable('The paths, one column each', 'paths', [make('th', 'label', make('span', 'sr-only', 'Attribute')), ...v.columns.map(columnHead)], rows);
 	box.classList.add('paths-box');
 	box.addEventListener('scroll', () => markEdges(box), { passive: true });
 	return box;

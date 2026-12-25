@@ -223,8 +223,9 @@ export function copyButton(getText: () => string, label: string | Node = 'Copy',
 	return button;
 }
 
-// Text to paste somewhere, under its title and a Copy button.
-export const outputBlock = (title: string, text: string): Node[] => [make('div', 'head-row', make('span', 'muted', title), copyButton(() => text)), make('pre', 'output', text)];
+// Text to paste somewhere, under its title and a Copy button. `name` tells apart two boxes
+// of the same title on one page, for a screen reader.
+export const outputBlock = (title: string, text: string, name = title): Node[] => [make('div', 'head-row', make('span', 'muted', title), copyButton(() => text)), scrollRegion(make('pre', 'output', text), name)];
 
 // A small Copy beside one value (`link-btn copy`), named for screen readers by what it copies,
 // that says when it has copied. The packet decoder shows it under the pointer.
@@ -353,7 +354,7 @@ export function rawResponse(data: unknown, what = 'raw RDAP response'): HTMLElem
 		'raw',
 		make('summary', '', make('span', 'show', `Show ${what}`), make('span', 'hide', `Hide ${what}`), make('span', 'count', `${lines.toLocaleString('en')} lines`)),
 		make('div', 'head-row', make('span', 'muted', 'As it was sent, in JSON.'), copyButton(() => text)),
-		make('pre', 'output', code),
+		scrollRegion(make('pre', 'output', code), what),
 	);
 	details.addEventListener('toggle', () => {
 		if (details.open && !code.textContent) code.textContent = text;
@@ -395,7 +396,12 @@ export function replaceText(box: HTMLTextAreaElement, text: string): boolean {
 // its end. Checked again on scroll and when the window changes width.
 const fading = new Set<HTMLElement>();
 let fadeOnResize = false;
-const fadeIfMore = (el: HTMLElement) => el.classList.toggle('more', el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+const fadeIfMore = (el: HTMLElement) => {
+	el.classList.toggle('more', el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+	// Only a line that scrolls takes the keyboard's focus, so the arrow keys can scroll it.
+	if (el.scrollWidth > el.clientWidth + 1) el.tabIndex = 0;
+	else el.removeAttribute('tabindex');
+};
 export function fadeLongLines(lines: Iterable<HTMLElement>) {
 	for (const el of fading) if (!el.isConnected) fading.delete(el);
 	for (const el of lines) {

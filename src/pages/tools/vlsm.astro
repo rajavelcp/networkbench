@@ -67,7 +67,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { statusLine } from '../../lib/outcome';
 	import { describeAllocation, planSubnets, readInUse, readNeeds } from '../../lib/vlsm';
-	import { $, copyButton, link, make, params, setParams, stat, table, toolHref } from '../../lib/dom';
+	import { $, copyButton, link, make, params, scrollRegion, setParams, stat, table, toolHref } from '../../lib/dom';
 
 	const block = $<HTMLInputElement>('#block');
 	const growth = $<HTMLSelectElement>('#growth');
@@ -170,7 +170,7 @@ WAN link 2	2`;
 						table(
 							['Name', 'Needed', 'Usable', 'Subnet', 'Usable range'],
 							rows.map((r) => [
-								r.name,
+								[r.name, 'wrap-any'],
 								[String(r.hosts), 'num'],
 								[r.usable.toLocaleString('en'), 'num'],
 								[link(r.subnet, toolHref('subnet', r.subnet, cloud ? `&c=${cloud}` : '')), 'mono'],
@@ -186,7 +186,7 @@ WAN link 2	2`;
 						'section',
 						'',
 						make('div', 'head-row', make('h2', '', 'Free'), copyButton(() => free.map(cidr).join('\n'))),
-						make('pre', 'output', make('code', '', free.map(cidr).join('\n'))),
+						scrollRegion(make('pre', 'output', make('code', '', free.map(cidr).join('\n'))), 'Free space'),
 					)
 				: make('p', 'note ok', 'The block is fully used.'),
 		);

@@ -4,7 +4,7 @@ import type { AclEntry, FilterList, PrefixListEntry } from '../../lib/acl/cisco'
 import type { SampleTry } from '../../lib/acl/examples';
 import type { ListReport } from '../../lib/acl/report';
 import { EMPTY_LIST, blocksDiscovery, explain, seqList } from '../../lib/acl/words';
-import { checkbox, copyButton, make, makeButton, tableFrame } from '../../lib/dom';
+import { checkbox, copyButton, make, makeButton, scrollRegion, tableFrame } from '../../lib/dom';
 import { findingBadge } from '../../lib/findings';
 import { packetTester, routeTester } from './testers';
 import { kindLabel, shortText } from './words';
@@ -118,6 +118,6 @@ function cleanedList(list: FilterList, { removed, text }: { removed: number[]; t
 			make('p', 'muted', `Without ${seqList(list, removed)}, every packet or route gets the same answer as before. Shadowed lines are kept for you to look at.${list.entries.some((e) => e.rejected) ? ' Lines the router rejects are left out too.' : ''}`),
 			copyButton(() => text),
 		),
-		make('pre', 'output', text),
+		scrollRegion(make('pre', 'output', text), `${list.name}, cleaned up`),
 	);
 }
