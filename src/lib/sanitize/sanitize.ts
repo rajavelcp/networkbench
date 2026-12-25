@@ -234,6 +234,12 @@ export class Sanitizer {
 		const text = readable(source);
 		const raw = text.split('\n');
 		const keep = new Set(options.keep);
+		// The same address or mask stands on many lines, and is read once.
+		const parsedOnce = new Map<string, ReturnType<typeof parseAddress>>();
+		const parse = (text: string) => {
+			if (!parsedOnce.has(text)) parsedOnce.set(text, parseAddress(text));
+			return parsedOnce.get(text)!;
+		};
 		const checks: Check[] = [];
 		const counts = { secrets: 0, names: 0, addresses: 0, texts: 0, words: 0 };
 		const secrets = new Map<string, number>();
@@ -277,7 +283,7 @@ export class Sanitizer {
 				if (found) addName(i, bare(found), prefix);
 			}
 		});
-		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l) => l.replace(DIFF_SIGN, (sign) => sign.replace(/\S/g, ''))).join('\n')))) if (!parseAddress(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l) => l.replace(DIFF_SIGN, (sign) => sign.replace(/\S/g, ''))).join('\n')))) if (!/[.:]/.test(word) || !parse(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
 		raw.forEach((line, i) => {
 			const found = ANY_NAME.exec(beforeCommand(line.trim()).command)?.groups?.n;
 			if (found && !INTERFACE.test(bare(found))) addName(i, bare(found), 'NAME');
@@ -313,12 +319,12 @@ export class Sanitizer {
 			const uses = raw.flatMap((line, i) =>
 				[...line.matchAll(ADDRESS)].flatMap((m) => {
 					const text = m[0].split('/')[0];
-					const parsed = parseAddress(text);
+					const parsed = parse(text);
 					const length = m[1] !== undefined ? Number(m[1]) : lengthAfter(line.slice(m.index + m[0].length).trim().split(/\s+/));
 					// 192.0.0.0 looks like a mask, and is left as it is, but with a length behind it is a network.
 					const mask = isMask(text);
 					if (!parsed || (mask && !length)) return [];
-					const to = mask ? parsed.value : parseAddress(this.addresses.map(text, length ?? networks.get(text)))!.value;
+					const to = mask ? parsed.value : parse(this.addresses.map(text, length ?? networks.get(text)))!.value;
 					const zeros = /(?:\.0)*$/.exec(text)![0].length / 2;
 					// A network larger than the part of an address that is replaced is no point inside another.
 					const point = parsed.family === 4 ? (length ?? networks.get(text) ?? (zeros > 1 ? 32 - 8 * zeros : 32)) >= 24 : (length ?? networks.get(text) ?? 128) >= 64;
@@ -416,7 +422,7 @@ export class Sanitizer {
 		const mapAddresses = (word: string, after: string[]) =>
 			word.replace(ADDRESS, (whole, length?: string) => {
 				const address = length === undefined ? whole : whole.slice(0, whole.lastIndexOf('/'));
-				if (!parseAddress(address) || isMask(address)) return whole;
+				if (!parse(address) || isMask(address)) return whole;
 				const to = this.addresses.map(address, length !== undefined ? Number(length) : (lengthAfter(after) ?? networks.get(address)));
 				return length === undefined ? to : `${to}/${length}`;
 			});
@@ -486,7 +492,7 @@ export class Sanitizer {
 				if (net) return put(`${net[1]}.${system(net[2].toLowerCase())}.00`, 'address');
 			} else if (MAC.test(word) || WWN.test(word) || NET.test(word)) return;
 			const mapped = OID.test(word) ? word : mapAddresses(word, tokens.slice(i + 1, i + 3).map((t) => t.text));
-			const rest = OID.test(word) ? '' : word.replaceAll('\\', '').replace(ADDRESS, (whole) => (parseAddress(whole.split('/')[0]) ? ' ' : whole));
+			const rest = OID.test(word) ? '' : word.replaceAll('\\', '').replace(ADDRESS, (whole) => (parse(whole.split('/')[0]) ? ' ' : whole));
 			// Addresses with nothing but numbers around them: a prefix, a range, a port.
 			if (rest.includes(' ') && !/[a-z]/i.test(rest)) {
 				if (!options.addresses || rest === ' ' && isMask(word)) return;

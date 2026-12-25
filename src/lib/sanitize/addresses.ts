@@ -57,7 +57,20 @@ const SLOTS = 15;
 
 // A mask or a wildcard, as its prefix length; null for anything else.
 export function maskLength(text: string): number | null {
-	const parsed = /^\d+\.\d+\.\d+\.\d+$/.test(text) ? parseAddress(text) : null;
+	if (!/^\d+\.\d+\.\d+\.\d+$/.test(text)) return null;
+	let length = lengths.get(text);
+	if (length === undefined) {
+		if (lengths.size > 50_000) lengths.clear();
+		lengths.set(text, (length = readMask(text)));
+	}
+	return length;
+}
+
+// The masks read so far: the same few stand on most lines.
+const lengths = new Map<string, number | null>();
+
+function readMask(text: string): number | null {
+	const parsed = parseAddress(text);
 	if (!parsed) return null;
 	const bits = parsed.value.toString(2).padStart(32, '0');
 	if (/^1*0*$/.test(bits)) return bits.lastIndexOf('1') + 1;
@@ -66,8 +79,7 @@ export function maskLength(text: string): number | null {
 
 // Whether an address on its own is a mask or a wildcard. 0.0.0.0 to 0.255.255.255 are kept anyway.
 export const isMask = (text: string) => {
-	const length = maskLength(text);
-	return length !== null && (/^(255|254|252|248|240|224|192|128)\./.test(text) || /^\d+\.255\.255\.255$/.test(text));
+	return (/^(255|254|252|248|240|224|192|128)\./.test(text) || /^\d+\.255\.255\.255$/.test(text)) && maskLength(text) !== null;
 };
 
 export class AddressMap {
@@ -78,6 +90,8 @@ export class AddressMap {
 	// configuration holds addresses from more /8 blocks than there are free ones.
 	private lead = 8;
 	private lead6 = 28;
+	// Replacements already worked out, as a configuration names most addresses more than once.
+	private known = new Map<string, string>();
 
 	constructor(private coin: Coin = randomCoin) {}
 
@@ -99,6 +113,8 @@ export class AddressMap {
 		const lead6 = blocks6.size <= slots6(28) ? 28 : 32;
 		if (lead6 !== this.lead6 || blocks6.size + this.slots6.size > slots6(lead6)) this.slots6.clear();
 		this.lead6 = lead6;
+		// The blocks may be laid out in another way now.
+		this.known.clear();
 		return { short4: lead > 8, short6: lead6 > 28 };
 	}
 
@@ -165,6 +181,13 @@ export class AddressMap {
 	// The replacement for an address, or for the network it is when `length` is given and it has no
 	// bits past it.
 	map(text: string, length?: number): string {
+		const key = `${text}/${length}`;
+		let to = this.known.get(key);
+		if (to === undefined) this.known.set(key, (to = this.replacement(text, length)));
+		return to;
+	}
+
+	private replacement(text: string, length?: number): string {
 		const parsed = parseAddress(text);
 		if (!parsed) return text;
 		const { family, value } = parsed;
