@@ -95,6 +95,13 @@ import Tool from '../../layouts/Tool.astro';
 				single <code>no access-list</code> line removes the whole list. VLANs are added and removed as
 				sets, however the configuration writes them.
 			</p>
+			<p>
+				The device holds one route-map entry, track or VRF by a name or number, so when its first line
+				changes, the old one is removed before the new one is set, with a warning. A new class goes to
+				the end of a policy-map, so classes that must come after it are removed and added again. A
+				scheduled IP SLA operation cannot be changed and is configured again. The console and the first
+				five vty lines are never removed, and certificates are left alone.
+			</p>
 			<h2>Order</h2>
 			<p>
 				Features, VRFs, VLANs, ACLs, prefix-lists, class-maps, route-maps and policy-maps are created
@@ -106,7 +113,8 @@ import Tool from '../../layouts/Tool.astro';
 				The commands are indented like a configuration, with the section lines they belong under. Paste
 				them in configuration mode: as with a pasted configuration, a line that is not valid in the
 				current section is taken by the section above it. There are no <code>exit</code> lines, since
-				one too many would leave configuration mode. The rules are the usual Cisco forms and are tested
+				one too many would leave configuration mode; where a line could be taken by the wrong section,
+				the way in is given again from the top. The rules are the usual Cisco forms and are tested
 				against each other, not against a device, so keep the undo commands at hand and try a change in
 				a lab first when you can.
 			</p>
@@ -214,8 +222,13 @@ import Tool from '../../layouts/Tool.astro';
 		detected.textContent = detectedText(platform.value, fix.platform, { whose: 'their' });
 
 		if (!fix.text) {
-			results.replaceChildren(make('p', 'note ok', 'The running configuration already matches the intended one: there is nothing to change.'));
-			outcome.say('Nothing to change.');
+			const left = fix.warnings.map((w) => make('p', 'note warn', w));
+			results.replaceChildren(
+				left.length
+					? make('div', 'notes', ...left, make('p', 'note', 'There are no commands to give for the rest: it already matches.'))
+					: make('p', 'note ok', 'The running configuration already matches the intended one: there is nothing to change.'),
+			);
+			outcome.say(left.length ? 'No commands, but read the warnings.' : 'Nothing to change.');
 			return;
 		}
 

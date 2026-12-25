@@ -16,7 +16,7 @@
 import { YAML11_SCHEMA, dump } from 'js-yaml';
 import { plural } from '../format';
 import type { Platform } from './references';
-import type { Block, NoteLevel, Remediation } from './remediate';
+import { type Block, type NoteLevel, type Remediation, opensMode } from './remediate';
 
 export interface AnsibleOptions {
 	// The play's hosts; a placeholder when empty.
@@ -100,6 +100,8 @@ export function ansibleTasks(remediation: Remediation): AnsibleTask[] {
 			}
 			// Consecutive top-level blocks share one task; a section's lines get their own.
 			const last = tasks.at(-1);
+			// A line that opens a section leaves the device in it, so what follows is a task of its own.
+			if (current && opensMode(b.context, current.lines.at(-1)?.text ?? '')) current = null;
 			if (!current) {
 				current = last && !last.banner && !b.context.length && !last.parents.length ? last : configTask(b);
 				if (current !== last) tasks.push(current);

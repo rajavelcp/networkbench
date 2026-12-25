@@ -25,6 +25,7 @@
 // that use them, and removed after those sections stop using them.
 import { type Platform, type PlatformChoice, detectPlatform } from '../platform';
 import { type AuditFinding, type ConfigObject, audit, interfaceName } from './references';
+import { fullNames, readBoth } from './remediate-read';
 import { commandFor } from './removal';
 import { type ConfigLine, parseTree } from './tree';
 
@@ -74,13 +75,40 @@ const NOISE = /^(building configuration|current configuration|version\s|end$|las
 const squash = (s: string) => s.replace(/[ \t]+/g, ' ').trim();
 
 function toNodes(lines: ConfigLine[], top = true): Node[] {
-	return lines
+	const nodes = lines
 		.filter((l) => !(top && NOISE.test(l.text)))
 		.map((l) => {
-			const text = squash(l.text);
+			// A banner's text is kept as it is, spaces too.
+			const text = /^banner\s/i.test(l.text) ? l.text : squash(l.text);
 			return { text, key: keyOf(text), lower: text.toLowerCase(), children: joinVlanLists(toNodes(l.children, false)), source: l };
 		});
+	return oncePerKey(nodes);
 }
+
+// A section written twice (two "interface Gi1" blocks) is one section, and of two lines for one
+// setting the last holds, as when the text is typed in.
+function oncePerKey(nodes: Node[]): Node[] {
+	const out: (Node | null)[] = [];
+	const seen = new Map<string, number>();
+	for (const n of nodes) {
+		const i = VLAN_LIST.test(n.lower) ? undefined : seen.get(n.key);
+		const o = i === undefined ? null : out[i];
+		const section = !!o && (o.children.length > 0 || n.children.length > 0 || n.key.startsWith('interface '));
+		if (i !== undefined && o && section && sameName(o, n)) {
+			out[i] = { ...o, children: joinVlanLists(oncePerKey([...o.children, ...n.children])) };
+			continue;
+		}
+		if (i !== undefined && o && !section && sameName(o, n) && (n.key.startsWith('=') || n.lower.startsWith('no ') !== o.lower.startsWith('no '))) out[i] = null;
+		seen.set(n.key, out.length);
+		out.push(n);
+	}
+	return out.filter((n) => n !== null);
+}
+
+// The same line, but for how an interface in it is spelled and the case of the words a rule reads.
+const sameText = (a: string, b: string) => a === b || fullNames(a) === fullNames(b);
+// Whether two lines with one key are about the same thing: names are case-sensitive.
+const sameName = (a: Node, b: Node) => a.key.startsWith('=') || sameInterface(a, b) || sameText(a.text.replace(/^no /, ''), b.text.replace(/^no /, ''));
 
 // --- Lists of VLANs
 
@@ -177,6 +205,10 @@ interface Replace {
 	negateWords?: number;
 	// The old line must be removed before the new one is set.
 	removeFirst?: boolean;
+	// What is removed first is the whole old line, though "no" plus the first words removes the setting.
+	removeWhole?: boolean;
+	// The matched text holds a name, and names are case-sensitive.
+	cased?: boolean;
 	// What the line sets, when that is not the matched text itself (an ACL's direction, not its name).
 	slot?: (m: RegExpExecArray) => string;
 }
@@ -193,7 +225,7 @@ const REPLACE: Replace[] = [
 	{ re: /^bandwidth\b/i, negateWords: 1 },
 	{ re: /^speed\b/i, negateWords: 1 },
 	{ re: /^duplex\b/i, negateWords: 1 },
-	{ re: /^ip address (?!.*\bsecondary\b)/i, negateWords: 2 },
+	{ re: /^ip address(?=$| (?!.*\bsecondary\b))/i, negateWords: 2 },
 	{ re: /^switchport mode\b/i, negateWords: 2 },
 	{ re: /^switchport access vlan\b/i, negateWords: 3 },
 	{ re: /^switchport trunk native vlan\b/i, negateWords: 4 },
@@ -215,19 +247,34 @@ const REPLACE: Replace[] = [
 	// IOS: a new remote-as is set over the old one. "no neighbor X remote-as" would delete the
 	// neighbor and everything configured for it (description, password, route-maps, activate).
 	{ re: /^neighbor \S+ remote-as\b/i },
-	{ re: /^update-source\b/i, negateWords: 1 },
+	// Set over the old one: between "no neighbor X route-map OLD out" and the new line, every route
+	// would be sent to the neighbor.
+	{ re: /^neighbor \S+ (description|password|update-source|ebgp-multihop|local-as|weight|timers|maximum-prefix|advertisement-interval|ttl-security|version)\b/i },
+	{ re: /^(neighbor \S+ (?:route-map|prefix-list|filter-list|distribute-list)) \S+ (in|out)$/i, slot: (m) => `${m[1]} ${m[2]}` },
+	{ re: /^(route-map|prefix-list|filter-list) \S+ (in|out)$/i, slot: (m) => `${m[1]} ${m[2]}` },
+	{ re: /^(peer-keepalive|ip default-gateway|spanning-tree mode|ip (?:tacacs|radius) source-interface|snmp-server (?:location|contact))\b/i },
+	{ re: /^spanning-tree vlan \S+ priority\b/i },
+	{ re: /^standby( \d+)? (priority|timers|name|authentication|ip(?!.*\bsecondary\b))(?= |$)/i },
+	{ re: /^(ip|ipv6) mtu\b/i },
+	{ re: /^ip tcp adjust-mss\b/i },
+	{ re: /^tunnel (source|destination|mode)\b/i, negateWords: 2 },
+	// OSPF area types: whether "no area 1 stub no-summary" takes the area type or only the option is
+	// not stated, so a removal names no option and a change sends the whole old line before the new.
+	{ re: /^area \S+ (stub|nssa)(?! translate)\b/i, negateWords: 3, removeFirst: true, removeWhole: true },
+	{ re: /^default-information originate\b/i, negateWords: 2, removeFirst: true, removeWhole: true },
+	{ re: /^ip sla schedule \d+/i, negateWords: 4, removeFirst: true },
+	{ re: /^(ip|ipv6) prefix-list \S+ description\b/i, cased: true },	{ re: /^update-source\b/i, negateWords: 1 },
 	{ re: /^ebgp-multihop\b/i, negateWords: 1 },
-	{ re: /^service-policy (type \S+ )?input\b/i },
-	{ re: /^service-policy (type \S+ )?output\b/i },
-	{ re: /^ip access-group \S+ (?=in$)/i },
-	{ re: /^ip access-group \S+ (?=out$)/i },
+	// A port holds one policy for each direction, and may refuse a second one.
+	{ re: /^service-policy (type \S+ )?(input|output)\b/i, removeFirst: true },
+	{ re: /^((?:ip|ipv6|mac)(?: port)? (?:access-group|traffic-filter)) \S+ (in|out)\b/i, slot: (m) => `${m[1]} ${m[2]}` },
 	// How people log in to the device. The new value is set over the old one, never "no" first: a
 	// session that drops between the two lines could not be opened again. From Cisco's command
 	// references, Ansible's ios_user and nxos_user modules, and hier_config's NX-OS rules (exec-timeout,
 	// transport input, access-class, username), not from a device.
-	{ re: CREDENTIAL, negateWords: 2 },
+	{ re: CREDENTIAL, negateWords: 2, cased: true },
 	{ re: /^enable (secret|password)( level \d+)?(?= )/i },
-	{ re: /^aaa (authentication|authorization|accounting) (commands \d+|(?!commands\b)\S+) \S+(?= (?!fallback\b))/i },
+	{ re: /^aaa (authentication|authorization|accounting) (commands \d+|(?!commands\b)\S+) \S+(?= (?!fallback\b))/i, cased: true },
 	{ re: /^(tacacs|radius)-server (key|timeout)\b/i, negateWords: 2 },
 	{ re: /^address (ipv4|ipv6)\b/i, negateWords: 2 },
 	// A typed key ("key 7 0822..."), not a key chain's "key 1".
@@ -241,7 +288,8 @@ const REPLACE: Replace[] = [
 	{ re: /^spanning-tree port type\b/i },
 	{ re: /^vn-segment\b/i, negateWords: 1 },
 	{ re: /^name\b/i, negateWords: 1 },
-	{ re: /^rd\b/i, negateWords: 1 },
+	{ re: /^revision\b/i, negateWords: 1 },
+	{ re: /^rd\b/i, removeFirst: true },
 	{ re: /^vni \d+$/i },
 	{ re: /^source-interface\b/i, negateWords: 1 },
 	{ re: /^ip domain[- ]name\b/i },
@@ -249,8 +297,8 @@ const REPLACE: Replace[] = [
 	{ re: /^banner \S+/i, negateWords: 2 },
 	// Entries numbered by sequence: NX-OS ACL lines, prefix-list and list entries with "seq".
 	{ re: /^\d+(?= )/, removeFirst: true },
-	{ re: /^(ip|ipv6) prefix-list \S+ seq \d+(?= )/i, removeFirst: true },
-	{ re: /^ip (as-path access-list|community-list (standard|expanded)) \S+ seq \d+(?= )/i, removeFirst: true },
+	{ re: /^(ip|ipv6) prefix-list \S+ seq \d+(?= )/i, removeFirst: true, cased: true },
+	{ re: /^ip (as-path access-list|community-list (standard|expanded)) \S+ seq \d+(?= )/i, removeFirst: true, cased: true },
 ];
 
 // Lines removed with "no" and the whole line: known to be right for these.
@@ -264,8 +312,7 @@ const FULL_NEGATION = [
 	/^network\b/i,
 	/^redistribute\b/i,
 	/^(ip|ipv6) route\b/i,
-	/^ip access-group\b/i,
-	/^ipv6 traffic-filter\b/i,
+	/^(ip|ipv6|mac)( port)? (access-group|traffic-filter)\b/i,
 	/^service-policy\b/i,
 	/^match\b/i,
 	/^set\b/i,
@@ -281,8 +328,6 @@ const FULL_NEGATION = [
 	/^maximum-paths\b/i,
 	/^send-community\b/i,
 	/^advertise\b/i,
-	/^route-map \S+ (in|out)$/i,
-	/^prefix-list \S+ (in|out)$/i,
 	/^(ip|ipv6) address \S+( \S+)? secondary$/i,
 	/^ipv6 address\b/i,
 	/^vrf member\b/i,
@@ -302,13 +347,29 @@ const FULL_NEGATION = [
 	/^inherit\b/i,
 	/^password\b/i,
 	/^address-family\b/i,
+	/^(route-map|prefix-list|filter-list) \S+ (in|out)$/i,
+	/^ip (mtu|tcp adjust-mss|default-gateway)\b/i,
+	/^peer-keepalive\b/i,
+	/^rd\b/i,
+	/^passive-interface\b/i,
+	/^ip nat\b/i,
 ];
 
 const WARN_ON: [RegExp, string][] = [
 	[/^switchport$/i, 'Removing "switchport" turns the port into a routed port.'],
 	[/^feature\b/i, 'Removing a feature removes all the configuration that depends on it.'],
 	[/^no shutdown$/i, 'This shuts the interface down.'],
+	[/^no switchport$/i, 'This turns the port into a switch port, which removes its IP configuration.'],
 ];
+
+// Lines a running configuration shows with "no" for what is off anyway. When the intended one leaves
+// such a line out, there is nothing to turn on: "aaa new-model" would change how everyone logs in.
+const OFF_ANYWAY = /^no (aaa new-model|ip address|ipv6 address|auto-summary|synchronization|ip directed-broadcast|feature \S+)$/i;
+const LEFT_OFF = /^no ip http (server|secure-server)$/i;
+
+// The protocol a "redistribute" line names, without its options.
+const REDISTRIBUTE = /^redistribute (?:vrf \S+ |maximum-prefix\b)?(?:(?:ospf|ospfv3|eigrp|bgp)(?: \d\S*)?|isis(?: (?!level|metric|route-map|ip\b|match|tag\b|clns)\S+)?|[a-z][\w-]*)/i;
+const REDISTRIBUTE_OPTION = /^(metric-type|metric|route-map|tag|match|subnets|include-connected|nssa-only|level-\S+)$/i;
 
 export function keyOf(text: string): string {
 	const lower = text.toLowerCase();
@@ -318,30 +379,77 @@ export function keyOf(text: string): string {
 	if (/^interface\s/i.test(text)) return `interface ${interfaceName(text.slice(10))}`;
 	for (const rule of REPLACE) {
 		const m = rule.re.exec(text);
-		if (m) return `=${(rule.slot?.(m) ?? m[0]).toLowerCase().trim()}`;
+		if (!m) continue;
+		const slot = (rule.slot?.(m) ?? m[0]).trim();
+		return `=${rule.cased ? slot : slot.toLowerCase()}`;
 	}
+	const redistribute = REDISTRIBUTE.exec(text);
+	if (redistribute) return `=${redistribute[0].toLowerCase()}`;
 	// IOS IPv6 ACL entries end with their sequence number.
 	const seq = /\bsequence (\d+)$/i.exec(text);
 	if (seq) return `=sequence ${seq[1]}`;
-	return lower;
+	return fullNames(lower);
 }
 
 const ruleOf = (text: string) => REPLACE.find((r) => r.re.test(text));
 
 // The command that removes a line, and whether a rule covers it.
-function negate(text: string): ScriptLine[] {
+function negate(text: string, platform: Platform, context: string[] = []): ScriptLine[] {
 	const warn = WARN_ON.find(([re]) => re.test(text));
 	const note = (line: string, known: boolean): ScriptLine => ({
 		text: line,
 		note: warn ? { level: 'warning', message: warn[1] } : known ? undefined : { level: 'check', message: 'No rule is known for removing this command, so the tool put "no" before the whole line, the usual form. Check it.' },
 	});
-	if (/^no\s/i.test(text)) return [note(text.slice(3), true)];
+	if (/^no\s/i.test(text)) {
+		// IOS shows nothing for an interface that is up, so a missing "no shutdown" is no difference there.
+		if (OFF_ANYWAY.test(text) || LEFT_OFF.test(text) || (platform === 'ios' && /^no shutdown$/i.test(text))) return [];
+		if (warn || /^no (neighbor|shutdown)\b/i.test(text)) return [note(text.slice(3), true)];
+		return [{ text: text.slice(3), note: { level: 'check', message: 'The running configuration has this turned off and the intended one does not mention it, so this turns it back on. Check that this is meant.' } }];
+	}
+	if (platform === 'ios' && CREDENTIAL.test(text)) {
+		const user = text.split(' ')[1];
+		return [{ text: `no username ${user}`, note: { level: 'warning', message: `IOS asks to confirm this: enter the line by itself, and not while logged in as ${user}. In a paste, the next line would answer the question.` } }];
+	}
+	if (platform === 'ios' && /^login( local)?$/i.test(text) && /^line /i.test(context[0] ?? '')) {
+		return [{ text: `no ${text}`, note: { level: 'warning', message: 'Without "aaa new-model", this lets anyone who can reach the line in without a password.' } }];
+	}
+	// Cisco's reference, "Using the no Form of the redistribute Command": under BGP, OSPF and RIP, "no
+	// redistribute static route-map X" removes only the route-map, and leaves "redistribute static"
+	// in place with no filter. Without the options the whole line goes under every protocol.
+	if (platform === 'ios' && /^redistribute /i.test(text)) return [{ text: `no ${REDISTRIBUTE.exec(text)?.[0] ?? text}` }];
 	if (/^shutdown$/i.test(text)) return [note('no shutdown', true)];
 	const seq = /^(\d+) /.exec(text);
 	if (seq) return [note(`no ${seq[1]}`, true)];
 	const rule = ruleOf(text);
 	if (rule?.negateWords) return [note(`no ${text.split(' ').slice(0, rule.negateWords).join(' ')}`, true)];
 	return [note(`no ${text}`, FULL_NEGATION.some((re) => re.test(text)))];
+}
+
+// What goes before a new value when the old one does not simply give way to it.
+function clearing(from: string, to: string, platform: Platform, context: string[]): ScriptLine[] {
+	const rule = ruleOf(to);
+	if (rule?.removeWhole) return [{ text: `no ${from}` }];
+	return rule?.removeFirst || /\bsequence \d+$/i.test(to) ? negate(from, platform, context) : [];
+}
+
+// A "redistribute" line whose options change. The new line sets its options over the old ones, so the
+// ones it no longer has are taken off, by name where the protocol removes only what is named.
+function redistributeChange(from: string, to: string, context: string[]): ScriptLine[] {
+	const base = REDISTRIBUTE.exec(from)![0];
+	const options = (text: string) => {
+		const found = new Map<string, string>();
+		let name = '';
+		for (const word of text.slice(REDISTRIBUTE.exec(text)![0].length).split(' ').filter(Boolean)) {
+			if (REDISTRIBUTE_OPTION.test(word)) name = word.toLowerCase();
+			found.set(name, found.has(name) ? `${found.get(name)} ${word}` : word);
+		}
+		return found;
+	};
+	const [was, is] = [options(from), options(to)];
+	const gone = [...was].filter(([name, value]) => !is.has(name) || (name === 'match' && is.get(name) !== value)).map(([, value]) => value);
+	if (!gone.length) return [{ text: to }];
+	const some = /^router (bgp|ospf|ospfv3|rip)\b/i.test(context[0] ?? '');
+	return [{ text: some ? `no ${base} ${gone.join(' ')}` : `no ${base}` }, { text: to }];
 }
 
 // A user whose line changes. The new line is set over the old one, except where the device does
@@ -374,9 +482,12 @@ function userChange(from: string, to: string, platform: Platform): ScriptLine[] 
 
 // --- Section rules
 
-const PHYSICAL = /^(ethernet|gigabitethernet|tengigabitethernet|fastethernet|twentyfivegige|fortygigabitethernet|hundredgige|twogigabitethernet|mgmt)\d[\d/]*$/;
+const PHYSICAL = /^(ethernet|gigabitethernet|tengigabitethernet|fastethernet|twentyfivegige|twentyfivegigabitethernet|fortygigabitethernet|fiftygige|hundredgige|twohundredgige|fourhundredgige|twogigabitethernet|fivegigabitethernet|appgigabitethernet|serial|cellular|mgmt)\d[\d/:]*$/;
 
 const NESTED_REMOVE = [/^neighbor\b/i, /^address-family\b/i, /^template\b/i, /^class\b/i, /^vni \d+/i, /^member vni\b/i, /^vrf\b/i, /^key \d+$/i];
+
+// Lines cannot be removed, except the vty lines past the first five on IOS.
+const FIXED_LINE = /^line (?!vty (?:[5-9]|\d\d)\b)/;
 
 function removeSection(n: Node, top: boolean): ScriptLine[] {
 	const text = n.text;
@@ -384,11 +495,12 @@ function removeSection(n: Node, top: boolean): ScriptLine[] {
 	if (top) {
 		if (lower.startsWith('interface ')) {
 			const name = interfaceName(text.slice(10));
-			if (PHYSICAL.test(name)) return [{ text: `default ${text}`, note: { level: 'warning', message: 'A physical interface cannot be removed; this resets it to its defaults.' } }];
+			if (PHYSICAL.test(name)) return [{ text: `default ${text}`, note: { level: 'warning', message: /^mgmt/.test(name) ? 'This removes the address of the management interface. If you are connected through it, you lose the device.' : 'A physical interface cannot be removed; this resets it to its defaults.' } }];
 			return [{ text: `no ${text}` }];
 		}
 		if (/^route-map \S+ (permit|deny) \d+$/i.test(text) || /^(ip|ipv6) access-list\b/i.test(text) || /^object-group\b/i.test(text) || /^(vrf (definition|context)|ip vrf|key chain)\b/i.test(text)) return [{ text: `no ${text}` }];
 		if (/^route-map \S+$/i.test(text)) return [{ text: `no ${text}` }];
+		if (/^line vty /i.test(text)) return [{ text: `no ${text}`, note: { level: 'warning', message: 'This removes the lines and closes the sessions on them. IOS may also remove the vty lines after them.' } }];
 		if (/^vlan [\d,-]+$/i.test(text)) return [{ text: `no ${text}` }];
 		if (/^router \S+ \S+$/i.test(text)) return [{ text: `no ${text}` }];
 		if (/^(track \d+|ip sla \d+)\b/i.test(text)) return [{ text: `no ${n.source.words.slice(0, lower.startsWith('track') ? 2 : 3).join(' ')}` }];
@@ -409,13 +521,37 @@ function removeSection(n: Node, top: boolean): ScriptLine[] {
 // Where a top-level section goes: definitions before the lines that use them, and removed after.
 function rankOf(text: string): number | null {
 	const t = text.toLowerCase();
-	if (/^(vrf (definition|context)|ip vrf|vlan)\b/.test(t)) return 0;
+	if (/^(vrf (definition|context)|ip vrf|vlan( \d|$))/.test(t)) return 0;
 	if (/^(object-group|key chain|ip sla)\b/.test(t)) return 1;
 	if (/^(track|ip access-list|ipv6 access-list|access-list)\b/.test(t)) return 2;
 	if (/^((ip|ipv6) prefix-list|ip as-path|ip community-list)\b/.test(t)) return 3;
 	if (/^class-map\b/.test(t)) return 4;
 	if (/^route-map\b/.test(t)) return 5;
+	if (/^vlan access-map\b/.test(t)) return 5;
 	if (/^policy-map\b/.test(t)) return 6;
+	return null;
+}
+
+// Sections that others name and that no list above holds. Removed late like the rest, but only as
+// sections: a single line of these commands can be a setting whose "no" would undo the new value.
+const NAMED_SECTION = /^(flow (record|exporter|monitor)|crypto (ikev2|ipsec|isakmp (policy|profile)|keyring|map|dynamic-map)|bfd-template|template|parameter-map)\b/i;
+
+// What a header names, for sections and lines where the rest of the header can change. The device
+// holds one object by that name, so the old one must not be removed after the new one is set.
+function identityOf(text: string): string | null {
+	const forms: [RegExp, string][] = [
+		[/^(route-map \S+) (?:permit|deny) (\d+)$/i, 'route-map'],
+		[/^track (\d+)\b/i, 'track'],
+		[/^class-map (?:type (\S+) )?(?:match-(?:any|all) )?(\S+)$/i, 'class-map'],
+		[/^(?:ip vrf|vrf definition) (\S+)$/i, 'vrf'],
+		[/^(ip access-list) (?:standard |extended )?(\S+)$/i, 'acl'],
+		[/^object-group (?:ip |ipv6 )?(?:network|service|address|port|v6-network|v6-service) (\S+)/i, 'object-group'],
+		[/^crypto ipsec (transform-set) (\S+)/i, 'transform-set'],
+	];
+	for (const [re, kind] of forms) {
+		const m = re.exec(text);
+		if (m) return `${kind} ${m.slice(1).join(' ')}`;
+	}
 	return null;
 }
 
@@ -424,11 +560,11 @@ function rankOf(text: string): number | null {
 // other change, in the reverse order, so a login works at each step.
 const LOGIN_ORDER = [/^(username|enable)\b/i, /^aaa new-model$/i, /^(tacacs|radius)(-server)?\b/i, /^aaa group\b/i, /^aaa\b/i];
 
-function phaseOf(text: string, removing: boolean): number {
+function phaseOf(text: string, removing: boolean, section = false): number {
 	const login = LOGIN_ORDER.findIndex((re) => re.test(text));
 	if (login >= 0) return removing ? 70 - login : login === 4 ? 50 : 20 + login;
 	if (/^feature\b/i.test(text) || /^nv overlay\b/i.test(text)) return removing ? 95 : 0;
-	const rank = rankOf(text);
+	const rank = NAMED_SECTION.test(text) && section ? 4 : rankOf(text);
 	if (rank === null) return 50;
 	return removing ? 90 - rank : 10 + rank;
 }
@@ -455,15 +591,35 @@ function emit(out: Out, phase: number, section: string, context: string[], lines
 // A section and everything under it, as lines to add.
 function addAll(n: Node, out: Out, phase: number, section: string, context: string[]) {
 	emit(out, phase, section, context, toSet(n.text));
-	for (const c of n.children) addAll(c, out, phase, section, [...context, n.text]);
+	for (const c of inOrderToSet(n.children, [...context, n.text])) addAll(c, out, phase, section, [...context, n.text]);
 }
 
 const sameInterface = (a: Node, b: Node) => /^interface\s/i.test(a.text) && a.key === b.key;
 
+// The lines of an interface in an order the device takes: the port made routed, then its VRF, which
+// removes the addresses set before it, then the primary address before the secondary ones.
+function inOrderToSet<T extends { text: string }>(lines: T[], context: string[]): T[] {
+	if (context.length !== 1 || !/^interface /i.test(context[0])) return lines;
+	let out = lines;
+	const before = (first: RegExp, then: RegExp) => {
+		const at = out.findIndex((l) => then.test(l.text));
+		const late = out.filter((l, i) => i > at && first.test(l.text));
+		if (at >= 0 && late.length) out = [...out.slice(0, at), ...late, ...out.slice(at).filter((l) => !late.includes(l))];
+	};
+	const LAYER3 = /^(ip|ipv6|standby|hsrp|vrrp|fabric forwarding)\b(?! vrf)/i;
+	before(VRF_LINE, LAYER3);
+	before(/^encapsulation dot1q\b/i, LAYER3);
+	before(/^no switchport$/i, new RegExp(`${LAYER3.source}|${VRF_LINE.source}`, 'i'));
+	before(/^ip address (?!.*\bsecondary\b)/i, /^ip address .*\bsecondary\b/i);
+	return out;
+}
+
 const VRF_LINE = /^(vrf member|vrf forwarding|ip vrf forwarding)\b/i;
 
 // IOS named ACLs show no sequence numbers: their entries are in order.
-const isOrderedAcl = (n: Node) => /^ip access-list (standard|extended) /i.test(n.text) && n.children.length > 0 && n.children.every((c) => !/^\d+ /.test(c.text) && !/\bsequence \d+$/i.test(c.text));
+// The same goes for an intended ACL written without them.
+const isEntryLine = (n: Node) => /^(\d+ |sequence \d+ )?(permit|deny|remark|evaluate)\b/i.test(n.text);
+const isOrderedAcl = (n: Node) => /^(ip|ipv6) access-list /i.test(n.text) && n.children.some(isEntryLine) && n.children.filter(isEntryLine).every((c) => !/^(\d+|sequence \d+) /i.test(c.text) && !/\bsequence \d+$/i.test(c.text));
 
 // An entry without its sequence number: what makes two entries the same to the device.
 const entryBody = (text: string) =>
@@ -481,14 +637,77 @@ function movedEntries(run: Node[], want: Node[]): Set<Node> {
 	return new Set(run.filter((r) => wantByKey.get(r.key)?.text !== r.text && set.has(entryBody(r.text))));
 }
 
-function diffChildren(run: Node[], want: Node[], context: string[], out: Out, phase: number, section: string) {
+// The names in `run` that have to go and be added again for the list to end in the order of `want`,
+// on a device that adds at the end.
+function outOfOrder(run: string[], want: string[]): string[] {
+	const kept = run.filter((n) => want.includes(n));
+	const result = [...kept, ...want.filter((n) => !run.includes(n))];
+	const first = result.findIndex((n, i) => want[i] !== n);
+	return first < 0 ? [] : kept.slice(first);
+}
+
+// A static route up to its next hop, without distance, name, tag or track: the device holds one of
+// each, so another distance for the same next hop needs the old line gone first.
+const ROUTE = /^(ip|ipv6) route\b/i;
+const routeId = (text: string) => {
+	const m = /^((?:ip|ipv6) route (?:vrf \S+ )?(?:\S+\/\d+|\S+ \d+\.\d+\.\d+\.\d+)) (.+)$/i.exec(text);
+	return (m ? `${m[1]} ${m[2].replace(/ (\d+|name|tag|track|permanent|global|multicast)( .*)?$/i, '')}` : text).toLowerCase();
+};
+// The old routes that can wait until the new ones are set, so the way back to whoever is connected
+// is never missing.
+const waits = (r: Node, want: Node[]) => ROUTE.test(r.text) && !want.some((w) => routeId(w.text) === routeId(r.text));
+
+const MATCH_VALUES = /^(match (?:(?:ip|ipv6) (?:address|next-hop|route-source)(?: prefix-list)?|tag|community|extcommunity|as-path|interface)) (?!prefix-list )/i;
+
+function diffChildren(runAll: Node[], wantAll: Node[], context: string[], out: Out, phase: number, section: string) {
 	const { platform } = out;
+	const neg = (text: string) => negate(text, platform, context);
+	let run = runAll;
+	let want = wantAll;
+
+	// Traffic takes the first class that matches, and a new class goes to the end of the policy. IOS has
+	// "insert-before" only for flexible packet matching, so the classes after it are added again.
+	const isClass = (n: Node) => /^class (?!(type \S+ )?class-default$)/i.test(n.text);
+	if (/^policy-map /i.test(context[0]) && context.length === 1) {
+		const again = outOfOrder(run.filter(isClass).map((n) => n.key), want.filter(isClass).map((n) => n.key));
+		if (again.length) {
+			const lines = run.filter((n) => isClass(n) && again.includes(n.key));
+			emit(out, phase, section, context, lines.map((n) => ({ text: `no ${n.text}` })));
+			run = run.filter((n) => !lines.includes(n));
+			out.warnings.add(`${context[0]} has classes in another order. A class is added at the end, so ${lines.map((n) => n.text).join(', ')} ${lines.length === 1 ? 'is' : 'are'} removed and added again in the intended order. Until then that traffic is in class-default.`);
+		}
+	}
+	const isServer = (n: Node) => /^server /i.test(n.text);
+	if (/^aaa group server /i.test(context[0]) && outOfOrder(run.filter(isServer).map((n) => n.key), want.filter(isServer).map((n) => n.key)).length) {
+		out.warnings.add(`${context[0]} lists its servers in another order, which is the order they are tried in. The commands do not change the order of servers that stay: remove and add them by hand, one at a time.`);
+	}
+	// IOS adds the values of a match line to those of the same kind that are there, and "no" takes off
+	// the ones it names.
+	const matchChanges: ScriptLine[] = [];
+	if (/^route-map /i.test(context[0]) && platform === 'ios') {
+		const kindOf = (n: Node) => (/ exact/i.test(n.text) ? undefined : MATCH_VALUES.exec(n.text)?.[1]);
+		for (const r of run) {
+			const kind = kindOf(r);
+			const w = kind && want.find((n) => kindOf(n) === kind);
+			if (!w || w.key === r.key) continue;
+			const [was, is] = [r, w].map((n) => n.text.slice(kind.length + 1).split(' '));
+			const [added, gone] = [is.filter((v) => !was.includes(v)), was.filter((v) => !is.includes(v))];
+			if (added.length) matchChanges.push({ text: `${kind} ${added.join(' ')}` });
+			if (gone.length) matchChanges.push({ text: `no ${kind} ${gone.join(' ')}` });
+			run = run.filter((n) => n !== r);
+			want = want.filter((n) => n !== w);
+			count(out, section, 'changed');
+		}
+	}
+	// "no passive-interface X" is an exception to "passive-interface default", and goes with it.
+	const passiveGone = run.some((n) => n.lower === 'passive-interface default') && !want.some((n) => n.lower === 'passive-interface default');
 	const runKeys = new Map(run.map((n) => [n.key, n]));
 	const wantKeys = new Map(want.map((n) => [n.key, n]));
-	const removals: ScriptLine[] = [];
-	const changes: ScriptLine[] = [];
+	let removals: ScriptLine[] = [];
+	const changes: ScriptLine[] = [...matchChanges];
 	const movedLast: ScriptLine[] = [];
 	const nested: (() => void)[] = [];
+	const last: (() => void)[] = [];
 	let vrfChanged = false;
 	const isAcl = /^(ip|ipv6) access-list /i.test(context.at(-1) ?? '');
 	const moved = isAcl ? movedEntries(run, want) : new Set<Node>();
@@ -497,23 +716,29 @@ function diffChildren(run: Node[], want: Node[], context: string[], out: Out, ph
 	for (const r of run) {
 		if (wantKeys.has(r.key)) continue;
 		if (VRF_LINE.test(r.text)) vrfChanged = true;
+		if (passiveGone && /^no passive-interface /i.test(r.text)) continue;
+		if (LEFT_OFF.test(r.text) || (/^no /i.test(r.text) && !neg(r.text).length)) continue;
 		if (r.children.length) {
-			nested.unshift(() => emit(out, phase, section, context, removeSection(r, false)));
+			// A BGP template goes after the neighbors that use it.
+			const remove = () => emit(out, phase, section, context, removeSection(r, false));
+			if (/^template /i.test(r.text)) last.push(remove);
+			else nested.unshift(remove);
 			count(out, section, 'removed', 1);
 		} else {
 			// Cisco's guide moves a rule on NX-OS by adding it at its new place first, so that its
 			// traffic always has a rule. IOS takes no second copy of an entry, so there it goes first.
-			if (nxosAcl && moved.has(r)) movedLast.push(...negate(r.text));
-			else removals.push(...negate(r.text));
+			if ((nxosAcl && moved.has(r)) || waits(r, want)) movedLast.push(...neg(r.text));
+			else removals.push(...neg(r.text));
 			count(out, section, 'removed');
 		}
 	}
 	// IOS: an entry the list still holds elsewhere is not added again, so the old copy goes first.
-	if (isAcl && !nxosAcl) for (const r of run) if (moved.has(r) && wantKeys.has(r.key)) removals.push(...negate(r.text));
+	if (isAcl && !nxosAcl) for (const r of run) if (moved.has(r) && wantKeys.has(r.key)) removals.push(...neg(r.text));
 	for (const w of want) {
 		const r = runKeys.get(w.key);
 		if (!r) {
 			if (VRF_LINE.test(w.text)) vrfChanged = true;
+			if (/^no ip address$/i.test(w.text)) continue;
 			if (w.children.length) {
 				nested.push(() => addAll(w, out, phase, section, context));
 				count(out, section, 'added', 1);
@@ -524,38 +749,52 @@ function diffChildren(run: Node[], want: Node[], context: string[], out: Out, ph
 			continue;
 		}
 		if (r.children.length || w.children.length) {
-			if (r.text !== w.text && !sameInterface(r, w)) {
+			if (!sameText(r.text, w.text) && !sameInterface(r, w)) {
 				// Same key, different header ("no X" against "X" with children): replace it.
 				nested.push(() => {
 					emit(out, phase, section, context, removeSection(r, false));
 					addAll(w, out, phase, section, context);
 				});
 				count(out, section, 'changed');
-			} else if (isOrderedAcl(r) || isOrderedAcl(w)) {
-				nested.push(() => orderedAcl(r, w, context, out, phase, section));
 			} else {
 				nested.push(() => diffChildren(r.children, w.children, [...context, w.text], out, phase, section));
 			}
 			continue;
 		}
-		if (r.text === w.text || sameVlans(r.text, w.text)) continue;
+		if (sameText(r.text, w.text) || sameVlans(r.text, w.text)) continue;
 		if (VRF_LINE.test(w.text)) vrfChanged = true;
 		const goneAlready = isAcl && !nxosAcl && moved.has(r);
-		if (!goneAlready && (ruleOf(w.text)?.removeFirst || /\bsequence \d+$/i.test(w.text))) changes.push(...negate(r.text));
-		changes.push(...changeTo(r.text, w.text));
+		if (platform === 'ios' && REDISTRIBUTE.test(r.text) && REDISTRIBUTE.test(w.text)) changes.push(...redistributeChange(r.text, w.text, context));
+		else {
+			if (!sameName(r, w)) changes.push(...neg(r.text));
+			else if (REDISTRIBUTE.test(r.text) && !/^no /i.test(w.text)) changes.push(...neg(r.text));
+			else if (!goneAlready && !/^no /i.test(r.text) && !/^no /i.test(w.text)) changes.push(...clearing(r.text, w.text, platform, context));
+			changes.push(...changeTo(r.text, w.text));
+		}
 		count(out, section, 'changed');
 	}
 
 	// Changing an interface's VRF removes its layer-3 configuration (addresses, anycast gateway,
 	// routing): set its lines again after the VRF line. Setting a line that is there does no harm.
 	if (vrfChanged) {
-		const keep = /^(description|shutdown|no shutdown|mtu|switchport)\b/i;
+		const keep = /^(no )?(description|shutdown|mtu|switchport|service-policy|channel-group|speed|duplex|negotiation|bandwidth|delay|load-interval|encapsulation|spanning-tree|storm-control|cdp|lldp|logging|snmp)\b/i;
 		const again = want.filter((w) => !VRF_LINE.test(w.text) && !w.children.length && !keep.test(w.text) && !changes.some((c) => c.text === w.text));
 		changes.push(...again.map((w) => ({ text: w.text })));
+		// Sections go with it too: an HSRP group on NX-OS.
+		for (const w of want.filter((n) => n.children.length && runKeys.has(n.key))) nested.push(() => addAll(w, out, phase, section, context));
 		out.warnings.add(`Changing the VRF of ${context.join(' > ')} removes its layer-3 configuration; the commands set it again after the VRF.`);
 	}
-	emit(out, phase, section, context, [...removals, ...changes, ...movedLast]);
-	nested.forEach((f) => f());
+	// A port takes "no ip address" only while it is routed.
+	const toSwitchPort = removals.filter((l) => /^switchport$/i.test(l.text));
+	if (toSwitchPort.length) removals = [...removals.filter((l) => !toSwitchPort.includes(l)), ...toSwitchPort];
+	// A route-map entry whose last match goes matches every route, so the new matches are set first.
+	if (/^route-map /i.test(context[0]) && platform === 'ios') {
+		const matches = removals.filter((l) => /^no match /i.test(l.text));
+		removals = removals.filter((l) => !matches.includes(l));
+		movedLast.push(...matches);
+	}
+	emit(out, phase, section, context, [...removals, ...inOrderToSet(changes, context), ...movedLast]);
+	[...nested, ...last].forEach((f) => f());
 }
 
 // The lines that turn one ordered list without sequence numbers into another in place, or null:
@@ -564,6 +803,10 @@ function diffChildren(run: Node[], want: Node[], context: string[], out: Out, ph
 // which can be one that the running list uses for another entry.
 function inPlace(run: string[], want: string[]): { gone: string[]; added: string[] } | null {
 	const [a, b] = [run.map(entryBody), want.map(entryBody)];
+	// More at the end, and nothing the device would take for an entry it has.
+	const more = want.slice(a.length);
+	const isNew = (t: string, i: number) => entryBody(t) === t.toLowerCase() && (/^remark\b/i.test(t) || !b.slice(0, a.length + i).includes(entryBody(t)));
+	if (a.length && more.length && a.every((t, i) => b[i] === t) && more.every(isNew)) return { gone: [], added: more };
 	if (new Set(a).size !== a.length || new Set(b).size !== b.length) return null;
 	const kept = a.filter((t) => b.includes(t));
 	if (!kept.length || kept.some((t, i) => b[i] !== t)) return null;
@@ -572,20 +815,30 @@ function inPlace(run: string[], want: string[]): { gone: string[]; added: string
 	return { gone: run.filter((_, i) => !b.includes(a[i])), added };
 }
 
+// NX-OS takes an entry a second time, so there an intended list without numbers is only edited here
+// when it is the same or can be changed in place; otherwise its entries are added and the old removed.
+function canEditInOrder(r: Node, w: Node, platform: Platform): boolean {
+	const [a, b] = [r, w].map((n) => n.children.filter(isEntryLine).map((c) => c.text));
+	return platform === 'ios' || a.map(entryBody).join('\n') === b.map(entryBody).join('\n') || !!inPlace(a, b);
+}
+
 // An IOS ACL without sequence numbers: entries added at the end, or entries removed, can be done
 // in place, as Cisco's document 23602 does; anything else needs the ACL removed and created again.
 function orderedAcl(r: Node, w: Node, context: string[], out: Out, phase: number, section: string) {
-	const a = r.children.map((c) => c.text);
-	const b = w.children.map((c) => c.text);
-	// Compared without numbers: the running side may show them when the intended one has none.
-	if (a.map(entryBody).join('\n') === b.map(entryBody).join('\n')) return;
+	const [a, b] = [r, w].map((n) => n.children.filter(isEntryLine).map((c) => c.text));
+	// Settings of the list ("statistics per-entry") are lines like any other.
+	const settings = (n: Node) => n.children.filter((c) => !isEntryLine(c));
+	const neg = (text: string) => negate(text, out.platform);
 	const inner = [...context, w.text];
+	const others = () => diffChildren(settings(r), settings(w), inner, out, phase, section);
+	// Compared without numbers: the running side may show them when the intended one has none.
+	if (a.map(entryBody).join('\n') === b.map(entryBody).join('\n')) return others();
 	const edit = inPlace(a, b);
 	if (edit) {
-		emit(out, phase, section, inner, [...edit.gone.flatMap(negate), ...edit.added.map((text) => ({ text }))]);
+		emit(out, phase, section, inner, [...edit.gone.flatMap(neg), ...edit.added.map((text) => ({ text }))]);
 		if (edit.gone.length) count(out, section, 'removed', edit.gone.length);
 		if (edit.added.length) count(out, section, 'added', edit.added.length);
-		return;
+		return others();
 	}
 	out.warnings.add(`${w.text} has entries reordered or changed and no sequence numbers, so it is removed and created again. While it is being recreated, traffic it filters may be dropped.`);
 	emit(out, phase, section, context, [{ text: `no ${r.text}`, note: { level: 'warning', message: 'The ACL is removed and created again.' } }]);
@@ -596,7 +849,7 @@ function orderedAcl(r: Node, w: Node, context: string[], out: Out, phase: number
 // Top-level lines that form one ordered list without sequence numbers: IOS numbered ACLs and
 // AS-path and community lists. Only additions at the end can be made in place.
 function listId(text: string): string | null {
-	const m = /^(access-list \S+|ip as-path access-list \S+|ip community-list (?:(?:standard|expanded) )?\S+) (permit|deny|remark)\b/i.exec(text);
+	const m = /^boot system /i.test(text) ? ['', 'boot system'] : /^(access-list \S+|ip as-path access-list \S+|ip community-list (?:(?:standard|expanded) )?\S+) (permit|deny|remark)\b/i.exec(text);
 	return m ? m[1] : null;
 }
 
@@ -624,7 +877,7 @@ function diffLists(run: Node[], want: Node[], out: Out) {
 // run, and an entry without a number goes to the end of the list. Compared without the numbers,
 // as a running configuration shows them and an intended one may not. A list numbered on both sides
 // is compared entry by entry, like any other line.
-const PREFIX_ENTRY = /^((?:ip|ipv6) prefix-list \S+) (seq \d+ )?(permit|deny) /i;
+const PREFIX_ENTRY = /^((?:ip|ipv6) prefix-list \S+|ip as-path access-list \S+|ip community-list (?:standard|expanded) \S+) (seq \d+ )?(permit|deny) /i;
 
 function diffPrefixLists(run: Node[], want: Node[], out: Out): Set<Node> {
 	const handled = new Set<Node>();
@@ -633,6 +886,8 @@ function diffPrefixLists(run: Node[], want: Node[], out: Out): Set<Node> {
 	for (const id of new Set([...run, ...want].map(idOf).filter((x): x is string => !!x))) {
 		const [a, b] = [run, want].map((nodes) => nodes.filter((n) => idOf(n) === id));
 		if (!a.length || !b.length || (a.every(numbered) && b.every(numbered))) continue;
+		// Lists that never show a number are compared by diffLists.
+		if (!/ prefix-list /i.test(` ${id} `) && ![...a, ...b].some(numbered)) continue;
 		for (const n of [...a, ...b]) handled.add(n);
 		const [from, to] = [a, b].map((nodes) => nodes.map((n) => n.text));
 		if (from.map(entryBody).join('\n') === to.map(entryBody).join('\n')) continue;
@@ -685,16 +940,30 @@ const ranges = (ids: number[]) => {
 export function rows(blocks: Block[], platform: Platform): ScriptLine[] {
 	const indent = platform === 'nxos' ? '  ' : ' ';
 	const out: ScriptLine[] = [];
+	// The section the device is in: the lines that opened it, in order.
 	let open: string[] = [];
-	for (const b of blocks) {
+	const enter = (context: string[]) => {
 		let same = 0;
-		while (same < b.context.length && same < open.length && b.context[same] === open[same]) same++;
-		for (let i = same; i < b.context.length; i++) out.push({ text: indent.repeat(i) + b.context[i] });
-		for (const l of b.lines) out.push({ ...l, text: l.text.split('\n').map((t, k) => (k ? t : indent.repeat(b.context.length) + t)).join('\n') });
-		open = [...b.context, b.lines.at(-1)?.text ?? ''];
+		while (same < context.length && same < open.length && context[same] === open[same]) same++;
+		// A line for the section above is taken there only when the current one does not know it.
+		// "address-family" under an NX-OS neighbor is the neighbor's, so the way in is given again.
+		if (open.slice(same).some((_, i) => opensMode(open.slice(0, same + i), open[same + i]))) same = 0;
+		for (let i = same; i < context.length; i++) out.push({ text: indent.repeat(i) + context[i] });
+		open = [...context];
+	};
+	for (const b of blocks) {
+		const depth = b.context.length;
+		b.lines.forEach((l, i) => {
+			if (i === 0 || opensMode(b.context, b.lines[i - 1].text)) enter(b.context);
+			out.push({ ...l, text: l.text.split('\n').map((t, k) => (k ? t : indent.repeat(depth) + t)).join('\n') });
+			open = [...b.context, l.text];
+		});
 	}
 	return out;
 }
+
+// Whether a line under these sections opens one whose commands can also be meant for the section above.
+export const opensMode = (context: string[], text: string) => /^(router|vrf) /i.test(context[0] ?? '') && /^(address-family .+|neighbor \S+|vrf \S+|template .+)$/i.test(text);
 
 export const render = (blocks: Block[], platform: Platform) =>
 	rows(blocks, platform)
@@ -794,26 +1063,119 @@ function warnDeactivated(blocks: Block[], run: Node[], takers: Set<Node>, warnin
 	}
 }
 
+// Policy-maps, class-maps and object-groups can hold one another: the ones used come first.
+function byUse(nodes: Node[]): Node[] {
+	const kinds: [RegExp, RegExp][] = [
+		[/^policy-map (?:type \S+ )?(\S+)$/i, /^service-policy (?:type \S+ )?(?:input |output )?(\S+)$/i],
+		[/^class-map (?:type \S+ )?(?:match-(?:any|all) )?(\S+)$/i, /^match (?:not )?class-map (\S+)$/i],
+		[/^object-group \S+ (\S+)$/i, /^group-object (\S+)$/i],
+	];
+	let out = nodes;
+	for (const [header, use] of kinds) {
+		const mine = out.filter((n) => header.test(n.text));
+		const named = new Map(mine.map((n) => [header.exec(n.text)![1], n]));
+		const uses = (n: Node): string[] => n.children.flatMap((c) => [use.exec(c.text)?.[1] ?? '', ...uses(c)]);
+		const done: Node[] = [];
+		const visit = (n: Node, seen: Node[]) => {
+			if (done.includes(n) || seen.includes(n)) return;
+			for (const name of uses(n)) if (named.has(name)) visit(named.get(name)!, [...seen, n]);
+			done.push(n);
+		};
+		mine.forEach((n) => visit(n, []));
+		let next = 0;
+		out = out.map((n) => (mine.includes(n) ? done[next++] : n));
+	}
+	return out;
+}
+
+// An IP SLA operation cannot be changed once it is scheduled (IP SLAs command reference, "ip sla"):
+// it is removed, which takes its schedule and reactions too, and configured again. Gives the
+// running lines without the operations that go this way.
+function rebuildSla(run: Node[], want: Node[], out: Out): Node[] {
+	const flat = (n: Node): string => [n.text, ...n.children.map(flat)].join('\n');
+	const about = (n: Node) => /^ip sla (?:(?:schedule|reaction-configuration|reaction-trigger) )?(\d+)\b/i.exec(n.text)?.[1];
+	const isOperation = (n: Node) => /^ip sla \d+$/i.test(n.text);
+	const wanted = new Map(want.filter(isOperation).map((n) => [n.key, n]));
+	const again = new Set<string>();
+	const removed = new Set<string>();
+	for (const n of run.filter(isOperation)) {
+		const w = wanted.get(n.key);
+		if (!w) removed.add(about(n)!);
+		else if (flat(w) !== flat(n) && run.some((x) => /^ip sla schedule /i.test(x.text) && about(x) === about(n))) again.add(about(n)!);
+	}
+	for (const id of again) {
+		emit(out, phaseOf('ip sla', false), `ip sla ${id}`, [], [{ text: `no ip sla ${id}`, note: { level: 'warning', message: 'A scheduled operation cannot be changed, so it is removed and configured again. A track that follows it goes down in between.' } }]);
+	}
+	return run.filter((n) => {
+		const id = about(n);
+		return !id || (!again.has(id) && (isOperation(n) || !removed.has(id)));
+	});
+}
+
+// An address that moves from one interface to another: the device refuses an address that overlaps
+// one of another interface, so the old interface gives it up before any is set. Gives the running
+// configuration as it is after that.
+function freeAddresses(run: Node[], want: Node[], out: Out): Node[] {
+	const isInterface = (n: Node) => n.key.startsWith('interface ');
+	const vrfOf = (n: Node) => (/ (\S+)$/.exec(n.children.find((c) => VRF_LINE.test(c.text))?.text ?? '')?.[1] ?? '').toLowerCase();
+	// "ip address 10.0.0.1 255.255.255.0" and "10.0.0.1/24" as the first and last address of the subnet.
+	const subnet = (n: Node): [number, number] | null => {
+		const m = /^ip address (\d+\.\d+\.\d+\.\d+)(?:\/(\d+)| (\d+\.\d+\.\d+\.\d+))/i.exec(n.text);
+		if (!m) return null;
+		const number = (t: string) => t.split('.').reduce((sum, part) => sum * 256 + Number(part), 0);
+		const size = m[2] ? 2 ** (32 - Number(m[2])) : 2 ** 32 - number(m[3]);
+		const first = number(m[1]) - (number(m[1]) % size);
+		return [first, first + size - 1];
+	};
+	const overlap = (a: Node, b: Node) => {
+		const [x, y] = [subnet(a), subnet(b)];
+		return x && y ? x[0] <= y[1] && y[0] <= x[1] : /^ipv6 address /i.test(a.text) && a.lower === b.lower && !/ (fe80\S*|autoconfig|dhcp)\b/.test(a.lower);
+	};
+	const isAddress = (n: Node) => /^(ip|ipv6) address \S/i.test(n.text);
+	const runByKey = new Map(run.map((n) => [n.key, n]));
+	const gained = want.filter(isInterface).flatMap((w) => {
+		const known = new Set(runByKey.get(w.key)?.children.map((c) => c.lower));
+		return w.children.filter((c) => isAddress(c) && !known.has(c.lower)).map((address) => ({ key: w.key, name: w.text, vrf: vrfOf(w), address }));
+	});
+	return run.map((r) => {
+		const w = isInterface(r) && want.find((n) => n.key === r.key);
+		if (!w) return r;
+		const kept = new Set(w.children.map((c) => c.lower));
+		const lost = r.children.filter((c) => isAddress(c) && !kept.has(c.lower) && gained.some((g) => g.key !== r.key && g.vrf === vrfOf(r) && overlap(g.address, c)));
+		if (!lost.length) return r;
+		// "no ip address" takes the secondary addresses too: those that stay are set again after.
+		const primary = lost.some((c) => /^ip address /i.test(c.text) && !/ secondary\b/i.test(c.text));
+		const gone = r.children.filter((c) => lost.includes(c) || (primary && /^ip address /i.test(c.text)));
+		const lines = [...(primary ? ['no ip address'] : []), ...gone.filter((c) => !primary || !/^ip address /i.test(c.text)).map((c) => `no ${c.text}`)];
+		const to = [...new Set(gained.filter((g) => lost.some((c) => overlap(g.address, c)) && g.key !== r.key).map((g) => g.name))].join(', ');
+		emit(out, 49, w.text, [w.text], lines.map((text) => ({ text, note: { level: 'warning', message: `The address moves to ${to}, which cannot take it while it is here. A session through this address drops.` } })));
+		count(out, w.text, 'removed', lost.length);
+		return { ...r, children: r.children.filter((c) => !gone.includes(c)) };
+	});
+}
+
 export function remediate(runningText: string, intendedText: string, platformChoice: PlatformChoice = 'auto'): Remediation {
 	const platform = platformChoice === 'auto' ? detectPlatform(`${runningText}\n${intendedText}`) : platformChoice;
-	const want = toNodes(parseTree(intendedText));
-	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set() };
+	const read = readBoth(parseTree(runningText), parseTree(intendedText), platform);
+	const want = toNodes(read.want);
+	const out: Out = { platform, blocks: [], summary: new Map(), warnings: new Set(read.warnings) };
 	const takers = new Set<Node>();
-	const run = toNodes(parseTree(runningText)).map((n) => {
+	const run = freeAddresses(toNodes(read.run), want, out).map((n) => {
 		const w = platform === 'ios' && n.lower.startsWith('router bgp ') && want.find((x) => x.key === n.key);
 		return w ? { ...n, children: withoutGoneNeighbors(n.children, w.children, [n.text], out.warnings, takers) } : n;
 	});
 
-	const isList = (n: Node) => !n.children.length && !!listId(n.text);
+	const inOrder = diffPrefixLists(run, want, out);
+	const isList = (n: Node) => !n.children.length && !inOrder.has(n) && !!listId(n.text) && (platform === 'ios' || !/^boot /i.test(n.text));
 	const isVlanLine = (n: Node) => /^vlan [\d,-]+$/i.test(n.text);
 	diffLists(run.filter(isList), want.filter(isList), out);
-	const inOrder = diffPrefixLists(run, want, out);
 
 	// VLANs: one set, whether written as ranges or sections.
 	const vRun = vlanSet(run.filter(isVlanLine));
 	const vWant = vlanSet(want.filter(isVlanLine));
 	const added = [...vWant].filter((v) => !vRun.has(v));
-	const gone = [...vRun].filter((v) => !vWant.has(v));
+	// The default VLANs cannot be removed, and one of them in the line makes the device refuse all of it.
+	const gone = [...vRun].filter((v) => !vWant.has(v) && v !== 1 && !(v >= 1002 && v <= 1005));
 	if (added.length) {
 		emit(out, phaseOf('vlan', false), 'vlan', [], [{ text: `vlan ${ranges(added)}` }]);
 		count(out, 'vlan', 'added', added.length);
@@ -828,8 +1190,12 @@ export function remediate(runningText: string, intendedText: string, platformCho
 	for (const w of want.filter((n) => isVlanLine(n) && n.children.length && !vRun.has(Number(n.text.slice(5))))) {
 		diffChildren([], w.children, [w.text], out, phaseOf(w.text, false), w.text);
 	}
-	const runRest = rest(run).concat(run.filter(vlanSection));
-	const wantRest = rest(want).concat(want.filter(vlanSection));
+	const runSections = run.filter(vlanSection);
+	const wantSections = want.filter(vlanSection);
+	// A VLAN that stays but has nothing under it any more is only on a list of VLANs.
+	for (const r of runSections) if (!wantSections.some((w) => w.key === r.key)) wantSections.push({ ...r, children: [] });
+	const wantRest = byUse(rest(want).concat(wantSections));
+	const runRest = rebuildSla(byUse(rest(run).concat(runSections)), wantRest, out);
 
 	// Top-level sections, each at its phase.
 	const runKeys = new Map(runRest.map((n) => [n.key, n]));
@@ -837,9 +1203,38 @@ export function remediate(runningText: string, intendedText: string, platformCho
 	// A prefix-list entry that gets another number: the old copy goes first, as in an IOS ACL.
 	const isEntry = (n: Node) => PREFIX_ENTRY.test(n.text);
 	const moved = movedEntries(runRest.filter(isEntry), wantRest.filter(isEntry));
-	for (const r of moved) emit(out, phaseOf(r.text, false), r.text, [], negate(r.text));
+	for (const r of moved) emit(out, phaseOf(r.text, false), r.text, [], negate(r.text, platform));
+	// Objects whose header changes: one object to the device, though two different lines.
+	const newByIdentity = new Map(wantRest.filter((w) => !runKeys.has(w.key)).map((w) => [identityOf(w.text), w]));
+	newByIdentity.delete(null);
+	const inPlaceOf = new Map<Node, Node>();
+	const replaced = new Set<Node>();
 	for (const r of runRest) {
 		if (wantKeys.has(r.key)) continue;
+		const successor = newByIdentity.get(identityOf(r.text));
+		if (successor) {
+			count(out, successor.text, 'changed');
+			replaced.add(successor);
+			if (/^(class-map|crypto ipsec transform-set)\b/i.test(r.text)) {
+				inPlaceOf.set(successor, r);
+				continue;
+			}
+			const vrf = /^(ip vrf|vrf definition)\b/i.test(r.text);
+			const message = vrf
+				? 'IOS holds one VRF by this name, so the old form is removed first. This takes the addresses off all its interfaces until the commands below set them again.'
+				: 'The device holds one object by this name and number, so the old one is removed before the new one is set. What uses it is without it in between.';
+			emit(out, phaseOf(successor.text, false), r.text, [], [{ text: removeSection(r, true)[0].text, note: { level: 'warning', message } }]);
+			continue;
+		}
+		if (FIXED_LINE.test(r.lower)) {
+			out.warnings.add(`The intended configuration has no "${r.text}". The device always has these lines, so the commands leave them as they are.`);
+			continue;
+		}
+		if (LEFT_OFF.test(r.text)) {
+			out.warnings.add(`The running configuration has "${r.text}" and the intended one does not mention it. The commands leave it off.`);
+			continue;
+		}
+		if (!r.children.length && /^no /i.test(r.text) && !negate(r.text, platform).length) continue;
 		if (moved.has(r)) {
 			count(out, r.text, 'removed');
 			continue;
@@ -847,37 +1242,50 @@ export function remediate(runningText: string, intendedText: string, platformCho
 		// A section with nothing under it (an empty route-map sequence) is still removed as one.
 		const asSection = removeSection(r, true);
 		const known = !asSection.some((l) => l.note?.level === 'check');
-		emit(out, phaseOf(r.text, true), r.text, [], r.children.length || known ? asSection : negate(r.text));
+		// A port-channel goes after its members have left it, unless its address is needed elsewhere.
+		const bundle = r.key.startsWith('interface port-channel') && !r.children.some((c) => /^ip(v6)? address \S/i.test(c.text));
+		const phase = bundle || waits(r, wantRest) ? 60 : phaseOf(r.text, true, r.children.length > 0);
+		emit(out, phase, r.text, [], r.children.length || known ? asSection : negate(r.text, platform));
 		count(out, r.text, 'removed');
 	}
 	for (const w of wantRest) {
 		const r = runKeys.get(w.key);
-		const phase = phaseOf(w.text, false);
+		const phase = phaseOf(w.text, false, w.children.length > 0);
+		const old = inPlaceOf.get(w);
+		if (old) {
+			const message = 'This name is in use with another type. Whether the device takes the new type over the old one is not known here: if it refuses, take the name out of what uses it, remove it, and add it again.';
+			emit(out, phase, w.text, [], [{ text: w.text, note: { level: 'warning', message } }]);
+			diffChildren(old.children, w.children, [w.text], out, phase, w.text);
+			continue;
+		}
 		if (!r) {
 			addAll(w, out, phase, w.text, []);
-			count(out, w.text, 'added');
+			if (!replaced.has(w)) count(out, w.text, 'added');
 			continue;
 		}
 		if (!r.children.length && !w.children.length) {
-			if (r.text === w.text) continue;
-			const lines: ScriptLine[] = CREDENTIAL.test(w.text) && CREDENTIAL.test(r.text) ? userChange(r.text, w.text, platform) : ruleOf(w.text)?.removeFirst && !moved.has(r) ? [...negate(r.text), { text: w.text }] : [{ text: w.text }];
+			if (sameText(r.text, w.text)) continue;
+			// Two names that differ in case only, as in an SNMP community: the old one has to go.
+			const first = !sameName(r, w) ? negate(r.text, platform) : moved.has(r) || /^no /i.test(r.text) || /^no /i.test(w.text) ? [] : clearing(r.text, w.text, platform, []);
+			const lines: ScriptLine[] = CREDENTIAL.test(w.text) && CREDENTIAL.test(r.text) ? userChange(r.text, w.text, platform) : [...first, { text: w.text }];
 			emit(out, phase, w.text, [], lines);
 			count(out, w.text, 'changed');
 			continue;
 		}
-		if (r.text !== w.text && !sameInterface(r, w)) {
+		if (!sameText(r.text, w.text) && !sameInterface(r, w)) {
 			emit(out, phaseOf(r.text, true), r.text, [], removeSection(r, true));
 			addAll(w, out, phase, w.text, []);
 			count(out, w.text, 'changed');
-		} else if (isOrderedAcl(r) || isOrderedAcl(w)) {
+		} else if ((isOrderedAcl(r) || isOrderedAcl(w)) && canEditInOrder(r, w, platform)) {
 			orderedAcl(r, w, [], out, phase, w.text);
 		} else {
 			diffChildren(r.children, w.children, [w.text], out, phase, w.text);
 		}
 	}
 
-	// In phase order; within a phase, as found. Consecutive blocks with the same context merge.
-	const sorted = out.blocks.map((b, i) => ({ b, i })).sort((x, y) => x.b.phase - y.b.phase || x.i - y.i).map((x) => x.b);
+	// In phase order; within a phase, as found, but what is removed at the end goes the other way
+	// round, users before what they use. Consecutive blocks with the same context merge.
+	const sorted = out.blocks.map((b, i) => ({ b, i })).sort((x, y) => x.b.phase - y.b.phase || (x.b.phase >= 80 ? y.i - x.i : x.i - y.i)).map((x) => x.b);
 	const blocks: Block[] = [];
 	for (const b of sorted) {
 		const last = blocks.at(-1);
@@ -887,7 +1295,7 @@ export function remediate(runningText: string, intendedText: string, platformCho
 
 	if (platform === 'ios') warnDeactivated(blocks, run, takers, out.warnings);
 
-	const MANAGEMENT = /^(line (vty|con)|interface mgmt|aaa |username |ip ssh|ssh |tacacs|radius|vrf context management|ip http)/i;
+	const MANAGEMENT = /^(?:no |default )?(line (vty|con)|interface mgmt|aaa |username |ip ssh|ssh |tacacs|radius|vrf context management|ip http)/i;
 	if (blocks.some((b) => MANAGEMENT.test(b.context[0] ?? '') || b.lines.some((l) => MANAGEMENT.test(l.text)))) {
 		out.warnings.add('These commands change management access (lines, the management interface, AAA or SSH). Keep a second session open while you apply them.');
 	}

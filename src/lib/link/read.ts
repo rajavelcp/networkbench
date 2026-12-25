@@ -60,7 +60,7 @@ const kindOf = (id: string): InterfaceKind => {
 
 // The interfaces an "interface" line names: one, or the ports of "range Gi1/0/1 - 4, Gi1/0/7" and
 // NX-OS's "Ethernet1/1-4".
-function namesOf(node: ConfigLine): string[] {
+export function namesOf(node: ConfigLine): string[] {
 	const range = node.lower[1] === 'range';
 	const words = node.words.slice(range ? 2 : 1).filter((w) => !/^(point-to-point|multipoint|l2transport)$/i.test(w));
 	return words
