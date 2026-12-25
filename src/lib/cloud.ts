@@ -1,5 +1,5 @@
-// What Azure, AWS and Google Cloud change about a subnet, for the subnet calculator and the VLSM planner: the
-// addresses they reserve and the sizes they take. Tests: tests/cloud.test.ts. From the documents
+// What Azure, AWS, Google Cloud and Oracle Cloud change about a subnet, for the subnet calculator
+// and the VLSM planner: the addresses they reserve and the sizes they take. Tests: tests/cloud.test.ts. From the documents
 // linked in src/data/sources.ts:
 // - AWS, "Subnet CIDR blocks": IPv4 /16 to /28; IPv6 /44 to /64 in steps of 4; the first four
 //   addresses and the last are reserved, in IPv6 too.
@@ -9,11 +9,14 @@
 //   refused; the first two and the last two addresses of the primary range are reserved, none of a
 //   secondary range. IPv6 exactly /64: the first and last /96 of an internal one are reserved, and
 //   the second half of an external one is for load balancers.
+// - Oracle Cloud, "Networking Overview" and "IPv6 Addresses": IPv4 /16 to /30, the first two and the
+//   last reserved; IPv6 exactly /64, the first four and the last four reserved. ("Overview of VCNs
+//   and Subnets" says three in IPv6 too; the longer list, from the IPv6 page, is the safe one.)
 // The sizes single services need (gateways, firewalls) are left out on purpose: they change.
 
 import { type Family, type Subnet, formatAddress, subnetOf } from './ip';
 
-export type Cloud = 'azure' | 'aws' | 'gcp';
+export type Cloud = 'azure' | 'aws' | 'gcp' | 'oci';
 
 interface Rules {
 	name: string;
@@ -43,6 +46,12 @@ const RULES: Record<Cloud, Rules> = {
 		start: ['network address', 'default gateway'],
 		end: ['kept by Google Cloud for future use', 'broadcast address'],
 	},
+	oci: {
+		name: 'Oracle Cloud',
+		sizes: { 4: { largest: 16, smallest: 30, step: 1 }, 6: { largest: 64, smallest: 64, step: 1 } },
+		start: ['network address', 'default gateway'],
+		end: ['broadcast address'],
+	},
 };
 
 // How many addresses no host can have at the start and at the end of an IPv4 subnet.
@@ -50,7 +59,7 @@ export const reservedEnds = (cloud: Cloud) => ({ start: RULES[cloud].start.lengt
 export const reservedCount = (cloud: Cloud) => RULES[cloud].start.length + RULES[cloud].end.length;
 
 // A choice as the page or a link holds it; anything else is the standard rules.
-export const readCloud = (value: string | null): Cloud | null => (value === 'azure' || value === 'aws' || value === 'gcp' ? value : null);
+export const readCloud = (value: string | null): Cloud | null => (value && Object.hasOwn(RULES, value) ? (value as Cloud) : null);
 
 export const cloudName = (cloud: Cloud) => RULES[cloud].name;
 export const cloudSizes = (cloud: Cloud, family: Family = 4) => RULES[cloud].sizes[family];
@@ -113,7 +122,8 @@ export function reservedIn(s: Subnet, cloud: Cloud): { address: string; use: str
 		}
 		// The IPv6 documents name a use for the router's address alone.
 		const list = [0n, 1n, 2n, 3n].map((i) => ({ address: at(s.network + i), use: cloud === 'aws' && i === 1n ? RULES.aws.start[1] : kept }));
-		return cloud === 'aws' ? [...list, { address: at(s.last), use: kept }] : list;
+		const last = { azure: [], aws: [0n], oci: [3n, 2n, 1n, 0n] }[cloud];
+		return [...list, ...last.map((i) => ({ address: at(s.last - i), use: kept }))];
 	}
 	const { start, end } = RULES[cloud];
 	return [
