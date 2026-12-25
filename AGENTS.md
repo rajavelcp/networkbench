@@ -313,7 +313,8 @@ keep that file, and strike items through with the date when done.
   was dropped on 2026-12-08, when the third critique found it the last stock-template mark and a
   repeat of the h1; the chips and the list name themselves. Group names on the index and the home
   page and form legends (`.tool legend` in `tools.css`) are sentence case. Group names on both
-  pages are config comments: mono, `--faint`, after a drawn "! " (CSS `content` with empty
+  pages are config comments: mono, `--text` at 0.88rem and weight 500 since 2026-12-25
+  (Rajavel's choice, the same on both pages; `--faint` before), after a drawn "! " (CSS `content` with empty
   alternative text, so it is not read), like the two comment lines above the home page's code
   (2026-12-08, from the second critique of that day, Rajavel's choice from three options: the
   frame had nothing of the bench in it). Section headings and body text stay in the sans.
@@ -389,7 +390,7 @@ keep that file, and strike items through with the date when done.
   Escape) and is read out in full; the other-vendor note shows above the matches too ("asa"
   finds the packet decoder). Spent chips keep their size. The services a tool queries are a
   "queries" line beside "takes" and "prints", not the globe label (the privacy paragraph says
-  “queries” line). Group headings were `--muted` on the index, `--text` since 2026-12-25 (the home page's stay `--faint`,
+  “queries” line). Group headings were `--muted` on the index, `--text` since 2026-12-25 (the home page's too; they had stayed `--faint`,
   like the comment lines above its code). The ACL analyzer's line on the index is the config line
   with its finding's word ("Redundant") after it, as on its page: the note alone said "its
   traffic" of nothing. Four short lines lost an acronym for plain words.
