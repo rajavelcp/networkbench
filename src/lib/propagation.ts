@@ -261,7 +261,7 @@ export function notesFor(used: UsedPath[], prefixes: string[]): Note[] {
 		const all = `all ${plural(through.length, 'path', 'paths')} to ${prefix} go through AS${upstream}.`;
 		notes.push({
 			kind: 'one-upstream',
-			text: direct ? `Apart from ${plural(direct, 'RIS peer', 'RIS peers')} that connect to AS${origin} directly, ${all}` : all.replace(/^a/, 'A'),
+			text: direct ? `Apart from ${plural(direct, 'RIS peer that connects', 'RIS peers that connect')} to AS${origin} directly, ${all}` : all.replace(/^a/, 'A'),
 		});
 	}
 

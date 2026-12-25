@@ -1822,6 +1822,16 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - No row means not listed, not "not in a cloud": AWS leaves out addresses customers bring. The
   page says so.
 
+## Prefixes that are not announced (IP WHOIS)
+
+- 2026-12-25, after Rajavel looked up 20.31.253.108/32: RIPEstat's `prefix-overview` answers about
+  the covering prefix (20.0.0.0/11) and says "announced", so the page had shown the /32 as
+  announced, RPKI invalid and with no paths. Read that call only through `readOverview`
+  (`src/lib/ripestat.ts`), and never check RPKI or paths for a prefix nobody announces: the
+  origin, RPKI status and propagation are the covering prefix's, and the note above them says so.
+- `prefix-overview` leaves out prefixes only a few RIS peers see (113.29.101.64/27, one peer) and
+  can be hours old, so `bgp-state` is asked before the page says "not announced".
+
 ## AS neighbors (IP WHOIS)
 
 - Added 2026-11-21, in place of "Main upstreams": every AS seen next to the looked-up AS in RIS
