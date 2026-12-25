@@ -18,7 +18,7 @@
 //
 // After a sequence with continue, a route can arrive having skipped earlier sequences, with
 // attributes changed on the way, so later sequences are not analyzed.
-import { analyzePrefixList } from '../acl/analyze';
+import { analyzePrefixList, emptyPrefixList } from '../acl/analyze';
 import type { PrefixList } from '../acl/cisco';
 import { ALL_COS, ALL_DSCP, ANY, type Box, type Family, type Interval, TooComplex, interBoxes, overlaps, prefixPattern, subtract } from '../acl/space';
 import { type MatchClause, type Policy, type RouteMap, type Sequence, prefixListKey } from './cisco';
@@ -141,6 +141,7 @@ function intersectAll(a: Box[], b: Box[]): Box[] {
 
 // The routes a prefix-list permits, or null when a line cannot be read.
 function permitted(list: PrefixList): Box[] | null {
+	if (emptyPrefixList(list)) return null;
 	const out: Box[] = [];
 	const earlier: Box[] = [];
 	for (const e of list.entries) {
