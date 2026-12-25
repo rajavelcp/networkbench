@@ -25,3 +25,7 @@
 # but it may not load or contact anything, so a template can never send data out.
 /_astro/workers/*
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'
+
+# RFC 9116 wants the charset named; Cloudflare sends a .txt file without one.
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8

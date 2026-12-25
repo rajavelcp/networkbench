@@ -2,7 +2,7 @@
 // asks each outside service the tools use a real question and fails if the answer comes from,
 // or redirects to, a host the tool's page does not allow (`connect` in src/data/tools.ts), or if
 // IANA's registry lists name a server the IP WHOIS page cannot reach. A failed scheduled run
-// emails the repository owner. Skipped by `npm test`, as it needs the network.
+// emails the repository owner. It also checks that the live security.txt is being renewed. Skipped by `npm test`, as it needs the network.
 
 import { describe, expect, it } from 'vitest';
 import { findTool } from '../src/data/tools';
@@ -10,6 +10,7 @@ import { allows } from '../src/lib/csp';
 import { CVE_FEED_URL, readFeed } from '../src/lib/cve-feed';
 import { parseAddress } from '../src/lib/ip';
 import { UNLISTED_DOMAIN_RDAP, asnServer, bootstrap, ipServer } from '../src/lib/rdap';
+import { MIN_DAYS_LEFT, SECURITY_TXT_URL, daysLeft } from '../src/lib/security-txt';
 
 const connectOf = (href: string): readonly string[] => {
 	const tool = findTool(href);
@@ -159,5 +160,16 @@ describe.runIf(import.meta.env.MODE === 'live')('outside services', { timeout: 1
 		expect(feed, 'the file is not one the pages can read').not.toBeNull();
 		expect(feed!.unusable, 'entries the pages leave out').toBe(0);
 		expect(feed!.stale, `the file was last written ${feed!.generated.toISOString()}`).toBe(false);
+	});
+});
+
+// Every deploy moves the expiry date of security.txt forward (src/lib/security-txt.ts), so a date
+// that comes close means the site has not been deployed for months.
+describe.runIf(import.meta.env.MODE === 'live')('this site', () => {
+	it('security.txt is served and not close to its expiry date', async () => {
+		const response = await fetch(SECURITY_TXT_URL, { redirect: 'manual', signal: AbortSignal.timeout(20000) });
+		expect(response.status).toBe(200);
+		expect(response.headers.get('content-type')).toMatch(/^text\/plain; *charset=utf-8$/i);
+		expect(daysLeft(await response.text(), new Date()), 'days left; has the site been deployed lately?').toBeGreaterThan(MIN_DAYS_LEFT);
 	});
 });

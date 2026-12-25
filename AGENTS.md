@@ -1934,7 +1934,9 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   in a private archive and is never pushed here. There is no license on purpose:
   the source is shown for review, all rights reserved (README "License"). Issues are welcome,
   pull requests are not taken. Security reports go privately through GitHub's Security tab or
-  the contact form (`SECURITY.md`), never an email address in the repo. The README's
+  the contact form (`SECURITY.md`), never an email address in the repo. `/.well-known/security.txt`
+  (2026-12-25, Rajavel's yes) names GitHub's private reporting alone; its expiry date is set by the
+  build, so never write one by hand. The README's
   "Checking the privacy claims" and "Checking the answers" are claims about the code: keep them
   true, like the privacy page. The site links to the repository (`LINKS.source`) from the footer,
   the About page and "How to check it yourself" on the privacy page, which links the README's
