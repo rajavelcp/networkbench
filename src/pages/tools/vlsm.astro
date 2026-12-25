@@ -34,6 +34,8 @@ import Tool from '../../layouts/Tool.astro';
 					<option value="">Standard</option>
 					<option value="azure">Azure</option>
 					<option value="aws">AWS</option>
+					<option value="gcp">Google Cloud</option>
+					<option value="oci">Oracle Cloud</option>
 				</select>
 			</label>
 			<label class="check" id="p2p-label"><input type="checkbox" id="p2p" /> Use /31 for 2-host links</label>
@@ -61,7 +63,7 @@ import Tool from '../../layouts/Tool.astro';
 </Tool>
 
 <script>
-	import { RESERVED, cloudName, cloudSizes, readCloud } from '../../lib/cloud';
+	import { readCloud, reservedNote } from '../../lib/cloud';
 	import { cidr, formatAddress, parseSubnet } from '../../lib/ip';
 	import { csvQuoted, plural } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
@@ -96,7 +98,7 @@ WAN link 2	2`;
 		// A cloud subnet has no /31, so the choice goes; it is kept for when the rules change back.
 		$('#p2p-label').hidden = !!cloud;
 		rulesNote.hidden = !cloud;
-		rulesNote.textContent = cloud ? `${cloudName(cloud)} keeps ${RESERVED} addresses in every subnet, the first four and the last, and its smallest subnet is a /${cloudSizes(cloud).smallest}.` : '';
+		rulesNote.textContent = cloud ? reservedNote(cloud) : '';
 		setParams({ b: block.value.trim(), c: cloud ?? '', g: growth.value === '0' ? '' : growth.value, p: p2p.checked ? '1' : '', r: needs.value.trim(), u: inUse.value.trim() });
 
 		const root = parseSubnet(block.value);

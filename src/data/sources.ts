@@ -38,6 +38,9 @@ const DMARC = rfc(7489, 'DMARC');
 const CLOUD_SUBNETS: SourceDoc[] = [
 	{ name: 'Azure Virtual Network FAQ', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-faq', use: 'subnet sizes and reserved addresses' },
 	{ name: 'Amazon VPC: Subnet CIDR blocks', href: 'https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html', use: 'subnet sizes and reserved addresses' },
+	{ name: 'Google Cloud VPC: Subnets', href: 'https://docs.cloud.google.com/vpc/docs/subnets', use: 'subnet sizes and reserved addresses' },
+	{ name: 'Oracle Cloud: Networking Overview', href: 'https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/overview.htm', use: 'the reserved IPv4 addresses' },
+	{ name: 'Oracle Cloud: IPv6 Addresses', href: 'https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/ipv6.htm', use: 'IPv4 and IPv6 subnet sizes, and the reserved IPv6 addresses' },
 ];
 
 export const SOURCES: Record<string, SourceDoc[]> = {

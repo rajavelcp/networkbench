@@ -83,12 +83,14 @@ describe('subnets already in use', () => {
 });
 
 describe('with a cloud’s rules', () => {
-	const cloudSizes = (text: string, cloud: 'azure' | 'aws', growth = 0) => sizes(text, { growth, p2p: true, cloud } as typeof plain);
+	const cloudSizes = (text: string, cloud: 'azure' | 'aws' | 'gcp' | 'oci', growth = 0) => sizes(text, { growth, p2p: true, cloud } as typeof plain);
 
 	it('leaves room for five reserved addresses, down to the smallest subnet and never a /31', () => {
 		expect(cloudSizes('a 251\nb 252\nc 60\nd 2', 'aws')).toEqual([24, 23, 25, 28]);
 		expect(cloudSizes('a 3\nb 4\nc 2', 'azure')).toEqual([29, 28, 29]);
 		expect(cloudSizes('a 2', 'azure', 100)).toEqual([28]);
+		expect(cloudSizes('a 252\nb 253\nc 4\nd 5\ne 2', 'gcp')).toEqual([24, 23, 29, 28, 29]);
+		expect(cloudSizes('a 253\nb 254\nc 1\nd 2', 'oci')).toEqual([24, 23, 30, 29]);
 	});
 
 	it('says when no subnet of the cloud is large enough', () => {
@@ -100,6 +102,7 @@ describe('with a cloud’s rules', () => {
 	it('describes an allocation without the reserved addresses', () => {
 		const [lan] = plan('10.0.0.0/24', 'lan 50', { ...plain, cloud: 'azure' } as typeof plain).placed;
 		expect(describeAllocation(lan, 'azure')).toMatchObject({ subnet: '10.0.0.0/26', first: '10.0.0.4', last: '10.0.0.62', broadcast: '10.0.0.63', usable: 59 });
+		expect(describeAllocation(lan, 'gcp')).toMatchObject({ first: '10.0.0.2', last: '10.0.0.61', broadcast: '10.0.0.63', usable: 60 });
 	});
 });
 
@@ -125,13 +128,13 @@ describe('host counts that could be misread', () => {
 
 	it('gives the smallest subnet that holds the hosts and their growth', () => {
 		expect(sizes('a 1860', { growth: 10, p2p: false })).toEqual([21]); // 2046, all a /21 holds
-		for (const cloud of [null, 'aws', 'azure'] as const)
+		for (const cloud of [null, 'aws', 'azure', 'gcp', 'oci'] as const)
 			for (const growth of [0, 10, 25, 50, 100])
 				for (let hosts = 3; hosts < 9000; hosts++) {
 					const [need] = readNeeds(`a ${hosts}`, { growth, p2p: false, cloud }).needs;
-					const kept = cloud ? 5 : 2;
+					const kept = cloud ? { aws: 5, azure: 5, gcp: 4, oci: 3 }[cloud] : 2;
 					const room = (prefix: number) => (2 ** (32 - prefix) - kept) * 100;
-					const smallest = cloud === 'aws' ? 28 : cloud === 'azure' ? 29 : 30;
+					const smallest = cloud === 'aws' ? 28 : cloud && cloud !== 'oci' ? 29 : 30;
 					const right = room(need.prefix) >= hosts * (100 + growth) && (need.prefix === smallest || room(need.prefix + 1) < hosts * (100 + growth));
 					if (!right) expect.fail(`${cloud} ${hosts} +${growth}% got a /${need.prefix}`);
 				}

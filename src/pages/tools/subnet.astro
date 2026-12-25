@@ -23,6 +23,8 @@ import Tool from '../../layouts/Tool.astro';
 				<option value="">Standard</option>
 				<option value="azure">Azure</option>
 				<option value="aws">AWS</option>
+				<option value="gcp">Google Cloud</option>
+				<option value="oci">Oracle Cloud</option>
 			</select>
 		</label>
 	</div>
@@ -67,7 +69,7 @@ import Tool from '../../layouts/Tool.astro';
 
 <script>
 	import { type Block, type Subnet, bitGroups, bitsOf, divide, formatAddress, join, leaves, readSubnet, splitTo, subnetOf } from '../../lib/ip';
-	import { cloudName, hostsIn, readCloud, sizeFault, sizeWarning } from '../../lib/cloud';
+	import { cloudName, hostsIn, readCloud, sizeFault, sizeNote, sizeWarning } from '../../lib/cloud';
 	import { $, copyButton, formatCount as amount, iconCopier, link, make, makeButton, setParams, toolHref } from '../../lib/dom';
 	import { statusLine } from '../../lib/outcome';
 	import { type FactValue, type Tree, joinLayout, share, splitChoices, subnetFacts, subnetList, subnetParams, treeFor } from '../../lib/subnet-view';
@@ -252,7 +254,8 @@ import Tool from '../../layouts/Tool.astro';
 		result.hidden = section.hidden = !subnet;
 		const wildcard = 'wildcard' in read && read.wildcard ? `${read.wildcard} is read as a wildcard mask, the inverse of a netmask: /${read.subnet.prefix}.` : '';
 		const size = subnet ? sizeWarning(subnet.prefix, subnet.family, cloud()) : '';
-		hint.textContent = !query ? '' : 'fault' in read ? read.fault : [wildcard, size].filter(Boolean).join(' ');
+		const note = subnet ? sizeNote(subnet.prefix, subnet.family, cloud()) : '';
+		hint.textContent = !query ? '' : 'fault' in read ? read.fault : [wildcard, size, note].filter(Boolean).join(' ');
 		if (query && !subnet) input.setAttribute('aria-invalid', 'true');
 		else input.removeAttribute('aria-invalid');
 		if (!subnet) say(hint.textContent);
