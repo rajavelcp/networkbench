@@ -120,13 +120,13 @@ export function packetForm({ id, protocols, ...defaults }: Options) {
 		// Reads the form, and shows the fields the protocol chosen has.
 		read(): TypedPacket {
 			const chosen = protocol.value;
-			const typed = chosen === 'other' ? Number(number.el.value) : Number(chosen);
+			const typed = chosen === 'other' ? whole(number.el, 255) : Number(chosen);
 			numberRow.hidden = chosen !== 'other';
-			portRow.hidden = chosen === 'other' || !hasPorts(typed);
-			established.label.hidden = chosen !== String(TCP);
-			icmpRow.hidden = chosen === 'other' || !isIcmp(typed);
+			portRow.hidden = !hasPorts(typed);
+			established.label.hidden = typed !== TCP;
+			icmpRow.hidden = !isIcmp(typed);
 			return {
-				protocol: Number.isInteger(typed) && typed >= 0 && typed <= 255 ? typed : null,
+				protocol: typed,
 				src: parseAddress(src.el.value.trim()),
 				dst: parseAddress(dst.el.value.trim()),
 				sport: whole(sport.el, 65535),

@@ -3,7 +3,7 @@
 import type { AclEntry, FilterList, PrefixListEntry } from '../../lib/acl/cisco';
 import type { SampleTry } from '../../lib/acl/examples';
 import type { ListReport } from '../../lib/acl/report';
-import { blocksDiscovery, explain, seqList } from '../../lib/acl/words';
+import { EMPTY_LIST, blocksDiscovery, explain, seqList } from '../../lib/acl/words';
 import { checkbox, copyButton, make, makeButton, tableFrame } from '../../lib/dom';
 import { findingBadge } from '../../lib/findings';
 import { packetTester, routeTester } from './testers';
@@ -11,6 +11,12 @@ import { kindLabel, shortText } from './words';
 
 type Entry = AclEntry | PrefixListEntry;
 const isImplicit = (entry: Entry) => 'implicit' in entry && !!entry.implicit;
+
+// Cisco's Nexus guides do not agree on which neighbor discovery messages pass unasked.
+const nexusDiscovery = (list: FilterList, entry: Entry) =>
+	list.kind === 'acl' && list.platform === 'nxos' && list.family === 6 && entry.action === 'permit'
+		? ' Cisco’s Nexus guides differ on this line: the 7000 guide has it, the Nexus 9000 6.x guide does not. Write it in the list if you need it.'
+		: '';
 
 // What was found about a line, then what else there is to know of it.
 function findingCell(list: FilterList, entry: Entry, finding: ListReport['findings'][number], blocked: string | undefined) {
@@ -20,7 +26,7 @@ function findingCell(list: FilterList, entry: Entry, finding: ListReport['findin
 	const added = `Added by the router without showing it${list.kind === 'acl' && entry.action === 'permit' ? ': lets neighbor discovery through' : ''}.${
 		list.family === 6 && entry.action === 'deny' ? ' It also drops router solicitations and advertisements that no line above permits.' : ''
 	}`;
-	what.append(isImplicit(entry) ? added : explain(list, entry, finding));
+	what.append(isImplicit(entry) ? ('empty' in entry && entry.empty ? EMPTY_LIST : added + nexusDiscovery(list, entry)) : explain(list, entry, finding));
 	for (const note of entry.notes) what.append(make('span', `line-note ${note.level}`, note.message));
 	if (blocked) what.append(make('span', 'line-note bad', blocked));
 	if (list.kind === 'prefix-list') {
@@ -46,9 +52,11 @@ export function listSection(
 		const blocked = neighborDiscovery.get(i);
 		const hasFinding = String(finding.status !== 'ok' || entry.notes.length > 0 || !!blocked);
 		if ('remark' in entry && entry.remark !== undefined) {
-			const remark = make('tr', 'remark', make('td', ''), make('td', 'mono', `remark ${entry.remark}`), make('td', ''));
-			remark.dataset.finding = hasFinding;
-			body.push(remark);
+			for (const text of entry.remark.split('\n')) {
+				const remark = make('tr', 'remark', make('td', ''), make('td', 'mono', `remark ${text}`), make('td', ''));
+				remark.dataset.finding = hasFinding;
+				body.push(remark);
+			}
 		}
 		const implicit = isImplicit(entry);
 		const row = make(
@@ -107,7 +115,7 @@ function cleanedList(list: FilterList, { removed, text }: { removed: number[]; t
 		make(
 			'div',
 			'head-row',
-			make('p', 'muted', `Without ${seqList(list, removed)}, every packet or route gets the same answer as before. Shadowed lines are kept for you to look at.`),
+			make('p', 'muted', `Without ${seqList(list, removed)}, every packet or route gets the same answer as before. Shadowed lines are kept for you to look at.${list.entries.some((e) => e.rejected) ? ' Lines the router rejects are left out too.' : ''}`),
 			copyButton(() => text),
 		),
 		make('pre', 'output', text),

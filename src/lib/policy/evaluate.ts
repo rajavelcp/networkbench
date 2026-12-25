@@ -13,7 +13,7 @@
 // Where the documentation does not settle a case (a list that does not exist, a match on an
 // attribute an earlier sequence changed, an IPv4 match on an IPv6 route), the answer is null:
 // "cannot tell", with the reason. A route is never reported permitted or denied on a guess.
-import { testRoute } from '../acl/analyze';
+import { emptyPrefixList, testRoute } from '../acl/analyze';
 import { type Family, bitsOf } from '../acl/space';
 import { formatAddress, parseAddress } from '../ip';
 import { type MatchClause, type MatchKind, type Policy, type RouteMap, type Sequence, type SetClause, WELL_KNOWN_NAMES, parseCommunity, prefixListKey } from './cisco';
@@ -199,6 +199,7 @@ function prefixListAnswer(policy: Policy, family: Family, name: string, network:
 				: 'Cisco does not document what a match on a missing list does.';
 		return { result: null, reason: `prefix-list ${name} is not defined; ${why}` };
 	}
+	if (emptyPrefixList(list)) return { result: null, reason: `prefix-list ${name} has no line the router accepts. An empty list permits every route on NX-OS, but Cisco does not say whether a match in a route-map does the same.` };
 	const { decided, unknown } = testRoute(list, network, length);
 	if (unknown.length) return { result: null, reason: `prefix-list ${name} has a line this tool cannot read before the line that decides (${list.entries[unknown[0]].text}).` };
 	if (decided === null) return { result: false, reason: `${what} matches no line of prefix-list ${name} (implicit deny).` };

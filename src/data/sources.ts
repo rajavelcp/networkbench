@@ -44,6 +44,8 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 	'/tools/acl-analyzer/': [
 		{ name: 'IOS XE 17: Creating an IP Access List and Applying It to an Interface', href: `${IOS_SECURITY}/m_sec-create-ip-apply-0.html` },
 		{ name: 'IOS XE 17: IP Access List Entry Sequence Numbering', href: `${IOS_SECURITY}/m_sec-acl-seq-num.html` },
+		{ name: 'IOS XE 17: IP Access List Overview', href: `${IOS_SECURITY}/m_sec-access-list-ov-0.html` },
+		{ name: 'IOS XE 17: Refining an IP Access List', href: `${IOS_SECURITY}/m_sec-refine-ip-al-0.html`, use: 'fragments' },
 		{ name: 'IOS XE 17: Object Groups for ACLs', href: `${IOS_SECURITY}/m_sec_zbf_ogacl-xe.html` },
 		{ ...IOS_BGP_FILTERS, use: 'prefix-lists' },
 		{ name: 'Nexus 9000 10.4(x): Configure IP ACLs', href: NX_ACL },

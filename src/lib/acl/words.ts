@@ -9,7 +9,10 @@ import { numbered } from '../format';
 export const seqList = (list: FilterList, indexes: number[]) => numbered('seq', indexes.map((i) => list.entries[i].seq));
 
 // The analyzer's messages quote names with straight quotes; the sentences take the site's curly ones.
-const curly = (text: string) => text.replace(/"([^"\n]*)"/g, '“$1”');
+export const curly = (text: string) => text.replace(/"([^"\n]*)"/g, '“$1”');
+
+// Said in place of the hidden deny of a list the router has no line of.
+export const EMPTY_LIST = 'The list has no line the router accepts, and an interface with an empty access list permits everything. The hidden deny comes with the first line.';
 
 export function explain(list: FilterList, entry: AclEntry | PrefixListEntry, finding: Finding): string {
 	const action = entry.action;
@@ -17,7 +20,7 @@ export function explain(list: FilterList, entry: AclEntry | PrefixListEntry, fin
 		case 'shadowed':
 			return `Never matches: ${seqList(list, finding.by)} take${finding.by.length === 1 ? 's' : ''} all of its traffic first, some with the opposite action, so this ${action} never applies.`;
 		case 'redundant':
-			return `Never matches: ${seqList(list, finding.by)} already ${action}${finding.by.length === 1 ? 's' : ''} all of its traffic.`;
+			return `Never matches: ${seqList(list, finding.by)} already ${finding.by.length > 1 ? action : action === 'deny' ? 'denies' : 'permits'} all of its traffic.`;
 		case 'unneeded':
 			return `Can be removed: ${seqList(list, finding.by)} would ${action} the same traffic.`;
 		case 'unknown':
@@ -35,7 +38,7 @@ export function explain(list: FilterList, entry: AclEntry | PrefixListEntry, fin
 // permit …", or a prefix-list's "seq 10". A numbered ACL line, or a prefix-list line without
 // "seq", gets the number the router gives it, and the home page says so.
 export const seqWritten = (list: FilterList, text: string, seq: number) =>
-	list.kind === 'acl' ? new RegExp(`^\\s*(sequence\\s+)?${seq}\\s`, 'i').test(text) : /\bseq\s+\d+/i.test(text);
+	list.kind === 'acl' ? new RegExp(`^\\s*(sequence\\s+)?${seq}\\s|\\ssequence\\s+${seq}\\s*$`, 'i').test(text) : /\bseq\s+\d+/i.test(text);
 
 // What the home page and the analyzer's summary say when a list has no finding at all.
 export const NO_FINDINGS = 'No line is shadowed, redundant or unneeded, and every line was analyzed.';

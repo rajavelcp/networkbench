@@ -469,7 +469,9 @@ Each tool has a section here, in the order of the tools index. "Runs" says where
    (`10.0.0.1 0.255.255.254` matches the odd addresses). `names.ts` turns protocol, port and
    ICMP names into numbers, per protocol, and DSCP and precedence names. Each list ends with the lines the router adds without
    showing them: the implicit deny, and in IPv6 ACLs the permits for
-   neighbor solicitations and advertisements (not router ones, on either platform).
+   neighbor solicitations and advertisements (not router ones, on either platform). A list with no
+   line the router accepts gets a hidden permit instead, as an empty list permits everything. Lines
+   are added, numbered and taken out (`no 20`) in the order they are written.
 3. **Never guessing.** A line that is not fully understood is kept and marked "not analyzed",
    with the reason. A line the router itself would refuse (a repeated sequence number, an
    invalid `ge` or `le`) is "rejected" and left out, as it is not in the router's list. Options
@@ -487,6 +489,8 @@ Each tool has a section here, in the order of the tools index. "Runs" says where
    - something left, but the later lines would decide all of it the same way: **unneeded**.
      Never said of a line with `log`; the implicit deny does not count, so an explicit final
      deny kept for its hit counter is not flagged.
+
+   Later fragments carry no ports, so a second pass (`withoutLayer4`) checks a finding for them.
 
    Several earlier or later lines can take a line's traffic together, not only one at a time.
    Prefix-lists are worked out the same way, one prefix length at a time, which is exact because
