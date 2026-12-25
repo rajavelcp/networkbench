@@ -1447,7 +1447,8 @@ weekly by `tests/hosts-live.test.ts`.
 - **Logic:** `src/lib/rdap.ts`, `src/lib/propagation.ts` (route propagation graph) and
   `src/lib/neighbours.ts` (AS neighbours) and `src/lib/cloud-ranges.ts` (AWS and Azure
   services); tests in `tests/rdap.test.ts`, `tests/propagation.test.ts`,
-  `tests/neighbours.test.ts` and `tests/cloud-ranges.test.ts`
+  `tests/neighbours.test.ts` and `tests/cloud-ranges.test.ts`; `src/lib/ripestat.ts` reads the
+  prefix overview, tests in `tests/ripestat.test.ts`
 - **What it does:** who announces an address or prefix, who it is registered to, the AWS or
   Azure service and region it belongs to, and its RPKI status; for an AS, its holder, registration, announced prefixes, neighbors and how its
   routes spread.
@@ -1461,7 +1462,11 @@ weekly by `tests/hosts-live.test.ts`.
 2. **An address or prefix.** Private and special-purpose space is refused with its type. For an
    address, RIPEstat `network-info` finds the most specific announced prefix covering it. Then:
    - `prefix-overview`: whether it is announced, its origin ASes, and the announced prefixes
-     more and less specific than it;
+     more and less specific than it. For a prefix that is not announced but sits inside one that
+     is, RIPEstat answers about the larger one (`readOverview` in `src/lib/ripestat.ts`); the page
+     says so and shows that prefix's origin, RPKI status and propagation as its own;
+   - `bgp-state`, before a prefix is called not announced: `prefix-overview` leaves out prefixes
+     that few RIS peers see and can be hours old, so a route that some peers have is said;
    - `rpki-validation` for each origin: valid, invalid (wrong origin or too specific), or not
      found;
    - the route propagation graph for the prefix (below);

@@ -358,6 +358,13 @@ const corrections: Correction[] = [
 		pulls: [18],
 	},
 	{
+		tool: 'IP WHOIS',
+		href: '/tools/ip-whois/',
+		date: '2026-12-25',
+		html: 'It showed a prefix that nobody announces as announced, with the origin of the larger prefix around it and often a false RPKI “Invalid”. If you looked up a prefix rather than an address, look it up again. It also called every related prefix less specific, also the more specific ones.',
+		pulls: [40],
+	},
+	{
 		tool: 'All config tools',
 		href: '/tools/',
 		date: '2026-12-24',
@@ -380,12 +387,6 @@ const corrections: Correction[] = [
 		href: '/tools/automation-playground/',
 		date: '2026-11-21',
 		html: 'Some uses of <code>ipaddr</code>, <code>regex_replace</code>, <code>regex_search</code>, <code>bool</code> and <code>flatten</code> gave other results than Ansible. Render templates that use them again.',
-	},
-	{
-		tool: 'IP WHOIS',
-		href: '/tools/ip-whois/',
-		date: '2026-11-15',
-		html: 'It called every related prefix less specific, also the more specific ones.',
 	},
 ];
 // The page's source before corrections were grouped by tool (2026-12-25), with each one in full.

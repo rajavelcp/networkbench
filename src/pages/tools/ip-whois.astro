@@ -42,10 +42,10 @@ import Tool from '../../layouts/Tool.astro';
 
 <script>
 	import { $, busyButton, copyButton, facts, filterChips, link, make, onSubmit, params, retryButton, scrollRegion, setParams, showOnly, stat, toolHref } from '../../lib/dom';
-	import { cidr, isPublic, parseAddress, parseSubnet, relatedPrefixes, sortPrefixes, subnetOf } from '../../lib/ip';
+	import { cidr, isPublic, parseAddress, parseSubnet, sortPrefixes, subnetOf } from '../../lib/ip';
 	import { type Position, readNeighbours } from '../../lib/neighbours';
 	import { pickPrefixes } from '../../lib/propagation';
-	import { ripestat } from '../../lib/ripestat';
+	import { type PrefixOverview, readOverview, readSightings, ripestat } from '../../lib/ripestat';
 	import { lookupStatus } from '../../lib/outcome';
 	import { describeFailure, fetchJson } from '../../lib/service';
 	import { cloudRow } from '../../ui/ip-whois/cloud';
@@ -73,6 +73,25 @@ import Tool from '../../layouts/Tool.astro';
 		const [text, cls] = label[status] ?? [status, 'badge'];
 		return make('span', cls, text);
 	};
+
+	// Says that a prefix is not announced, and which larger one the data below is about. A few RIS
+	// peers can still have a route to it, and without their answer nothing is said for certain.
+	async function notAnnounced(prefix: string, covering: string | null, parts: boolean) {
+		const seen = await ripestat('bgp-state', prefix).then(readSightings).catch(() => null);
+		const note = make('p', 'note warn');
+		if (seen?.peers) {
+			const by = seen.origins.length ? [' from ', ...seen.origins.flatMap((as, i) => [i ? ', ' : '', asLink(as)])] : [];
+			note.append(
+				`${seen.peers.toLocaleString('en')} RIS ${seen.peers === 1 ? 'peer has' : 'peers have'} a route to `, make('code', '', prefix), ...by,
+				', but RIPEstat does not count it as announced: too few networks see it, or it is new.',
+			);
+		} else {
+			note.append(make('code', '', prefix), seen ? ' is not announced as a prefix of its own' : ' is not listed by RIPEstat as an announced prefix', parts ? ', but parts of it are.' : '.');
+		}
+		if (covering)
+			note.append(' The closest announced prefix that covers it is ', prefixLink(covering), '. The origin AS, RPKI status and route propagation below are for that prefix.');
+		return note;
+	}
 
 	async function lookupPrefix(text: string) {
 		// A prefix written either way, 192.0.2.0/24 or 192.0.2.0 255.255.255.0, or a single address.
@@ -102,42 +121,43 @@ import Tool from '../../layouts/Tool.astro';
 			prefix = info.prefix;
 		}
 
-		const overview = await ripestat('prefix-overview', prefix);
-		// Announced prefixes inside this one, and those covering it.
-		const { more, less } = relatedPrefixes(prefix, overview.related_prefixes ?? []);
-		const related: [string, Node][] = [];
-		if (more.length) related.push(['More specific', prefixLines(more)]);
-		if (less.length) related.push(['Less specific', prefixLines(less)]);
-		const origins: { asn: number; holder: string }[] = overview.asns ?? [];
-		const rpki = await Promise.all(
-			origins.map((o) => ripestat('rpki-validation', `AS${o.asn}`, { extra: `&prefix=${encodeURIComponent(prefix)}` }).catch(() => null)),
-		);
+		const overview = await ripestat<PrefixOverview>('prefix-overview', prefix);
+		const { announced, covering, more, less } = readOverview(prefix, overview);
+		const note = announced ? null : await notAnnounced(prefix, covering, more.length > 0);
+		const inside: [string, Node][] = more.length ? [[announced ? 'More specific' : 'Announced parts', prefixLines(more)]] : [];
+		const around: [string, Node][] = less.length ? [['Less specific', prefixLines(less)]] : [];
 
-		if (!overview.announced && !origins.length) {
-			const out: Node[] = [make('p', 'note warn', make('code', '', prefix), ' is not announced as a prefix of its own.')];
-			const rows = [...(await cloud), ...related];
-			if (rows.length) out.push(facts(rows));
-			return [...out, await registered];
+		if (note && !covering) {
+			const rows = [...(await cloud), ...inside, ...around];
+			return [note, ...(rows.length ? [facts(rows)] : []), await registered];
 		}
 
+		// The prefix the routing data is about: the one asked for, or the larger one covering it.
+		const routed = covering ?? prefix;
+		const origins = overview.asns ?? [];
+		const rpki = await Promise.all(
+			origins.map((o) => ripestat('rpki-validation', `AS${o.asn}`, { extra: `&prefix=${encodeURIComponent(routed)}` }).catch(() => null)),
+		);
 		const rows: [string, string | Node, string?][] = [
 			...(await cloud),
-			['Announced prefix', make('span', '', prefixLink(prefix), '  ', link('Subnet details →', toolHref('subnet', prefix)))],
+			...(covering ? inside : []),
+			[covering ? 'Covered by' : 'Announced prefix', make('span', '', prefixLink(routed), '  ', link('Subnet details →', toolHref('subnet', routed)))],
 			[
 				origins.length > 1 ? 'Origin ASes' : 'Origin AS',
 				make('span', '', ...origins.flatMap((o, i) => [i ? make('br') : '', asLink(o.asn), ` ${o.holder}`])),
 				'plain',
 			],
 			['RPKI', make('span', '', ...origins.flatMap((_, i) => [i ? ' ' : '', rpki[i] ? rpkiBadge(rpki[i].status) : make('span', 'badge', 'No answer from RIPEstat')])), 'plain'],
+			...(covering ? [] : inside),
+			...around,
 		];
-		rows.push(...related);
 		if (isHost) rows.unshift(['Address', make('span', '', text, '  ', link('Reverse DNS →', toolHref('dns', text)))]);
 
 		const routing = make('section', '', make('h2', '', 'Routing'), facts(rows));
 		routing.dataset.filter = 'routing';
-		const propagation = propagationSection([prefix], { known: origins.map((o): [number, string] => [o.asn, o.holder]) });
+		const propagation = propagationSection([routed], { known: origins.map((o): [number, string] => [o.asn, o.holder]) });
 		const sections = [routing, propagation, await registered];
-		return [filterChips('Show', [['routing', 'Routing'], ['propagation', 'Propagation'], ['registration', 'Registration']], '', (value) => showOnly(sections, value)), ...sections];
+		return [...(note ? [note] : []), filterChips('Show', [['routing', 'Routing'], ['propagation', 'Propagation'], ['registration', 'Registration']], '', (value) => showOnly(sections, value)), ...sections];
 	}
 
 	async function lookupAsn(asn: string) {
