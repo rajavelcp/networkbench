@@ -4,6 +4,7 @@
 // IANA's registry lists name a server the IP WHOIS page cannot reach. A failed scheduled run
 // emails the repository owner. It also checks that the live security.txt is being renewed. Skipped by `npm test`, as it needs the network.
 
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { findTool } from '../src/data/tools';
 import { allows } from '../src/lib/csp';
@@ -11,6 +12,10 @@ import { CVE_FEED_URL, readFeed } from '../src/lib/cve-feed';
 import { parseAddress } from '../src/lib/ip';
 import { UNLISTED_DOMAIN_RDAP, asnServer, bootstrap, ipServer } from '../src/lib/rdap';
 import { MIN_DAYS_LEFT, SECURITY_TXT_URL, daysLeft } from '../src/lib/security-txt';
+
+// Node gives each address of a host a quarter of a second to connect, and then gives up on it. From
+// GitHub's machines AFRINIC, in Africa, takes longer, so it looked down when it was not.
+setDefaultAutoSelectFamilyAttemptTimeout(10_000);
 
 const connectOf = (href: string): readonly string[] => {
 	const tool = findTool(href);
@@ -20,14 +25,19 @@ const connectOf = (href: string): readonly string[] => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Thrown for a service that keeps answering that it is busy (429, or 502 to 504): it has not moved.
+class BusyError extends Error {}
+
 // Fetches a URL as the page would, following redirects one at a time so that every host on the
 // way is checked against the page's list. Busy or failing services are retried a few times.
 async function follow(href: string, url: string, init: RequestInit = {}, timeout = 20000): Promise<number> {
 	const connect = connectOf(href);
 	let last = '';
+	let busy = false;
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		if (attempt > 1) await sleep(5000 * attempt);
 		let target = url;
+		busy = false;
 		try {
 			for (let hop = 0; hop < 10; hop++) {
 				expect(allows(connect, target), `${href} may not reach ${target}`).toBe(true);
@@ -39,6 +49,7 @@ async function follow(href: string, url: string, init: RequestInit = {}, timeout
 				}
 				if (response.status >= 500 || response.status === 429) {
 					last = `${target} answered HTTP ${response.status}`;
+					busy = [429, 502, 503, 504].includes(response.status);
 					break;
 				}
 				return response.status;
@@ -49,7 +60,7 @@ async function follow(href: string, url: string, init: RequestInit = {}, timeout
 			last = `${target}: ${error instanceof Error ? error.message : error}`;
 		}
 	}
-	throw new Error(`No answer after three tries: ${last}`);
+	throw new (busy ? BusyError : Error)(`No answer after three tries: ${last}`);
 }
 
 const DNS_JSON = { headers: { accept: 'application/dns-json' } };
@@ -134,9 +145,15 @@ describe.runIf(import.meta.env.MODE === 'live')('outside services', { timeout: 1
 			expect(await follow(href, url, init)).toBe(200);
 		});
 
-		// crt.sh is slow and often busy, so it gets longer.
-		it('/tools/health/ reaches crt.sh', { timeout: 300000 }, async () => {
-			expect(await follow('/tools/health/', 'https://crt.sh/?q=%25.example.com&exclude=expired&deduplicate=Y&output=json', {}, 90000)).toBe(200);
+		// crt.sh is slow, so it gets longer. It is also often too busy for hours, which the page tells
+		// the visitor and nobody here can fix, so that skips the check instead of failing it.
+		it('/tools/health/ reaches crt.sh', { timeout: 300000 }, async (context) => {
+			try {
+				expect(await follow('/tools/health/', 'https://crt.sh/?q=%25.example.com&exclude=expired&deduplicate=Y&output=json', {}, 90000)).toBe(200);
+			} catch (error) {
+				if (!(error instanceof BusyError)) throw error;
+				context.skip(error.message);
+			}
 		});
 
 		// GitHub's runners have no IPv6, so these are checked only where IPv6 works.
@@ -151,9 +168,12 @@ describe.runIf(import.meta.env.MODE === 'live')('outside services', { timeout: 1
 	});
 
 	// The file behind the line under the intro and /advisories/, which Lantern writes every 15
-	// minutes. Without the Origin header the bucket sends no CORS headers.
-	it('the network vendor CVEs are current, and a browser may read them', async () => {
+	// minutes. Without the Origin header the bucket sends no CORS headers. Cloudflare's Bot fight mode
+	// asks GitHub's machines to prove they are a browser, which a script cannot, so there this is
+	// skipped: only a run from another machine checks the file. The pages never show an old one.
+	it('the network vendor CVEs are current, and a browser may read them', async (context) => {
 		const response = await fetch(CVE_FEED_URL, { headers: { origin: 'https://networkbench.net' }, redirect: 'manual', signal: AbortSignal.timeout(20000) });
+		if (response.headers.get('cf-mitigated') === 'challenge') context.skip("Cloudflare's bot protection stopped this machine");
 		expect(response.status).toBe(200);
 		expect(response.headers.get('access-control-allow-origin')).toMatch(/^(\*|https:\/\/networkbench\.net)$/);
 		const feed = readFeed(await response.json());
@@ -164,7 +184,8 @@ describe.runIf(import.meta.env.MODE === 'live')('outside services', { timeout: 1
 });
 
 // Every deploy moves the expiry date of security.txt forward (src/lib/security-txt.ts), so a date
-// that comes close means the site has not been deployed for months.
+// that comes close means the site has not been deployed for months. Bot fight mode lets GitHub's
+// machines read this file (tried 2026-12-25), though not the site's pages.
 describe.runIf(import.meta.env.MODE === 'live')('this site', () => {
 	it('security.txt is served and not close to its expiry date', async () => {
 		const response = await fetch(SECURITY_TXT_URL, { redirect: 'manual', signal: AbortSignal.timeout(20000) });
