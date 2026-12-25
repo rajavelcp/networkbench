@@ -2095,7 +2095,9 @@ Scheduled workflows:
 - **Check outside hosts** (`.github/workflows/check-hosts.yml`), Mondays at 05:23 UTC: asks
   every outside service a real question and fails if an answer comes from, or redirects to, a
   host the tool's page does not allow, or if IANA's lists name a server IP WHOIS cannot reach. It
-  also fails if the live `security.txt` is missing or has fewer than 90 days left.
+  also fails if the live `security.txt` is missing or has fewer than 90 days left. Two checks are
+  skipped, with the reason in the log, instead of failing: crt.sh when it says it is too busy, and
+  the vendor CVE file when Cloudflare's Bot fight mode stops GitHub's machine, as it does today.
   A failure is retried after ten minutes; a second failure fails the run and GitHub emails it.
 - **Update MAC vendor list** (`.github/workflows/update-oui.yml`), on the 1st of each month:
   rebuilds `public/data/oui.txt` with `scripts/update-oui.mjs` and commits it if it changed,
