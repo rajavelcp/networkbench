@@ -60,7 +60,7 @@ const kindOf = (id: string): InterfaceKind => {
 
 // The interfaces an "interface" line names: one, or the ports of "range Gi1/0/1 - 4, Gi1/0/7" and
 // NX-OS's "Ethernet1/1-4".
-function namesOf(node: ConfigLine): string[] {
+export function namesOf(node: ConfigLine): string[] {
 	const range = node.lower[1] === 'range';
 	const words = node.words.slice(range ? 2 : 1).filter((w) => !/^(point-to-point|multipoint|l2transport)$/i.test(w));
 	return words
@@ -121,6 +121,14 @@ export interface Broken {
 	text: string;
 	why: 'margin' | 'more' | 'wrapped' | 'short';
 }
+
+// What each message says after the line it names.
+export const WHY_BROKEN: Record<Broken['why'], string> = {
+	margin: 'without the spaces that put it under the line it belongs to, so this tool cannot tell which lines belong together. Paste the output of “show running-config” as the device prints it.',
+	more: 'from a terminal that stopped at each page, which breaks the lines around it. Enter “terminal length 0”, then “show running-config” again, and paste that.',
+	wrapped: 'where a line was cut in two, so this tool cannot read the whole list. Join the two parts, or paste the output of “show running-config” from a wider window.',
+	short: 'in short form, which this tool does not read. Paste the output of “show running-config”, which has every command in full.',
+};
 
 // The first sign that the lines cannot be given to their interfaces, or that some were cut: lost
 // indentation, the prompts of a session, the "--More--" of a paged terminal, a line the terminal

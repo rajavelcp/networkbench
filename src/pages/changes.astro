@@ -14,6 +14,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'I searched <a href="/tools/config-remediation/">config remediation</a> for wrong commands and found more than 30 cases. Make any commands you have not used yet again, and check a device where you used it for one of these. It could remove what it had just set: a route-map entry changed from <code>permit</code> to <code>deny</code>, a <code>track</code>, a class-map with another match type, an ACL written by number on one side and as a section on the other. It removed a VLAN that only lost its name. It left things in place or out of place: an access group used in both directions, an SNMP community that differs in case only, the order of classes in a policy, <code>redistribute static</code> without its route-map. Some orders could cut you off or cause an outage: the old default route went before the new one was set, a neighbor was without its outbound route-map for a moment, an address was set while another interface still had it, and vty lines written as other ranges were removed first. A missing <code>no aaa new-model</code> turned AAA on, and undoing a <code>no shutdown</code> on IOS-XE shut the port. The rules come from Cisco’s command references where they state them, and I have not checked them on a device.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'A second search of the <a href="/tools/config-sanitizer/">config sanitizer</a> found more that it left in. A password or community that is only digits, or is also a command word, stayed in commands typed short (<code>enable sec</code>), in a command inside a script, a log message or the output of <code>grep</code>, in JSON and XML, and in some commands such as <code>ip rsvp authentication key</code>, <code>nthash</code>, <code>test aaa group</code> and the export of a certificate. So did phone numbers in several voice and dialer commands, and numbers and common words in a banner pasted with its prompt and in web login texts. These are fixed. It now also lists every prefix that no longer covers the same addresses. If you shared its output before this entry, read it again, and change any password still in it.',
 			},
 			{

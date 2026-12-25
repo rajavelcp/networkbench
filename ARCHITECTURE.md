@@ -890,8 +890,9 @@ of a valid configuration in turn.
 
 - **Page:** `/tools/config-remediation/` (`src/pages/tools/config-remediation.astro`)
 - **Runs:** in the browser, in a Web Worker
-- **Logic:** `src/lib/config/remediate.ts` and `remediate-ansible.ts`; tests in
-  `tests/config-remediate.test.ts` and `tests/config-ansible.test.ts`
+- **Logic:** `src/lib/config/remediate-read.ts` (brings both sides to one form),
+  `src/lib/config/remediate.ts` and `remediate-ansible.ts`; tests in `tests/config-remediate.test.ts`,
+  `tests/remediate-hard.test.ts` and `tests/config-ansible.test.ts`
 - **What it does:** gives the commands that turn a running Cisco IOS-XE or NX-OS configuration
   into the intended one, in a safe order, with the commands to undo them, or the same as an
   Ansible playbook.

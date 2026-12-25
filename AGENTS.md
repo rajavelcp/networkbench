@@ -1220,9 +1220,27 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The undo commands show their notes and warnings like the commands do, and the fold's title says when there
   are warnings (2026-12-24). Warnings are read in both directions, so word them for both.
 - Order: features and definitions are added before the sections using them and removed after.
+- The bug search of 2026-12-25 (`tests/remediate-hard.test.ts`). Both sides are brought to one form
+  first (`remediate-read.ts`): exit lines, keyword case, `interface range`, sections written twice, vty
+  ranges, numbered ACLs. Add another spelling there, not in the rules. Names keep their case.
+  - One object to the device with a header that changes (`identityOf`): the old one goes right before
+    the new one, never at the end with the other removals, which deleted what had just been set.
+  - A running `no X` that the intended side leaves out: nothing for what is off anyway (`OFF_ANYWAY`),
+    otherwise `X` marked "check". On IOS a missing `no shutdown` is no difference.
+  - New before old: static routes, `ip default-gateway`, a neighbor's route-map or prefix-list, IOS
+    route-map matches. Old before new: an address that moves between interfaces, service policies.
+  - Read in Cisco's references: `no redistribute` (removes only the options named under BGP, OSPF and RIP;
+    the whole line under IS-IS and newer EIGRP), a class is added at the end (`insert-before` is only for
+    flexible packet matching), a scheduled IP SLA cannot be changed. Not found, so warned about: whether an
+    existing class-map takes another match type. Assumed: a second service policy may be refused, IOS adds
+    values to a `match` line, a route-map name is set over the old one for a neighbor.
+  - The random test there runs both directions on a device model that refuses what a router refuses. Give
+    the model any new kind of object with rules read elsewhere, not copied from the tool.
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a
-  configuration is pasted. No "exit" lines: one too many leaves configuration mode.
+  configuration is pasted. No "exit" lines: one too many leaves configuration mode. Where the current
+  section could take the line itself (`address-family` under an NX-OS neighbor), the sections are given
+  again from the top (`opensMode`).
 - The random round trip in the tests applies the commands with a small model built from the
   same rules: it checks structure and order, not that the rules match a device.
 

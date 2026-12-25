@@ -13,8 +13,10 @@ describe('lines', () => {
 
 	it('treats "no X" and "X" as the two states of one setting', () => {
 		expect(fix('interface Gi1\n shutdown\n no ip redirects', 'interface Gi1\n no shutdown\n ip redirects', 'ios')).toBe('interface Gi1\n no shutdown\n ip redirects');
-		expect(fix('interface Gi1\n no shutdown', 'interface Gi1', 'ios')).toBe('interface Gi1\n shutdown');
-		const r = remediate('interface Gi1\n no shutdown', 'interface Gi1', 'ios');
+		expect(fix('interface Ethernet1/1\n  no shutdown', 'interface Ethernet1/1', 'nxos')).toBe('interface Ethernet1/1\n  shutdown');
+		// IOS does not show "no shutdown", so without the line the port is up as well.
+		expect(fix('interface Gi1\n no shutdown', 'interface Gi1', 'ios')).toBe('');
+		const r = remediate('interface Ethernet1/1\n  no shutdown', 'interface Ethernet1/1', 'nxos');
 		expect(r.blocks[0].lines[0].note?.message).toBe('This shuts the interface down.');
 	});
 
@@ -211,8 +213,8 @@ interface Gi1
 			' address-family ipv4',
 			'ip prefix-list NEW seq 5 permit 10.0.0.0/8',
 			'route-map RM permit 10',
-			' no match ip address prefix-list OLD',
 			' match ip address prefix-list NEW',
+			' no match ip address prefix-list OLD',
 			'interface Gi1',
 			' vrf forwarding NEW',
 			'no ip prefix-list OLD seq 5 permit 10.0.0.0/8',
@@ -532,8 +534,8 @@ describe('the samples', () => {
 				' permit tcp any any eq 443',
 				'ip prefix-list LAN seq 5 permit 10.20.0.0/16 le 24',
 				'route-map TO-WAN permit 10',
-				' no match ip address prefix-list LAN-OLD',
 				' match ip address prefix-list LAN',
+				' no match ip address prefix-list LAN-OLD',
 				'no interface Loopback9',
 				'interface GigabitEthernet0/0/0',
 				' no ip verify unicast source reachable-via rx  [check]',
