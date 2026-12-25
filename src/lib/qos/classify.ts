@@ -130,6 +130,7 @@ function aclLine(config: QosConfig, line: MatchLine, name: string, numbered: boo
 		const which = [...result.conditional, ...result.unknown].sort((a, b) => a - b).map((i) => asPermits.entries[i]);
 		return { line, truth: 'unknown', acl: { list, entry: null }, reason: `Whether it matches depends on ${which.map((e) => `“${e.text}”`).join(', ')}, which ${which.length === 1 ? 'is' : 'are'} not fully known for this packet.` };
 	}
+	if (decider.empty) return { line, truth: 'unknown', acl: { list, entry: null }, reason: `Access list “${name}” has no lines, and Cisco does not say what an empty list matches in a class-map.` };
 	if (decider.action === 'permit')
 		return {
 			line,

@@ -27,11 +27,19 @@ export interface AclEntry {
 	conditions: string[];
 	// The DSCP or precedence option as written ("dscp ef"), when it is modelled in the boxes.
 	dscp?: string;
+	// Whether the line looks past the addresses and the protocol: ports, an ICMP type, established
+	// or a service group. A fragment after the first carries none of these.
+	layer4: boolean;
+	// The line is not a permit or deny this tool can tell, so its action is not known either.
+	unclear?: boolean;
 	// log and log-input: the line is kept for its log messages even where it changes nothing else.
 	logs: boolean;
 	notes: Note[];
+	// The remarks written before the line, one per row.
 	remark?: string;
 	implicit?: boolean;
+	// The implicit line of a list without lines: it permits everything.
+	empty?: boolean;
 }
 
 export interface Acl {
@@ -42,6 +50,14 @@ export interface Acl {
 	line: number;
 	// The line that opens a named ACL, as written; numbered ACLs have none.
 	header?: string;
+	platform: Platform;
+	// Lines that set something for the whole list, such as "statistics per-entry", as written.
+	settings: string[];
+	// Remarks after the last line.
+	endRemark?: string;
+	// No line the router accepts. Applied to an interface, such a list permits everything (IOS-XE:
+	// "IP Access List Overview"; Nexus 9000: "Configuring IP ACLs"), so there is no hidden deny.
+	empty?: boolean;
 	entries: AclEntry[];
 }
 

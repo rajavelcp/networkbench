@@ -1,10 +1,10 @@
 // The tests under each list of the ACL analyzer: a packet against an access list, a route against
 // a prefix-list, and the line that decides it, marked in the table.
 
-import { pendingConditions, testPacket, testRoute } from '../../lib/acl/analyze';
+import { emptyPrefixList, pendingConditions, testPacket, testRoute } from '../../lib/acl/analyze';
 import type { Acl, FilterList, PrefixList } from '../../lib/acl/cisco';
 import type { SampleTry } from '../../lib/acl/examples';
-import { seqList } from '../../lib/acl/words';
+import { EMPTY_LIST, seqList } from '../../lib/acl/words';
 import type { Try } from '../../lib/config-box';
 import { make } from '../../lib/dom';
 import { formatAddress, parseAddress } from '../../lib/ip';
@@ -15,10 +15,12 @@ import { shortText } from './words';
 // `highlight` is set.
 function verdict(list: FilterList, decided: number | null, rows: HTMLElement[], highlight: boolean) {
 	unmark(rows);
+	if (list.kind === 'prefix-list' && emptyPrefixList(list)) return make('p', '', make('span', 'badge ok', 'permit'), ' The list has no line the router accepts, and an empty prefix-list permits every route.');
 	if (decided === null) return make('p', '', make('span', 'badge bad', 'deny'), ' No line matches, so the implicit deny at the end applies.');
 	if (highlight) rows[decided]?.classList.add('current');
 	const entry = list.entries[decided];
 	const implicit = 'implicit' in entry && entry.implicit;
+	if (implicit && entry.empty) return make('p', '', make('span', 'badge ok', 'permit'), ` ${EMPTY_LIST}`);
 	return make(
 		'p',
 		'',
