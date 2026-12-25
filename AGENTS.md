@@ -1822,6 +1822,9 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Azure Government and Azure China (2026-12-25, after Rajavel looked up two Government addresses and
   got no cloud row) are lists of their own, as Microsoft publishes them, and the row names the
   cloud: rules, portals and endpoints differ from public Azure's.
+- Google Cloud (2026-12-25, Rajavel's ask) comes from `cloud.json`, customers' addresses by region. It
+  names no service, so the row gives only the region. Google's wider `goog.json`, which adds its own
+  services (8.8.8.8), is not used: those are not a cloud customer's server.
 - No row means not listed, not "not in a cloud": AWS leaves out addresses customers bring. The
   page says so.
 

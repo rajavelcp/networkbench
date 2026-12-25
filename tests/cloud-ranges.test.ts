@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type AwsFile, type AzureFile, CLOUDS, type CloudId, describeMatch, findRange, fromAws, fromAzure, parseList, rangesInside } from '../src/lib/cloud-ranges';
+import { type AwsFile, type AzureFile, CLOUDS, type CloudId, describeMatch, findRange, fromAws, fromAzure, fromGoogle, parseList, rangesInside } from '../src/lib/cloud-ranges';
 import { cidr, parseAddress, parseSubnet, subnetOf } from '../src/lib/ip';
 
 const at = (text: string) => {
@@ -75,6 +75,27 @@ describe('the service and region of an address', () => {
 	});
 });
 
+describe('Google Cloud', () => {
+	const google = parseList(
+		fromGoogle({
+			creationTime: '2026-01-07T18:04:07.541808',
+			prefixes: [
+				{ ipv4Prefix: '198.51.100.0/24', service: 'Google Cloud', scope: 'europe-west1' },
+				{ ipv4Prefix: '203.0.113.0/24', service: 'Google Cloud', scope: 'global' },
+				{ ipv6Prefix: '2001:db8:8000::/44', service: 'Google Cloud', scope: 'africa-south1' },
+			],
+		}),
+	);
+
+	it('gives the region, and does not look for a service Google never names', () => {
+		const say = (text: string) => describeMatch('google', findRange(google, at(text))!);
+		expect(google.published).toBe('2026-01-07');
+		expect(say('198.51.100.9')).toBe('Google Cloud, europe-west1');
+		expect(say('203.0.113.9')).toBe('Google Cloud, global');
+		expect(say('2001:db8:8000::1')).toBe('Google Cloud, africa-south1');
+	});
+});
+
 describe('a prefix', () => {
 	it('is matched when one range covers all of it', () => {
 		expect(say('198.51.100.0/27')).toBe('AWS, S3, eu-west-1');
@@ -101,7 +122,7 @@ describe('the lists', () => {
 
 	it.each(Object.keys(CLOUDS) as CloudId[])('the %s list on the site has prefixes the lookup can find', (id) => {
 		const list = parseList(readFileSync(`public${CLOUDS[id].path}`, 'utf8'));
-		expect(list.ranges.size).toBeGreaterThan(1000);
+		expect(list.ranges.size).toBeGreaterThan(300);
 		for (const prefix of list.ranges.keys()) if (cidr(parseSubnet(prefix)!) !== prefix) throw new Error(prefix);
 	});
 

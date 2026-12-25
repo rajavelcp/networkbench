@@ -1,4 +1,4 @@
-// The address ranges AWS and Azure publish, for the cloud row of IP WHOIS: which service and region
+// The address ranges AWS, Azure and Google Cloud publish, for the cloud row of IP WHOIS: which service and region
 // an address belongs to. scripts/update-cloud-ranges.mjs turns the providers' files into the lists
 // under public/data/ every day, with the functions here, and the page reads them back.
 //
@@ -28,19 +28,21 @@ export interface CloudMatch extends CloudRange {
 	prefix: string;
 }
 
-export type CloudId = 'aws' | 'azure' | 'azure-government' | 'azure-china';
+export type CloudId = 'aws' | 'azure' | 'azure-government' | 'azure-china' | 'google';
 
-export const CLOUDS: Record<CloudId, { name: string; path: string; noun: string }> = {
+// The noun is what the provider calls a named service; Google's list names none.
+export const CLOUDS: Record<CloudId, { name: string; path: string; noun?: string }> = {
 	aws: { name: 'AWS', path: '/data/aws-ranges.txt', noun: 'service' },
 	azure: { name: 'Azure', path: '/data/azure-ranges.txt', noun: 'service tag' },
 	// Clouds of their own, each with its own file, and not in the one for public Azure.
 	'azure-government': { name: 'Azure Government', path: '/data/azure-government-ranges.txt', noun: 'service tag' },
 	'azure-china': { name: 'Azure China', path: '/data/azure-china-ranges.txt', noun: 'service tag' },
+	google: { name: 'Google Cloud', path: '/data/google-ranges.txt' },
 };
 
-// The whole cloud, not a service: every AWS range is in AMAZON, and AzureCloud is all of Azure's
-// datacenters.
-const WHOLE = new Set(['AMAZON', 'AzureCloud']);
+// The whole cloud, not a service: every AWS range is in AMAZON, AzureCloud is all of Azure's
+// datacenters, and Google gives every range the service "Google Cloud".
+const WHOLE = new Set(['AMAZON', 'AzureCloud', 'Google Cloud']);
 
 const canonical = (prefix: string) => {
 	const subnet = parseSubnet(prefix);
@@ -114,6 +116,19 @@ export function fromAzure(file: AzureFile, published: string): string {
 	);
 }
 
+export interface GoogleFile {
+	creationTime: string;
+	prefixes: { ipv4Prefix?: string; ipv6Prefix?: string; service: string; scope: string }[];
+}
+
+// Google's cloud.json: the addresses its cloud customers get, by region.
+export function fromGoogle(file: GoogleFile): string {
+	return writeList(
+		file.creationTime.slice(0, 10),
+		file.prefixes.map(({ ipv4Prefix, ipv6Prefix, service, scope }) => ({ prefix: (ipv4Prefix ?? ipv6Prefix)!, region: scope, zone: '', service })),
+	);
+}
+
 export function parseList(text: string): CloudList {
 	const published = text.match(/^# Published (\d{4}-\d{2}-\d{2})$/m)?.[1];
 	if (!published) throw new Error('Not a list of cloud ranges');
@@ -167,9 +182,9 @@ export function rangesInside({ ranges }: CloudList, subnet: Subnet): number {
 // "S3 in eu-west-1", as one line of text.
 export function describeMatch(cloud: CloudId, { region, zone, services }: CloudRange): string {
 	const { name, noun } = CLOUDS[cloud];
-	const what = services.length ? services.join(', ') : `no ${noun} named`;
+	const what = services.length ? `, ${services.join(', ')}` : noun ? `, no ${noun} named` : '';
 	const where = region === 'GLOBAL' ? 'global' : region || 'no region named';
-	return `${name}, ${what}, ${where}${zone ? ` (zone ${zone})` : ''}`;
+	return `${name}${what}, ${where}${zone ? ` (zone ${zone})` : ''}`;
 }
 
 export const isHost = (subnet: Subnet) => subnet.prefix === bitsOf(subnet.family);

@@ -19,7 +19,7 @@ function listOf(cloud: CloudId): Promise<CloudList> {
 }
 
 async function answer(cloud: CloudId, subnet: Subnet): Promise<Node | null> {
-	const { name } = CLOUDS[cloud];
+	const { name, noun } = CLOUDS[cloud];
 	const list = await listOf(cloud);
 	const detail = (text: string) => make('small', 'muted', `\n${text} (${name}’s list of ${list.published})`);
 	const match = findRange(list, subnet);
@@ -27,7 +27,7 @@ async function answer(cloud: CloudId, subnet: Subnet): Promise<Node | null> {
 	const inside = isHost(subnet) ? 0 : rangesInside(list, subnet);
 	if (!inside) return null;
 	const ranges = inside === 1 ? 'One listed range' : `${inside.toLocaleString('en')} listed ranges`;
-	return make('span', '', `Partly ${name}`, detail(`${ranges} inside it. Look up a single address for its service and region`));
+	return make('span', '', `Partly ${name}`, detail(`${ranges} inside it. Look up a single address for its ${noun ? 'service and ' : ''}region`));
 }
 
 // The row, or none when no provider lists the address. A list that did not load is said, as
