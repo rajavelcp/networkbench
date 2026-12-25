@@ -2050,7 +2050,11 @@ later", `formatGap`), with a link to the other packet in the open row.
    offset in the first zone (now becomes the minute shown), and the zones and clock always
    named. The
    list of zones and the clock choice are also kept in `localStorage`, so the next visit starts
-   with them.
+   with them. On a first visit the list is the visitor's own zone and UTC. The own zone's city
+   comes from the browser's languages (`languageZone`), else from the browser; on Windows, where
+   that city can be another country's, the row is then "Local time" (`homePlace`). It is kept as
+   `local` (`keepPlaces`) and worked out again on each visit, while links carry its zone and
+   copied text its name ("Central European Time", `genericName`).
 
 **How it is tested.** `tests/time.test.ts` covers parsing and daylight saving edges;
 `tests/time-plan.test.ts` covers the zone list, the link, the window and the strip.

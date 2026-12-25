@@ -3,21 +3,34 @@
 // changes it, and the text written out for each zone. The page (src/pages/tools/time.astro)
 // draws the strip and handles the pointer; tests/time-plan.test.ts covers this module.
 import { plural } from './format';
-import { AMBIGUOUS, type ClockChange, type Meaning, type Parts, abbreviation, cityOf, clockChanges, formatClock, formatDay, formatOffset, formatSpan, formatTime, fromZone, isZone, isoDay, isoIn, offsetAt, parseTimestamp, partsIn, wallFit } from './time';
+import { AMBIGUOUS, type ClockChange, type Meaning, type Parts, abbreviation, cityOf, clockChanges, formatClock, formatDay, formatOffset, formatSpan, formatTime, fromZone, genericName, isZone, isoDay, isoIn, offsetAt, parseTimestamp, partsIn, wallFit } from './time';
 
 export const HOUR = 3600000;
 export const HALF = HOUR / 2;
 
 // --- The list of zones
 
+// `local` marks the visitor's own zone when its city is only a guess: it is named "Local time".
 export interface Place {
 	name: string;
 	zone: string;
+	local?: true;
 }
 
-// In the link and in this browser's storage: "Europe/Copenhagen,Chennai~Asia/Kolkata", the
-// name only when it is not the zone's own city.
-export const encodePlaces = (places: Place[]) => places.map((p) => (p.name === cityOf(p.zone) ? p.zone : `${p.name}~${p.zone}`)).join(',');
+// The visitor's own zone as a place: its city, or "Local time" when the browser's city cannot be
+// trusted (`guessed`): Windows gives one city for several countries, so Denmark comes out as Paris.
+export const homePlace = (zone: string, guessed: boolean): Place =>
+	guessed && zone !== 'UTC' ? { name: 'Local time', zone, local: true } : { name: cityOf(zone), zone };
+
+// A place's name inside a sentence, "local time" or "Paris"; the time there, "local time" or
+// "Paris time"; and its day, "your own day" or "Paris's day".
+export const inWords = (place: Place) => (place.local ? 'local time' : place.name);
+export const timeThere = (place: Place) => (place.local ? 'local time' : `${place.name} time`);
+export const dayThere = (place: Place) => (place.local ? 'your own day' : `${place.name}'s day`);
+
+// In the link: "Europe/Copenhagen,Chennai~Asia/Kolkata", the name only when it is not the zone's
+// own city. "Local time" is true only for the visitor, so it goes in as its zone.
+export const encodePlaces = (places: Place[]) => places.map((p) => (p.local || p.name === cityOf(p.zone) ? p.zone : `${p.name}~${p.zone}`)).join(',');
 
 export function decodePlaces(text: string | null): Place[] {
 	return (text ?? '')
@@ -30,33 +43,44 @@ export function decodePlaces(text: string | null): Place[] {
 		.filter((p) => p.zone && isZone(p.zone));
 }
 
+// In this browser's storage: "local,Copenhagen~Europe/Copenhagen,UTC~UTC". "local" is worked out
+// again on each visit, so it stays true when the computer moves to another zone. Every other place
+// has its name, which tells a city the visitor chose from one in a list kept before 2026-12-25,
+// when the browser's own city was kept by its zone alone.
+export const keepPlaces = (places: Place[]) => places.map((p) => (p.local ? 'local' : `${p.name}~${p.zone}`)).join(',');
+
+function keptPlaces(stored: string | null, browserZone: string, home: Place): Place[] {
+	const items = (stored ?? '').split(',');
+	// An older list starts with the browser's city, put there by the page.
+	if (items[0] === browserZone || items[0] === home.zone) items[0] = 'local';
+	const places = items.flatMap((item) => (item === 'local' ? [home] : decodePlaces(item)));
+	// "local" can turn out to be a city that is in the list too.
+	return places.filter((p, i) => places.findIndex((other) => other.name === p.name && other.zone === p.zone) === i);
+}
+
 // The visitor's own zone and UTC, or UTC alone.
-export const defaultPlaces = (local: string): Place[] =>
-	local === 'UTC' ? [{ name: 'UTC', zone: 'UTC' }] : [{ name: cityOf(local), zone: local }, { name: 'UTC', zone: 'UTC' }];
+export const defaultPlaces = (home: Place): Place[] => (home.zone === 'UTC' ? [home] : [home, { name: 'UTC', zone: 'UTC' }]);
 
 // The zones to start with: from the link, else the list kept in this browser, else the
-// defaults. The browser gives a zone, not a place (on Windows, Denmark comes out as Paris), so
-// `local` is the zone its languages point to; a list saved before that was worked out starts
-// with the browser's city, which is replaced.
-export function startingPlaces(link: string | null, stored: string | null, browserZone: string, local: string): Place[] {
-	let places = decodePlaces(link);
-	if (!places.length) {
-		places = decodePlaces(stored);
-		if (places[0]?.zone === browserZone && places[0].name === cityOf(browserZone) && local !== browserZone) places[0] = { name: cityOf(local), zone: local };
-	}
-	return places.length ? places : defaultPlaces(local);
+// defaults. The page's own address names "Local time" by its zone, so a link with the same zones
+// as the kept list is taken as that list, and a reload keeps the name.
+export function startingPlaces(link: string | null, stored: string | null, browserZone: string, home: Place): Place[] {
+	const linked = decodePlaces(link);
+	const kept = keptPlaces(stored, browserZone, home);
+	if (linked.length && encodePlaces(linked) !== encodePlaces(kept)) return linked;
+	return kept.length ? kept : defaultPlaces(home);
 }
 
 // The page's address: the typed text, the window length, a 12-hour clock, the zones and the
 // zone text without one is read in, and the offset an ambiguous abbreviation is taken as, each
 // left out when it is the default.
-export function pageParams(text: string, minutes: number, twelve: boolean, places: Place[], local: string, readIn: string | null = null, readAs: number | null = null): Record<string, string> {
+export function pageParams(text: string, minutes: number, twelve: boolean, places: Place[], home: Place, readIn: string | null = null, readAs: number | null = null): Record<string, string> {
 	const list = encodePlaces(places);
 	return {
 		t: text.trim(),
 		d: minutes ? String(minutes) : '',
 		h: twelve ? '12' : '',
-		z: list === encodePlaces(defaultPlaces(local)) ? '' : list,
+		z: list === encodePlaces(defaultPlaces(home)) ? '' : list,
 		in: readIn && readIn !== places[0]?.zone ? readIn : '',
 		as: readAs === null ? '' : String(readAs),
 	};
@@ -147,7 +171,7 @@ export function readMoment(text: string, first: Place, now = new Date(), readAs:
 	if (!parsed) return { error: 'No date or time found in that. Try 2026-11-13 16:40, Nov 13 16:40:51 or a Unix time.' };
 	const ranged = range && parseTimestamp(range.start, first.zone, now, readAs) ? rangeReading(parsed.date, range, first.zone, parsed.zone === 'stated' ? (parsed.offset ?? 0) : undefined) : null;
 	const assumed = parsed.zone === 'assumed';
-	const hint = `Read as ${parsed.read}${assumed ? `. No zone given, so taken as ${first.name} time` : ''}.`;
+	const hint = `Read as ${parsed.read}${assumed ? `. No zone given, so taken as ${timeThere(first)}` : ''}.`;
 	let reading: Extract<Reading, { at: Date }> = { at: parsed.date, live: false, assumed, hint: parsed.fit ? `${hint} ${fitHint(parsed.date, parsed.fit, first)}` : hint };
 	if (ranged) reading = { ...reading, hint: `${reading.hint} ${ranged.note}`, ...(ranged.minutes ? { minutes: ranged.minutes } : {}) };
 	if (!parsed.ambiguous) return reading;
@@ -168,10 +192,10 @@ export const meaningLabel = (meaning: Meaning) => `${meaning.name}, ${formatOffs
 
 // What the hint adds when the time typed is not on the first zone's clock, or is on it twice.
 function fitHint(at: Date, fit: 'skipped' | 'repeated', first: Place) {
-	if (fit === 'skipped') return `That time does not happen in ${first.name}, as clocks go forward then, so it is read as ${formatTime(partsIn(at, first.zone))}.`;
+	if (fit === 'skipped') return `That time does not happen in ${inWords(first)}, as clocks go forward then, so it is read as ${formatTime(partsIn(at, first.zone))}.`;
 	const second = clockChanges(at, new Date(at.getTime() + 3 * HOUR), first.zone)[0]?.after;
 	const other = second === undefined ? '' : ` Add ${formatOffset(second)} after the time for the second.`;
-	return `That time happens twice in ${first.name}, as clocks go back then; this is the first, at ${formatOffset(offsetAt(at, first.zone))}.${other}`;
+	return `That time happens twice in ${inWords(first)}, as clocks go back then; this is the first, at ${formatOffset(offsetAt(at, first.zone))}.${other}`;
 }
 
 // A moment as the box shows it once picked on the strip: "2026-11-13 16:30" in the zone. In
@@ -184,7 +208,7 @@ export function wall(date: Date, zone: string) {
 }
 
 // The hint for a moment picked on the strip or with the day controls.
-export const pickedHint = (first: Place) => `${first.name} time.`;
+export const pickedHint = (first: Place) => `${first.local ? first.name : timeThere(first)}.`;
 
 // The first zone's midnight on the day of the moment: where the strip starts.
 export function startOfDay(at: Date, zone: string) {
@@ -357,12 +381,14 @@ export const offsetWords = (zone: string, at: Date, minutes: number) => {
 };
 
 // Every zone's line, for the Copy button. Each end carries its own offset when they differ, as
-// the text goes into change tickets, where the end must not be read in the start's offset.
+// the text goes into change tickets, where the end must not be read in the start's offset. There
+// "Local time" would be the reader's, so the line has the zone's own name: "Central European Time".
 export const windowText = (places: Place[], at: Date, minutes: number, twelve: boolean) =>
 	places
 		.map((place) => {
 			const ends = endTags(place.zone, at, minutes);
-			return `${place.name}: ${windowLine(place.zone, at, minutes, twelve, ends)}${ends ? '' : ` ${zoneTags(at, place.zone).join(', ')}`}`;
+			const name = place.local ? genericName(at, place.zone) || cityOf(place.zone) : place.name;
+			return `${name}: ${windowLine(place.zone, at, minutes, twelve, ends)}${ends ? '' : ` ${zoneTags(at, place.zone).join(', ')}`}`;
 		})
 		.join('\n');
 
@@ -407,7 +433,7 @@ export function clockNotices(places: Place[], at: Date, minutes: number, twelve:
 		for (const change of clockChanges(from, to, place.zone)) {
 			const key = `${change.at.getTime()} ${change.before} ${change.after}`;
 			const group = groups.get(key) ?? { change, zone: place.zone, names: [] };
-			if (!group.names.includes(place.name)) group.names.push(place.name);
+			if (!group.names.includes(inWords(place))) group.names.push(inWords(place));
 			groups.set(key, group);
 		}
 	}
@@ -418,7 +444,7 @@ export function clockNotices(places: Place[], at: Date, minutes: number, twelve:
 			// does not, as the whole window is then in the new offset.
 			const atEnd = minutes > 0 && change.at.getTime() === end.getTime();
 			const during = (change.at > at && change.at < end) || atEnd;
-			const said = `${nameList(names)}: ${changeWords(change, twelve)}.`;
+			const said = `${nameList(names).replace(/^local/, 'Local')}: ${changeWords(change, twelve)}.`;
 			if (!during) return { during, time: change.at.getTime(), text: said };
 			const clockMinutes = minutes + change.after - change.before;
 			const runs = `${formatClock(partsIn(at, zone), twelve)} to ${formatClock(partsIn(end, zone), twelve)}`;

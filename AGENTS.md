@@ -1708,6 +1708,10 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   end in the last hour of the day or past it, so a late moment has room on both sides
   (`stripStart`, 2026-12-05). A start already shown is kept while the window fits, so the strip
   never moves under the pointer.
+- The visitor's own zone is "Local time", not a city, when the browser runs on Windows and none of
+  its languages points to a country with the same clock (2026-12-25: Rajavel, in Denmark with
+  Windows, saw Paris). No location lookup, as nothing may leave the browser. "Local time" is true only
+  for the visitor, so a link or copied text never says it.
 - Clock changes (`clockNotices`) are named from the strip's start to a week after the moment or
   window, one note for zones that change together, a window across a change first with how it
   runs by the clock. A typed time the first zone skips or has twice says so in the hint; one
