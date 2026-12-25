@@ -89,6 +89,56 @@ describe('addresses', () => {
 		expect(text).toBe('router bgp 64496\n neighbor 192.0.2.1 remote-as 64497\n neighbor 192.0.2.2 remote-as 65001\nip as-path access-list 1 permit ^64497_[0-9]+_64496$\nroute-map RMAP-1 permit 10\n set as-path prepend 64496 64496\n set community 64497:100 64496:1094\nvrf definition VRF-1\n rd 64496:1\ntime-range TIMERANGE-1\n periodic daily 8:00 to 17:00');
 	});
 
+	it('finds public AS numbers wherever a command holds one', () => {
+		const { text } = run('router bgp 3356\n neighbor 10.0.0.1 remote-as 65001 alternate-as 174 2914\nroute-map R permit 10\n match source-protocol bgp 3356\n set community 65000:3356 65000:99\nl2vpn vfi context V\n vpls-id 3356:100\nip community-list expanded C permit _3356:[0-9]+_\nip community-list expanded C permit _65000:(3356|3356)_\nshow ip bgp regexp _3356_\nrouter bgp 3.10\nrouter bgp 196618');
+		expect(text).not.toMatch(/\b(3356|174|2914|3\.10|196618)\b|_3356/);
+		expect(text).toContain('permit _64496:[0-9]+_');
+		expect(text).toContain('set community 65000:64496 65000:99');
+		// The same number, written in two ways.
+		expect(text.split('\n').at(-1)).toBe(text.split('\n').at(-2));
+	});
+
+	it('takes neither an address nor a time for an AS number', () => {
+		const { text } = run('router bgp 3356\nvrf definition V\n rd 10.20.30.4:3356\n periodic daily 8:00 to 17:00\n vni 3356');
+		expect(text).toMatch(/rd 10\.\d+\.\d+\.4:3356\n periodic daily 8:00 to 17:00\n vni 3356$/);
+	});
+
+	it('changes public IPv6 prefixes of every length an owner may have, and keeps what they hold', () => {
+		const { text, checks } = run('ipv6 prefix-list P permit 2a02:1000::/29\nipv6 prefix-list P permit 2a02:1007:5::/48\nipv6 prefix-list P permit 2a02:1008::/32');
+		const [wide, inside, outside] = text.split('\n').map((l) => parseAddress(l.split(' ').at(-1)!.split('/')[0])!.value >> 99n);
+		expect(text).not.toMatch(/2a02/);
+		expect(inside).toBe(wide);
+		expect(outside).not.toBe(wide);
+		expect(checks).toEqual([]);
+		const short = run('ipv6 route 2003::/19 Null0\nipv6 route 2a01:e00::/26 Null0\nipv6 route 2000::/3 Null0');
+		expect(short.text).not.toMatch(/2003:|2a01/);
+		expect(short.text).toContain('2000::/3');
+		expect(short.checks).toEqual([{ kind: 'block', lines: [1, 2], message: expect.stringContaining('/28') }]);
+	});
+
+	it('keeps IPv6 addresses apart in a paste with more public blocks than /28s fit', () => {
+		const { text } = run(Array.from({ length: 400 }, (_, i) => `ipv6 route 2a${(i % 100).toString().padStart(2, '0')}:${(i + 1).toString(16)}0::/32 Null0`).join('\n'));
+		expect(new Set(text.split('\n')).size).toBe(400);
+	});
+
+	it('gives a network the same address with its mask, with a slash and without either', () => {
+		const { text } = run('network 10.1.0.0 mask 255.255.0.0\nnetwork 10.1.0.0 /16\nip default-network 10.1.0.0');
+		const [a, b, c] = text.split('\n').map((l) => /10[\d.]+/.exec(l)![0]);
+		expect(a).toMatch(/^10\.\d+\.0\.0$/);
+		expect([b, c]).toEqual([a, a]);
+		expect(text).toContain(' /16');
+	});
+
+	it('finds an address in an object identifier, with dashes, and its first three numbers', () => {
+		const { text } = run('interface Loopback0\n ip address 10.20.30.4 255.255.255.255\nevent snmp oid 1.3.6.1.2.1.15.3.1.2.10.20.30.4\n host 10-20-30-4\n action 1 cli command "show ip route | include 10.20.30"\n action 2 regexp "10\\.20\\.30\\..*"\nversion 17.9.4');
+		expect(text).not.toMatch(/10(\\?[.-])20\1/);
+		expect(text).toMatch(/version 17\.9\.4$/);
+	});
+
+	it('hides DHCP option values that look like a MAC address', () => {
+		expect(run(' option 43 hex 3104.0a0a.0a0a').text).not.toContain('0a0a');
+	});
+
 	it('replaces MAC addresses, IS-IS system IDs and client identifiers, but not the protocols’ own', () => {
 		const { text } = run(' mac-address 0011.2233.4455\n mac-address 00:11:22:33:44:55\n net 49.0001.1921.6800.1001.00\n client-identifier 0100.1122.3344.55\n standby mac-address 0000.0c07.ac01');
 		expect(text).toBe(' mac-address 0200.0000.0001\n mac-address 02:00:00:00:00:01\n net 49.0001.0000.0000.0001.00\n client-identifier word-1\n standby mac-address 0000.0c07.ac01');
@@ -105,6 +155,22 @@ describe('names', () => {
 	it('finds the device’s name in the prompt and in kept text', () => {
 		const { text } = run('acme-r1#show running-config\nhostname acme-r1\ninterface Vlan1\n description to ACME-R1 uplink', { text: false });
 		expect(text).toBe('device-1#show running-config\nhostname device-1\ninterface Vlan1\n description to device-1 uplink');
+	});
+
+	it('keeps an interface one when an ACL or a VLAN has its name', () => {
+		const { text } = run('ip access-list extended Vlan10\ninterface Vlan10\n ip access-group Vlan10 in\nvlan 20\n name Vlan20\ninterface Vlan20');
+		expect(text).toBe('ip access-list extended ACL-1\ninterface Vlan10\n ip access-group ACL-1 in\nvlan 20\n name NAME-1\ninterface Vlan20');
+	});
+
+	it('does not take the owner’s names for those of Cisco’s models, images and templates', () => {
+		const { text } = run('template ACME_INTERFACE_TEMPLATE\nlogging origin-id string C9300-ACME-CPH\nboot system flash:csr-acme-hq.bin\nboot config flash:isr4431-acme.conf');
+		expect(text).not.toMatch(/acme/i);
+		const same = 'license udi pid C9300-48P\nsource template AP_INTERFACE_TEMPLATE\nboot nxos bootflash:/nxos64-cs.10.4.3.F.bin\nboot system bootflash:cat9k_iosxe.17.12.04.SPA.bin\nboot system flash:c2900-universalk9-mz.SPA.157-3.M.bin\nboot system flash bootflash:isr4300-universalk9.17.09.04a.SPA.bin\nboot system flash:packages.conf';
+		expect(run(same).text).toBe(same);
+	});
+
+	it('removes phone numbers, coordinates and the organization', () => {
+		expect(run('dialer string 5551234567\n destination-pattern 15551234567\n latitude 55.67\n longitude 12.56\n organization-name "Network Services"').text).toBe('dialer string <removed>\n destination-pattern <removed>\n latitude <removed>\n longitude <removed>\n organization-name <removed>');
 	});
 
 	it('leaves names that come with the device', () => {

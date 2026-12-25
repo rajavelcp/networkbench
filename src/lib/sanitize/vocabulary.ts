@@ -8,7 +8,8 @@
 // and those beside it, 16.9), without those that are not typed at a command line. The NX-OS words and
 // the rest were added by hand. Capitals count: a name written in capitals is not a command word.
 const WORDS = `
-	0x9100 0x9200 1000baset 10gbase-lr 1xrtt 2c 30a 3des 4-byte-as GPB Gbps Kbps Mbps RO RW gRPC a1 a2 a3 a3des a3des-cbc a4 aaa aaa-available aaa-server
+	0x9100 0x9200 1000baset 10gbase-lr 1xrtt 2c 30a 3des 4-byte-as AES_128_CMAC AES_256_CMAC GPB Gbps Kbps Mbps RO RW gRPC a1 a2 a3 a3des a3des-cbc a4
+	aaa aaa-available aaa-server
 	aaa-timeout aaa-user aal5autoppp aal5ciscoppp aal5mux aal5nlpid aal5snap abort-character absolute absolute-timeout absolute-timer abused-drugs
 	acccess-list accept accept-both accept-domain accept-lifetime accept-map-request-mapping accept-mappping accept-more-specifics accept-register
 	accept-tokens access access-class access-control access-group access-list access-list-seq-rule access-log access-map access-request access-restrict
@@ -30,7 +31,8 @@ const WORDS = `
 	alert alerts algo128 algorithm alias aliasing alignment alive all all-active all-afs all-changes all-conf all-interfaces all-modules all-vrfs allocate
 	allocate-index allocate-label allocation allow allow-default allow-evpn allow-invalid allow-policy allow-self-ping allow-static-host
 	allow-subinterface allow-svi allow-time allow-untrusted allowas-in allowed allowed-locator alt alt-subject-name alt-subjectname alt-vrf
-	alternate-address always always-compare-med ami analysis-module analytics and annex announce announcement anonymous-reporting-only ansi answer-timeout
+	alternate-address alternate-as always always-compare-med ami analysis-module analytics and annex announce announcement anonymous-reporting-only ansi
+	answer-timeout
 	any any-any any-local-broadcast any-mac any-options anycast anycast-gateway anycast-gateway-mac anycast-rp anyconnect anyconnect-eap ap ap-mac app
 	app-def append applet appletalk application application-attached-device application-attributes application-client-server-stats application-experience
 	application-group application-hosting-infra-enable-statue application-inspect application-mac-address application-network-resource
@@ -105,11 +107,13 @@ const WORDS = `
 	date4 datetime dating day day-of-month days daytime dbl dc dce-mode dci-advertise-pip dci-tracking dclass ddt deactivation dead dead-criteria
 	dead-interval dead-sites deadtime deauthenticate debounce-count debug debugging dec decapsulate-any decapsulation december decimal decnet decnet-node
 	decoupled decrement decrypt default default-class default-cost default-exclusion default-gateway default-information default-information-originate
-	default-interface default-metric default-miss default-originate default-peer default-policy default-route default-router default-rtp default-set
+	default-interface default-metric default-miss default-network default-originate default-peer default-policy default-route default-router default-rtp
+	default-set
 	default-state default-tcp defaultpolicy define definition del-pol delay delay-metric delay-one-in delay-req delay-restore delay-start delay-time
 	delayed-deletion-interval delegate delete delimiter demand-circuit demux denominator dense-mode deny deny-pack deployment des des-cbc des-ede3-cbc
 	des56 descending description desirable desired dest dest-ip dest-ipv4 dest-mask dest-only dest-option dest-pfx dest-port destination
-	destination-address destination-any destination-group destination-guard destination-host destination-port destination-ports destination-prefix
+	destination-address destination-any destination-group destination-guard destination-host destination-pattern destination-port destination-ports
+	destination-prefix
 	destination-prefix-tos destination-profile destination-unreachable destination-vrf destination-wildcard-bits detach detail detailed details detect
 	detection deterministic deterministic-med dev-ops device device-role device-sensor device-tracking df df-bit df-election dfbit dh-group dhaad-reply
 	dhaad-request dhcp dhcp-pool dhcp-rate-limit dhcp-snooping dhcp4 dhcp6 dhe-psk-aes128-cbc-sha1 dhe-psk-aes256-cbc-sha1 dhgroup di-rt diagnose
@@ -118,7 +122,7 @@ const WORDS = `
 	disable-kernel-core disable-offload disable-peer-as-check disable-port disable-timer disable-ttl-propagate disabled disallow disassociate discard
 	discard-class discard-class-based discard-route disconnect disconnect-revoked-peers discover discovery discrete discriminator disjoint-path
 	disk-size-mb display distance distance-list distribute distribute-list distributed distributions-of-statistics-kept diverse-path divert dlsw dm-log
-	dm-rdr dm-rdr-pct dm-rdr0 dmi dmval dmvpn dmzlink-bw dn dna-advantage dna-essentials dnis dns dns-server dns-timeout dnscrypt dnsix do-all
+	dm-rdr dm-rdr-pct dm-rdr0 dmi dmval dmvpn dmzlink-bw dn dna-advantage dna-essentials dnis dns dns-server dns-timeout dnscrypt dnsix do do-all
 	do-not-apply do-not-transmit do-until-failure do-until-success dod-host-prohibited dod-net-prohibited doi domain domain-id domain-list domain-lookup
 	domain-lookup-conf domain-match domain-name domain-password domain-profile domain-tag dont-allow dot dot11-port dot11-qos dot1ad dot1as dot1p dot1q
 	dot1q-in-clear dot1q-tunnel dot1x dot1x-list dot1x-server-timeout dot1x-supp-timeout dotted-decimal double-wide down down-when-looped download
@@ -218,8 +222,8 @@ const WORDS = `
 	keypair-name keyring keys keysize keystore-file-error keystore-sync-fail keyword kickin kickstart kilo-bits kilobits kilobytes klogin kod krb5
 	krb5-instance krb5-telnet kshell kstack l16 l16-2 l2 l2-entry-limit l2-port l2cos l2protocol l2protocol-tunnel l2pt-forward-all l2ptguard l2tc l2tp
 	l2tpv2 l2tpv3 l2tpv3ietf l2transport l2tun l2tun-pseudowire-status l2tun-session l2vni l2vpn l2vpn-config l2vpn-evpn l2vpn-vpls l3 l3-port l3-proto
-	l3qos l3vni l3vpn label labeled-unicast labels lacp lan-fabric lanbase lanbasek9 lapb-ta large last last-as last-as-cont last-failure
-	last-member-query-count last-member-query-interval last-resort last-success lat late latency layer-2 layer-3 layer-all layer2 layer3 lb-server lbl
+	l3qos l3vni l3vpn label labeled-unicast labels lacp lan-fabric lanbase lanbasek9 lapb-ta large large-community last last-as last-as-cont last-failure
+	last-member-query-count last-member-query-interval last-resort last-success lat late latency latitude layer-2 layer-3 layer-all layer2 layer3 lb-server lbl
 	lc-detect ldap ldp le leader leak-map leap learn learning learnt-interface lease lease-value least-outstanding leave leave-all legacy length lengths
 	level level-1 level-1-2 level-2 level-2-only level-change levels lg-name license license-level life lifetime lifetime-group lifetime-local liin-vrf
 	limit limit-resource line line-list line-mode line-protocol linecard-disjoint linecode linenumber lines link link-address link-down link-fail-rpt
@@ -231,7 +235,7 @@ const WORDS = `
 	local1 local2 local3 local4 local5 local6 local7 localhost locality locality-conf localizedV2key localizedkey localtime location location-group
 	location-identifier locator locator-down locator-scope locator-set locator-set-container locator-table lockdown log log-adj-changes
 	log-adjacency-changes log-buffer log-changes log-hidden log-input log-message log-neighbor-changes log-reuse log-update logged logging
-	logging-interval login login-auth-bypass logout-window-disabled logs long long-drop long-lived longer-prefixes lookup lookup-settings loop
+	logging-interval login login-auth-bypass logout-window-disabled logs long long-drop long-lived longer-prefixes longitude lookup lookup-settings loop
 	loop-detection loop-inconsistency loop-timed loopback loopback-frequency loopguard loose lop loss loss-pol lost low low-address-list
 	low-high-address-list low-latency-data low-memory low-percent low-risk low-rotary low-watermark lower lower-case lower-limit lowest
 	lowest-backup-path-metric lowest-metric lpc lpd lpr ls-redundancy lsa lsa-group lsa-maxage lsa-originate lsb-reports lsp lsp-full lsp-gen-interval
@@ -295,7 +299,8 @@ const WORDS = `
 	onboard onchange one one-byte one-minute one-shot one-time one-way-delay onegig onehop onep onep-plain onep-tls online-greeting-cards
 	online-personal-storage only only-explicitly-allowed onset onset-threshold op op-event opaque open open-http-proxies openconfig openflow openstandard
 	oper-nodeid-change oper-state operating operator operator-none optimize optimize-bw option option-default option-insert option-list option-missing
-	option-range optional options or order ordered ordering-seq orf organization-conf organization-unit organizationalunit-conf origin origin-id original
+	option-range optional options or order ordered ordering-seq orf organization-conf organization-name organization-unit organizationalunit-conf origin
+	origin-id original
 	original-input original-output originate orphan os3-id ospf ospf-distance ospfv3 other-xtr-probe otv oui out out-of out-of-band out-of-order outbound
 	outgoing output output-chain output-delay output-features outside overflow-limit overflow-threshold overhead overlay overlay-address overload override
 	owner p2mp p2p p2ptransparent pac pacing pack packet packet-in packet-loss packet-loss-threshold packet-rate packet-service packet-too-big packet-type
@@ -343,7 +348,7 @@ const WORDS = `
 	recurring-end-month recurring-end-time recurring-offset recurring-start recurring-start-day recurring-start-month recurring-start-time recurse-nexthop
 	recursion recursive recursive-dependents recursive-prefix redirect redirect-server redirect-uri redirect-url redirects redist-options redist-unchanged
 	redistribute redistribute-internal redistributed redistribution-source reduction redundancy redundancy-mode redundant reenrollment
-	reference-and-research reference-bandwidth referer reflect reflection reflexive refname refresh refresh-disable regenerate regex regexp region
+	reference-and-research reference-bandwidth referer reflect reflection reflexive refname refresh refresh-disable refuse-message regenerate regex regexp region
 	register-source registered registration reinit reinitialize reinstall rej-secs reject reject-route rekey rekey-3des-cbc relative relay release
 	reliability reliability-metric reload rem-option remaining remark remote remote-as remote-authentication-failure remote-authentication-success
 	remote-error-xcon remote-failure remote-id remote-lfa remote-loopback remote-management remote-peer remote-peer-conatiner remote-pri-ip
@@ -397,7 +402,7 @@ const WORDS = `
 	ssh-ed25519 ssh-rsa ssid ssl ssm ssm-map ssm-translate sso ssr ssrc sstp stack stack-mac stack-mismatch stackwise stackwise-virtual stage stagger
 	stale-lifetime stalepath-time standalone standalone-disable standard standard-acl standby standby-group standby-list start start-character start-day
 	start-delay start-month start-reusing-time start-stop start-supressing-time start-time start-year startup-config startup-vlan startupconfig state
-	state-change state-conf state-removal stateful static static-group static-oam static-oif statistics statistics-distribution-interval
+	state-change state-conf state-removal stateful static static-group static-oam static-oif static-wep-key statistics statistics-distribution-interval
 	stats-reporting-period status status-change std-ace std-acl sticky stitching stop stop-character stop-only stop-record stopbits storage storm-control
 	stp stpx strdata stream stream-id streaming-media streetaddress-conf stressed strict strict-lsa-checking strict-mode strict-priority strict-spf string
 	string-input string-match string-pattern strip stripping strong stub stub-object stub-only stub-site stun sub-application-table sub-category
@@ -439,9 +444,10 @@ const WORDS = `
 	unstructuredname unstructuredname-conf unsupported-transceiver unsuppress-map untagged unused up up-down update update-calendar update-delay
 	update-group update-queue-depth update-rate update-source updates upgrade uplink uplinkfast upper upper-case upper-limit uptime urg urgent-pointer uri
 	url url-3des url-profile urpf us usage usage-keys usb-inactivity-timeout usbflash1 use use-acl use-adjacency-server use-bgp use-bia use-ipv4acl
-	use-ipv6acl use-petr use-tacacs use-virtual use-vrf user user-agent user-defined user-defined-flow user-fqdn user-initiated user-priority user-role
+	use-ipv6acl use-petr use-tacacs use-virtual use-vrf user user-agent user-defined user-defined-flow user-fqdn user-initiated user-pin user-priority user-role
 	userinfo username userprinciplename userprinciplename-conf users using utc utd utd-mt utd-st utf-8 uti utility utilization uucp v1 v120 v2 v2c v3
-	v3mibs v4 v6 v6-pri v6-pri2 v9 va-ipv6 vacl val valid valid-lifetime valid-start validate validate-update-source value value1 value2 values var
+	v3mibs v4 v6 v6-pri v6-pri2 v9 va-ipv6 vacant-message vacl val valid valid-lifetime valid-start validate validate-update-source value value1 value2
+	values var
 	variance variation vbr vbr-nrt vbr-rt vc vc-merge vcid vcpu vdc vdc-admin vdc-operator vdsl vdsl2 vendor vendor-tag vepa verbatim verbose verify
 	verify-availability verify-data version vfi vfi-nm via video view view-name-list view-name-superview-list vines violate violate-action violate-drop
 	violate-set-clp-transmit violate-set-cos-transmit violate-set-discard-class-transmit violate-set-dscp-transmit violate-set-frde-transmit
@@ -450,7 +456,7 @@ const WORDS = `
 	virtual-reassembly virtual-service virtual-service-cfg-data virtual-template virtual-tokenring virtualportgroup vlan vlan-aware vlan-based vlan-bundle
 	vlan-group vlan-id vlan-ids vlan-list vlan-mac-limit vlan-manual vlan-membership vlan-range vlan1 vlancreate vlandelete vlans vmps vmtracker
 	vmware-group vn-segment vn-segment-vlan-based vnet vnet-trunk-down vnet-trunk-up vni vnic voatm vofr voice voice-card voip voltage vpc vpc-id vpdn
-	vpls vpn vpn-distinguisher vpnv4 vpnv4-flowspec vpnv4-multicast vpnv4-unicast vpnv6 vpnv6-flowspec vpnv6-multicast vpnv6-unicast vrf vrf-also
+	vpls vpls-id vpn vpn-distinguisher vpnv4 vpnv4-flowspec vpnv4-multicast vpnv4-unicast vpnv6 vpnv6-flowspec vpnv6-multicast vpnv6-unicast vrf vrf-also
 	vrf-aware vrf-conn-aggr vrf-down vrf-lite vrf-low-address-list vrf-low-high-address-list vrf-mode vrf-nm vrf-table vrf-up vrfmib vrfs vrrp vrrp-group
 	vrrp-group-v2 vrrpv2 vrrpv3 vrrs vsa vsan vsimaster vsl vstack vswitch vtp vty vxlan w-bits waas wait wait-for-bgp wait-igp-convergence wait-time
 	wait-timer wait-to-restore wan-fabric wan-interface wanphy warmstart warning warning-count warning-only warning-threshold warning-timeout warnings

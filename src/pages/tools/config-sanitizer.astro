@@ -66,9 +66,11 @@ import Tool from '../../layouts/Tool.astro';
 				from the documentation ranges, and MAC addresses and IS-IS system IDs get a made-up one.
 			</p>
 			<p>
-				<strong>Text</strong>: banners, comments, and the SNMP contact and location are always removed.
-				Descriptions and remarks are removed unless you keep them. If you keep them, only the secrets,
-				names and addresses the tool found elsewhere are taken out of them, so read them well.
+				<strong>Text</strong>: banners, comments, the SNMP contact and location, phone numbers and coordinates
+				are always removed.
+				Descriptions and remarks are removed unless you keep them. If you keep them, only what follows
+				a word such as <code>password</code>, and the secrets, names and addresses the tool found elsewhere,
+				are taken out of them, so read them well.
 			</p>
 			<h2>What can still get through</h2>
 			<p>
@@ -81,7 +83,7 @@ import Tool from '../../layouts/Tool.astro';
 			<p>
 				A range of addresses that crosses a /24, and a wildcard mask with gaps in it, may cover other
 				addresses afterwards. With more than 15 public /8 blocks in one paste, short public prefixes may too;
-				the tool then says so.
+				the tool then says so. It also names public IPv6 prefixes shorter than /28, which may as well.
 			</p>
 			<h2>More than one device</h2>
 			<p>

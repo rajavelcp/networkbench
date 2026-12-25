@@ -50,6 +50,24 @@ snmp-server user u network-admin auth sha-256 § priv aes-128 § localizedV2key
 snmp-server user u auth sha § engineID 1:2:3
 snmp-server user u g remote 10.0.0.1 v3 auth sha §
 snmp-server mib community-map § context C
+snmp mib community-map § context C
+snmp-server community 7 §
+mpls ldp password fallback §
+mpls ldp password fallback 7 §
+mpls ldp vrf A password option 1 for 10 7 §
+crypto pki token default user-pin §
+ etr map-server 10.0.0.1 key §
+ ipv4 etr map-server 10.0.0.1 key 0 §
+ security static-wep-key encryption 104 ascii 0 § 1
+ secret 5 §
+ user bob pass §
+ frobnicate admin-password §
+ frobnicate admin_password §
+"password": "§",
+"password" : §
+<password>§</password>
+dialer string §
+vacant-message ^C § ^C
 rmon event 1 log trap § owner o
 tacacs-server key §
 tacacs-server key 7 §
@@ -220,6 +238,28 @@ describe('a secret in every command form', () => {
 			for (const form of FORMS) expect(clean(form.replaceAll('§', value)), form).not.toContain(value);
 		});
 	}
+
+	it('hides it after a prompt, "no", the sign of a comparison or what a terminal adds', () => {
+		const starts = ['r1(config)#no ', 'r1(config)# do ', 'default ', '+', '- ', ' --More--         ', ` --More-- ${'\b'.repeat(9)}        ${'\b'.repeat(8)}`, '--More--\r        \r', '\x1b[K', '\u202a'];
+		for (const start of starts) for (const form of ['snmp-server community § RO', 'enable password §', 'neighbor 10.0.0.1 password 7 §', 'username bob secret §']) expect(clean(start + form.replace('§', 'multicast')), start + form).not.toContain('multicast');
+	});
+
+	it('hides a password that is also the user name', () => {
+		expect(clean('username guest privilege 15 secret guest')).toBe('username user-1 privilege 15 secret <removed>');
+		expect(clean('username 001122334455 password 0 001122334455')).toBe('username user-1 password 0 <removed>');
+	});
+
+	it('hides a password without a word before it under HSRP on NX-OS', () => {
+		expect(clean('interface Vlan1\n hsrp 1\n  authentication multicast\ninterface Gi1\n authentication open')).toBe('interface Vlan1\n hsrp 1\n  authentication <removed>\ninterface Gi1\n authentication open');
+	});
+
+	it('hides what follows a word such as "password" in a description that is kept', () => {
+		expect(clean('interface Vlan1\n description to core, password multicast', { ...DEFAULTS, text: false })).toBe('interface Vlan1\n description to core, password <removed>');
+	});
+
+	it('leaves lines that name a key or a password but hold none', () => {
+		for (const line of ['ntp server 10.0.0.1 key 5 prefer', 'ntp server 10.0.0.1 key 7 source Loopback0', 'ntp server 10.0.0.1 key 1234', 'cts sxp connection peer 10.0.0.1 password default mode local', 'mpls ldp password required for 10']) expect(clean(line, { ...DEFAULTS, addresses: false })).toBe(line);
+	});
 
 	it('hides every word of a secret with spaces, where the command ends with it', () => {
 		const spaced = FORMS.filter((form) => /(password|secret|key|key-string|key-string 7|ascii|location|contact|description|remark) §$/.test(form));

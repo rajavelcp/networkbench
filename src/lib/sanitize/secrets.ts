@@ -15,9 +15,9 @@ const AFTER_SERVER_KEY = 'port|timeout|auth-port|acct-port|authentication|accoun
 // Every rule is tried on every line, as one line can hold two secrets.
 export const SECRET_RULES: RegExp[] = [
 	// SNMP. The community comes after the version and before the options.
-	rule('^snmp-server community (?:[0-9] (?=\\S+ (?:ro|rw|view|group|use-)))?<W>'),
+	rule('^snmp-server community (?:[0-9] (?!(?:ro|rw|view|group|use-))(?=\\S+(?: (?:ro|rw|view|group|use-)| ?$)))?<W>'),
 	rule('^snmp-server host \\S+(?: (?:(?:vrf|use-vrf|filter-vrf) \\S+|source-interface [a-z-]+ ?[\\d/.]+|traps|informs|version (?:1|2c|3(?: (?:auth|noauth|priv))?)(?=\\s)))* (?!(?:vrf|use-vrf|filter-vrf|source-interface|traps|informs|version|udp[-_]port)\\b)<W>'),
-	rule('^snmp-server mib community-map <W>'),
+	rule('^snmp(?:-server)? mib community-map <W>'),
 	rule('^snmp-server engineid (?:local|remote \\S+(?: udp-port \\d+)?(?: vrf \\S+)?) <W>'),
 	rule('^snmp-server user .*\\bauth (?:md5|sha(?:-?2)?(?:-\\d+)?)(?: (?:224|256|384|512)(?= \\S+))? <W>'),
 	rule('^snmp-server user .*\\bpriv(?:acy)? (?:(?:des(?:56)?|3des|aes(?:-\\d+)?)(?: (?:128|192|256)(?= \\S+))? )?<W>'),
@@ -27,15 +27,19 @@ export const SECRET_RULES: RegExp[] = [
 	rule(`^(?:tacacs|radius)-server .*\\bkey <T>(?<s>"[^"]*"|\\S.*?)(?= (?:${AFTER_SERVER_KEY})\\b|\\s*$)`),
 	rule('\\bserver-key <T><REST>'),
 	rule('^server-private .*\\bkey <T><REST>'),
-	rule('(?<![\\w-])key [05-9] <W>'),
+	rule('^(?!s?ntp (?:server|peer) )(?:.*?[^\\w-])?key [05-9] <W>'),
+	rule('\\bmap-server \\S+ key <T>(?<s>\\S.*?)(?= (?:hash-function|proxy-reply)\\b|\\s*$)'),
 	// A type 7 password made of digits only.
 	rule('(?:^| )7 (?<s>[01]\\d{7,})(?!\\S)'),
 	rule('^pac key <T><REST>'),
 	// "password" where nothing but the password follows it.
 	rule('^(?:(?:neighbor|ppp|mpls ldp neighbor|set aggressive-mode|isis|ip msdp|ip ftp|ip http client|vtp|cts credentials|l2tp tunnel|bind authenticate|ldap-server|(?:tacacs|radius)-server|test username)\\b.* )?password (?:peer \\S+ )?<T><REST>'),
+	rule('^mpls ldp (?:vrf \\S+ )?password (?:fallback|option \\d+ for \\S+) <T>(?!key-chain\\b)<REST>'),
 	// Users and lines. NX-OS writes the role after the password.
 	rule('^username \\S+ .*?\\b(?:password|secret|masked-secret) <T>(?<s>\\S.*?)(?= role \\S+$|\\s*$)'),
 	rule('^username \\S+ sshkey <REST>'),
+	rule('^secret <T><REST>'),
+	rule('\\buser(?:name)? \\S+ pass <REST>'),
 	rule('^enable (?:algorithm-type \\S+ )?(?:password|secret)(?: level \\d+)? <T><REST>'),
 	// Routing protocols and first-hop redundancy.
 	rule('\\bmessage-digest-key \\d+ \\S+ <T><REST>'),
@@ -73,12 +77,16 @@ export const SECRET_RULES: RegExp[] = [
 	rule('^key-hash \\S+ <REST>'),
 	rule('^license smart trust idtoken <T><REST>'),
 	// Wireless.
+	rule('\\bstatic-wep-key .*\\b(?:ascii|hex) <T><REST>'),
 	rule('\\b(?:set-key|wpa-psk) (?:ascii|hex) <T><REST>'),
 ];
 
 // "key X" on its own is the secret of a AAA server or a VPN group, but the number of a key in a key
 // chain; the sanitizer knows which section the line is in.
 export const SECTION_KEY = rule('^key <T><REST>');
+
+// "authentication X" under a group of HSRP on NX-OS.
+export const HSRP_KEY = rule('^authentication (?!md5\\b|text\\b)<W>');
 
 // Lines with a word of LAST_RESORT that hold no secret.
 export const NO_SECRET = [
@@ -89,12 +97,16 @@ export const NO_SECRET = [
 	/^(no\s+)?enable\s+(password|secret)$/i,
 	/^aaa\s+(authentication|authorization)\s/i,
 	/^aaa\s+password\s+restriction$/i,
-	/^mpls\s+ldp\s+(password\s+(required|rollover|fallback)|.*\bpassword\s+option\s+\d+\s+for\s+\S+\s+key-chain)\b/i,
+	/^mpls\s+ldp\s+(password\s+(required|rollover|fallback\s+key-chain)|.*\bpassword\s+option\s+\d+\s+for\s+\S+\s+key-chain)\b/i,
+	/^cts\s+sxp\s.*\spassword\s+(none|default)\b/i,
 	/^ip\s+ssh\s+(server|client)\s+algorithm\s/i,
 ];
 
 // Everything after one of these words is hidden, whatever the command.
-export const LAST_RESORT = rule('(?:^|[^\\w-])(?:password|passwd|passphrase|passcode|pwd|secret|shared-secret|pre-shared-key|psk|pmk|key-string|credentials?|api-?key|auth-?key|private-key|encryption-key|token|bearer|pin)(?:[=:] ?| )<T><REST>');
+export const LAST_RESORT = rule('(?:^|[^\\w-]|[a-z][-_])(?:password|passwd|passphrase|passcode|pwd|secret|shared-secret|pre-shared-key|psk|pmk|key-string|credentials?|api-?key|auth-?key|private-key|encryption-key|token|bearer|pin)["\']?(?: ?[=:>] ?| )<T><REST>');
+
+// NTP servers name a key by its number, which is no secret.
+export const NTP_KEY_ID = /^s?ntp\s+(?:server|peer|trusted-key)\s/i;
 
 // A number right after one of these may be a secret too.
 export const KEY_WORDS = new Set(['key', 'md5', 'hash', 'auth', 'pass', 'psk', 'sha1', 'sha256', 'hex', 'code']);

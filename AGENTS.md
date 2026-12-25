@@ -1266,6 +1266,10 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   words are from Cisco's IOS-XE YANG models, the rest were added by hand from command guides.
 - A new command that holds a secret needs a rule in `secrets.ts` and a line in
   `tests/sanitize-secrets.test.ts`, which plants command words and numbers too: only a rule catches those.
+- A bug search on 2026-12-25 found secrets, names and addresses that got through where a pattern allowed
+  more than its comment said (any `…_INTERFACE_TEMPLATE`, any word that starts like a model or an
+  image, `password fallback` without a key chain). A pattern for what may stay lists what Cisco
+  writes, whole; and a new rule is tried after a prompt, `no`, `+` and `--More--` too.
 - Replacements are random and not kept, so there is no table to turn the output back.
 - Public IPv4 addresses go to 240.0.0.0/4, not to the documentation blocks: three /24s cannot hold a
   network's subnets apart.
