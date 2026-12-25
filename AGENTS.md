@@ -273,8 +273,12 @@ keep that file, and strike items through with the date when done.
   lead and, since 2026-12-21 (Rajavel's choice), from the footer. Each entry's date comes from its commit or a dated note
   here; small fixes are left out, and an entry about a reading not yet checked on a device says
   so. Add an entry when a tool is added or changes in a way a visitor would notice.
-  A wrong answer a tool gave is always listed, however small, with `corrected` and what it said
-  before (2026-12-24).
+  A wrong answer a tool gave is always listed, however small (2026-12-24), but since 2026-12-25
+  (Rajavel's choice, as more than a dozen long entries for one day read like a bug tracker) in
+  "Corrections" under the months: one entry per tool, what was wrong and what to check in two or three
+  plain sentences, with links to the pull requests for the details. A new correction is worked
+  into its tool's entry, not added beside it. Say it plainly when a result could cut off access,
+  lose configuration or show a secret, and keep the lead's link to the section.
 - The footer holds only What changed, Contact, Privacy and Source code (What changed added 2026-12-21,
   Source code, the public repository, 2026-12-24, Rajavel's ask). Profile links (rajavel.me, LinkedIn, GitHub,
   Credly, Bluesky) are on the About page; the home page keeps rajavel.me, LinkedIn, GitHub and
