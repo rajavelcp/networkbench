@@ -27,6 +27,10 @@ const ratio = (a: string, b: string) => {
 	return (hi + 0.05) / (lo + 0.05);
 };
 
+// color-mix(in srgb, over percent%, under).
+const mix = (over: string, percent: number, under: string) =>
+	`#${[1, 3, 5].map((i) => Math.round((Number.parseInt(over.slice(i, i + 2), 16) * percent + Number.parseInt(under.slice(i, i + 2), 16) * (100 - percent)) / 100).toString(16).padStart(2, '0')).join('')}`;
+
 const rules: [string[], string[], number][] = [
 	// Text, on the page and code backgrounds.
 	[['text', 'muted', 'faint', 'accent', 'warn', 'bad'], ['bg', 'code-bg'], 4.5],
@@ -40,6 +44,15 @@ describe('colour tokens', () => {
 	it('are the same in the dark theme chosen by the system and by the toggle', () => {
 		expect(Object.keys(dark).length).toBeGreaterThan(10);
 		expect(darkForSystem).toEqual(dark);
+	});
+
+	// Read from the page, so a stronger tint there fails here.
+	it('keep line numbers readable on the added and removed lines of the compare tool', () => {
+		const page = readFileSync(new URL('../src/pages/tools/diff.astro', import.meta.url), 'utf8');
+		const tint = (name: string) => Number(page.match(new RegExp(`diff tr\\.${name} td\\)[^}]*var\\(--${name}\\) (\\d+)%, var\\(--bg\\)`))![1]);
+		for (const theme of [light, dark])
+			for (const [token, percent] of [['led', tint('add')], ['tint-bad', tint('del')]] as const)
+				expect(ratio(theme.muted, mix(theme[token] ?? light[token], percent, theme.bg)), `--muted on --${token} at ${percent}%`).toBeGreaterThanOrEqual(4.5);
 	});
 
 	for (const [name, theme] of [

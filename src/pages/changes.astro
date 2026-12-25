@@ -473,6 +473,11 @@ const day = (date: string) =>
 	.changes p {
 		margin: 0;
 	}
+	/* 24px to tap, without moving the line. */
+	.changes :global(a),
+	.note a {
+		padding: 0.2rem 0;
+	}
 	/* On a phone the date sits over its entry, so the sentence keeps the width. */
 	@media (max-width: 34rem) {
 		.changes li {

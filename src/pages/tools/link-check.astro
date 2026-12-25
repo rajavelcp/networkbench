@@ -383,6 +383,7 @@ const ends = [
 		margin: 0 0 0.35rem;
 		font-size: 0.95rem;
 		font-weight: 600;
+		line-height: 1.45;
 	}
 	.results :global(.found p) {
 		margin: 0.35rem 0 0;
@@ -440,8 +441,10 @@ const ends = [
 		.pair {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		/* Both boxes and the outcome take less scrolling on a phone. */
 		textarea {
-			min-height: 12rem;
+			height: 13rem;
+			min-height: 9rem;
 		}
 	}
 	@media (max-width: 560px) {
