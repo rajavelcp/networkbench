@@ -222,7 +222,7 @@ for (const item of deep) {
 				finding against the list itself, run packet by packet and route by route. They also check
 				every sample on this site against what its tool prints.
 			</p>
-			<p class="go next"><a href="/tools/">Open the tools</a><span class="detail">, all {total} of them, with what each takes and prints</span></p>
+			<p class="go next"><a href="/tools/">Open the tools</a><span class="detail">, all {total} of them, with a line on what each does</span></p>
 		</section>
 
 		<section class="author">
@@ -825,13 +825,13 @@ for (const item of deep) {
 		font-size: 0.9rem;
 	}
 	/* Group names as config comments, like the "!" lines above the code and the tools index's
-	   groups: they sort the list without competing with it. The "!" is drawn, not read. */
+	   groups, in the same size, weight and color as there. The "!" is drawn, not read. */
 	.deep h3 {
 		margin: 2.75rem 0 0.75rem;
-		color: var(--faint);
+		color: var(--text);
 		font-family: var(--font-mono);
-		font-size: 0.8rem;
-		font-weight: 400;
+		font-size: 0.88rem;
+		font-weight: 500;
 	}
 	.deep h3::before {
 		content: '! ';
