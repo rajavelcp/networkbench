@@ -439,9 +439,9 @@ Every service any page contacts. All calls go from the visitor's browser, except
 | Web3Forms | `api.web3forms.com` | Contact form | The visitor's name, address and message | Emails the message on. Blocks server-side submissions, so it can only be tested from a browser. |
 
 The MAC address lookup reads its vendor list from this site (`/data/oui.txt`), not from an
-outside service. IP WHOIS reads the AWS and Azure address lists from this site too
-(`/data/aws-ranges.txt`, `azure-ranges.txt`, `azure-government-ranges.txt` and
-`azure-china-ranges.txt`).
+outside service. IP WHOIS reads the AWS, Azure and Google Cloud address lists from this site too
+(`/data/aws-ranges.txt`, `azure-ranges.txt`, `azure-government-ranges.txt`,
+`azure-china-ranges.txt` and `google-ranges.txt`).
 
 ## The tools
 
@@ -1446,12 +1446,12 @@ weekly by `tests/hosts-live.test.ts`.
 - **Runs:** queries RIPEstat and the regional registries (RDAP); looks up the visitor's own
   address on page load when no query is given
 - **Logic:** `src/lib/rdap.ts`, `src/lib/propagation.ts` (route propagation graph) and
-  `src/lib/neighbours.ts` (AS neighbours) and `src/lib/cloud-ranges.ts` (AWS and Azure
-  services); tests in `tests/rdap.test.ts`, `tests/propagation.test.ts`,
+  `src/lib/neighbours.ts` (AS neighbours) and `src/lib/cloud-ranges.ts` (cloud
+  services and regions); tests in `tests/rdap.test.ts`, `tests/propagation.test.ts`,
   `tests/neighbours.test.ts` and `tests/cloud-ranges.test.ts`; `src/lib/ripestat.ts` reads the
   prefix overview, tests in `tests/ripestat.test.ts`
-- **What it does:** who announces an address or prefix, who it is registered to, the AWS or
-  Azure service and region it belongs to, and its RPKI status; for an AS, its holder, registration, announced prefixes, neighbors and how its
+- **What it does:** who announces an address or prefix, who it is registered to, the cloud region
+  it belongs to (AWS, Azure or Google Cloud, with the service for the first two), and its RPKI status; for an AS, its holder, registration, announced prefixes, neighbors and how its
   routes spread.
 
 **How it works.**
@@ -1500,13 +1500,13 @@ weekly by `tests/hosts-live.test.ts`.
    country and remarks, with the raw answer behind a toggle. The registries redirect some queries
    to each other or to national registries, which is why all of their hosts are allowed.
 6. **Cloud service** (`src/lib/cloud-ranges.ts`, drawn by `src/ui/ip-whois/cloud.ts`). The page
-   downloads the AWS list and Azure's three (public, US Government, China) from this site and
+   downloads the AWS list, Azure's three (public, US Government, China) and Google Cloud's from this site and
    compares the address in the browser.
    Ranges sit inside each other, so the services of every range that covers the address are
    named, and the most specific range gives the region. EC2 is named only when no other service
    is. A prefix no single range covers gets a count of the ranges inside it. In no list:
    no row; a list that did not load is said.
-   `scripts/update-cloud-ranges.mjs` rebuilds the lists from AWS's `ip-ranges.json` and the
+   `scripts/update-cloud-ranges.mjs` rebuilds the lists from AWS's `ip-ranges.json`, Google's `cloud.json` and the
    weekly Service Tags files linked on Microsoft's download pages, one for each Azure cloud. It refuses a file that is much
    smaller than the last one or that puts a prefix in two regions.
 
