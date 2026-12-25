@@ -27,7 +27,9 @@ const KEPT = [
 	block('0.0.0.0', 8, 4),
 	block('127.0.0.0', 8, 4),
 	block('169.254.0.0', 16, 4),
+	block('192.0.0.0', 24, 4),
 	block('192.0.2.0', 24, 4),
+	block('192.88.99.0', 24, 4),
 	block('198.18.0.0', 15, 4),
 	block('198.51.100.0', 24, 4),
 	block('203.0.113.0', 24, 4),
@@ -37,7 +39,10 @@ const KEPT = [
 	block('2001:db8::', 32, 6),
 ];
 // Private blocks: an address keeps the block's own bits.
-const PRIVATE = [block('10.0.0.0', 8, 4), block('100.64.0.0', 10, 4), block('172.16.0.0', 12, 4), block('192.168.0.0', 16, 4), block('fc00::', 7, 6), block('fe80::', 64, 6)];
+const PRIVATE = [block('10.0.0.0', 8, 4), block('100.64.0.0', 10, 4), block('172.16.0.0', 12, 4), block('192.168.0.0', 16, 4), block('fc00::', 7, 6), block('fe80::', 64, 6), block('::', 48, 6)];
+// Prefixes in front of an IPv4 address, which gets the replacement it has elsewhere: ::ffff:0:0/96 and
+// 64:ff9b::/96 (NAT64).
+const HOLDS_IPV4 = [block('::ffff:0:0', 96, 6), block('64:ff9b::', 96, 6)];
 const GLOBAL6 = block('2000::', 3, 6);
 
 // The twelve bits of 3fff::/20 before a /32 say which block an address was in: eight for its /28 and the
@@ -135,6 +140,10 @@ export class AddressMap {
 	}
 
 	private map6(value: bigint): bigint {
+		if (HOLDS_IPV4.some((b) => inside(value, 6, b))) {
+			const inner = value & 0xffffffffn;
+			return inner ? (value ^ inner) | this.map4(inner) : value;
+		}
 		let home = this.home(value, 6);
 		if (home === 128) return value;
 		let out = value;

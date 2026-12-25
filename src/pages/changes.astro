@@ -14,6 +14,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'A second search of the <a href="/tools/config-sanitizer/">config sanitizer</a> found more that it left in. A password or community that is only digits, or is also a command word, stayed in commands typed short (<code>enable sec</code>), in a command inside a script, a log message or the output of <code>grep</code>, in JSON and XML, and in some commands such as <code>ip rsvp authentication key</code>, <code>nthash</code>, <code>test aaa group</code> and the export of a certificate. So did phone numbers in several voice and dialer commands, and numbers and common words in a banner pasted with its prompt and in web login texts. These are fixed. It now also lists every prefix that no longer covers the same addresses. If you shared its output before this entry, read it again, and change any password still in it.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'I searched the <a href="/tools/link-check/">link config checker</a> for wrong answers on its first day. If you used it before this entry, run the comparison again. It could say that two ends fit when they do not: with a paste that had lost its indentation, <code>interface range</code>, a native VLAN the trunk does not allow, one link-local address at both ends, two different OSPF keys next to an old simple password, a BGP neighbor with <code>shutdown message</code> or in the wrong VRF, and Nexus neighbors without an address family. It took a Nexus port with no <code>no shutdown</code> line for up, and showed defaults for an OSPF process, template or port-channel that was not in the paste; it now says it cannot tell. It also reported mismatches that are not: <code>cl74</code> against <code>fc-fec</code>, one member of a port-channel shut down, and AS numbers from <code>alternate-as</code> or a template inside a template.',
 			},
 			{

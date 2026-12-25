@@ -1010,11 +1010,16 @@ tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addre
    made once for the bits before it, so two addresses share as many leading bits afterwards as before.
    Private addresses stay in their block; public ones move to 240.0.0.0/4 and 3fff::/20. Masks,
    multicast, loopback and documentation addresses stay. Public IPv6 prefixes keep what they hold from
-   /28 on; a shorter one is changed too, and listed as it may not.
+   /28 on; a shorter one is changed too, and listed as it may not. Then the tool compares, for
+   every prefix in the paste, which of its addresses it holds before and after, and lists the lines
+   where that differs.
 4. **Line by line.** What stands before a command (a prompt, `no`, `do`, the `+` or `-` of a
-   comparison, a terminal's `--More--`) is set aside first, as the rules read from its start. Banners, certificates and comments go whole. `SECRET_RULES` (`secrets.ts`) mark
-   the secret in the commands known to hold one, and `LAST_RESORT` removes all that follows a word such
-   as "password" in a command no rule knows. Each word left must then be a command word
+   comparison, the `>` of an email, a terminal's `--More--`) is set aside first, as the rules read from
+   its start. Banners, certificates, comments and any text between `^C` marks go whole. `SECRET_RULES`
+   (`secrets.ts`) mark the secret in the commands known to hold one, also when a word is cut short
+   (`enable sec`), and `LAST_RESORT` removes all that follows a word such as "password" in a command
+   no rule knows. `COMMAND_STARTS` finds a command inside another line (a script, a log message, the
+   output of grep), and the rules read it from there. Each word left must then be a command word
    (`vocabulary.ts`), a number, a mask or an interface name, or it is replaced and listed.
 5. **A second look.** The output is searched once more for every secret and name found, in case one
    stands inside a kept description. One that is also a command word or a number is only listed.
@@ -1022,7 +1027,7 @@ tunnels, private VLANs, VXLAN, double VLAN tags and BGP between link-local addre
    visitor chooses to keep is kept for that paste only.
 
 **How it is tested.** `tests/sanitize-secrets.test.ts` plants six kinds of secret, among them command
-words and plain numbers, in about 210 forms of command, and none may be in the output.
+words and plain numbers, in about 280 forms of command, and none may be in the output.
 `tests/sanitize.test.ts` checks that random addresses share as many leading bits as before, that nothing
 of the owner is left in the samples, and that the reference audit finds the same faults in the output as
 in the configuration.

@@ -8,24 +8,32 @@
 
 // Any run of spaces matches a space in a pattern (and " ?" none or more), and T is the encryption type before a secret (0, 5,
 // 6, 7, 8, 9...), kept as it tells a reader how the secret was stored.
-const rule = (pattern: string) => new RegExp(pattern.replaceAll('<T>', '(?:\\d{1,2} (?=\\S))?').replaceAll('<W>', '(?<s>"[^"]*"|\\S+)').replaceAll('<REST>', '(?<s>\\S.*)').replaceAll(' ?', '\\s*').replaceAll(' ', '\\s+'), 'di');
+// "<pass:word>" is a word a device also takes cut short: here "pass", "passw", "passwo"...
+const cutShort = (_: string, start: string, end: string) => `${start}${[...end].map((c) => `(?:${c}`).join('')}${')?'.repeat(end.length)}`;
+const rule = (pattern: string) => new RegExp(pattern.replace(/<([a-z-]+):([a-z-]+)>/g, cutShort).replaceAll('<T>', '(?:\\d{1,2} (?=\\S))?').replaceAll('<W>', '(?<s>"[^"]*"|\\S+)').replaceAll('<REST>', '(?<s>\\S.*)').replaceAll(' ?', '\\s*').replaceAll(' ', '\\s+'), 'di');
 
 const AFTER_SERVER_KEY = 'port|timeout|auth-port|acct-port|authentication|accounting|test|single-connection|directed-request|retransmit';
 
 // Every rule is tried on every line, as one line can hold two secrets.
 export const SECRET_RULES: RegExp[] = [
 	// SNMP. The community comes after the version and before the options.
-	rule('^snmp-server community (?:[0-9] (?!(?:ro|rw|view|group|use-))(?=\\S+(?: (?:ro|rw|view|group|use-)| ?$)))?<W>'),
-	rule('^snmp-server host \\S+(?: (?:(?:vrf|use-vrf|filter-vrf) \\S+|source-interface [a-z-]+ ?[\\d/.]+|traps|informs|version (?:1|2c|3(?: (?:auth|noauth|priv))?)(?=\\s)))* (?!(?:vrf|use-vrf|filter-vrf|source-interface|traps|informs|version|udp[-_]port)\\b)<W>'),
+	rule('^snmp(?:-s\\w*)? <com:munity> (?:(?:[0-9]|encrypted|clear) (?!(?:ro|rw|view|group|use-))(?=\\S+(?: (?:ro|rw|view|group|use-)| ?$)))?<W>'),
+	rule('^snmp(?:-s\\w*)? <h:ost> \\S+(?: (?:(?:vrf|use-vrf|filter-vrf) \\S+|source-interface [a-z-]+ ?[\\d/.]+|traps|informs|version (?:1|2c|3(?: (?:auth|noauth|priv))?)(?=\\s)))* (?!(?:vrf|use-vrf|filter-vrf|source-interface|traps|informs|version|udp[-_]port)\\b)<W>'),
 	rule('^snmp(?:-server)? mib community-map <W>'),
+	rule('^snmp(?:-server)? mib community-map .*\\bengineid <W>'),
+	rule('\\bsnmp-community-string <REST>'),
 	rule('^snmp-server engineid (?:local|remote \\S+(?: udp-port \\d+)?(?: vrf \\S+)?) <W>'),
-	rule('^snmp-server user .*\\bauth (?:md5|sha(?:-?2)?(?:-\\d+)?)(?: (?:224|256|384|512)(?= \\S+))? <W>'),
+	rule('^snmp-server user .*\\bauth (?:md5|sha(?:-?2)?(?:-?\\d{3})?)(?: (?:224|256|384|512)(?= \\S+))? <W>'),
 	rule('^snmp-server user .*\\bpriv(?:acy)? (?:(?:des(?:56)?|3des|aes(?:-\\d+)?)(?: (?:128|192|256)(?= \\S+))? )?<W>'),
 	rule('^snmp-server user .*\\bengineid <W>'),
 	rule('^rmon event \\d+(?: log)? trap <W>'),
 	// AAA servers.
-	rule(`^(?:tacacs|radius)-server .*\\bkey <T>(?<s>"[^"]*"|\\S.*?)(?= (?:${AFTER_SERVER_KEY})\\b|\\s*$)`),
+	rule(`^(?:tacacs|radius)-s\\w* (?:.* )?<k:ey> <T>(?<s>"[^"]*"|\\S.*?)(?= (?:${AFTER_SERVER_KEY})\\b|\\s*$)`),
 	rule('\\bserver-key <T><REST>'),
+	rule('^address ipv[46] .*\\bkey <T><REST>'),
+	rule('^(?:test aaa|aaa test) (?:group|server) (?!.* (?:auth-port|acct-port) )(?:(?:radius|tacacs\\+?|ldap) (?:server \\S+ )?)?(?:(?:vrf \\S+|\\d+\\.\\S+) )*\\S+ <W>'),
+	rule('^(?:test aaa|aaa test) (?:group|server) .* (?:auth-port|acct-port) \\d+ \\S+ (?!acct-port\\b)<W>'),
+	rule('^user \\S+ nthash <T><W>'),
 	rule('^server-private .*\\bkey <T><REST>'),
 	rule('^(?!s?ntp (?:server|peer) )(?:.*?[^\\w-])?key [05-9] <W>'),
 	rule('\\bmap-server \\S+ key <T>(?<s>\\S.*?)(?= (?:hash-function|proxy-reply)\\b|\\s*$)'),
@@ -38,33 +46,42 @@ export const SECRET_RULES: RegExp[] = [
 	// Users and lines. NX-OS writes the role after the password.
 	rule('^username \\S+ .*?\\b(?:password|secret|masked-secret) <T>(?<s>\\S.*?)(?= role \\S+$|\\s*$)'),
 	rule('^username \\S+ sshkey <REST>'),
+	rule('^user(?:<n:ame>)? \\S+ (?:<p:rivilege> \\d+ )?(?:<p:assword>|<s:ecret>) <T>(?<s>\\S.*?)(?= role \\S+$|\\s*$)'),
+	rule('^<pas:sword> <T>(?!log$)<REST>'),
+	rule('^(?:<nei:ghbor> \\S+|vtp|ip ftp|ip http client) <pas:sword> <T><REST>'),
 	rule('^secret <T><REST>'),
 	rule('\\buser(?:name)? \\S+ pass <REST>'),
-	rule('^enable (?:algorithm-type \\S+ )?(?:password|secret)(?: level \\d+)? <T><REST>'),
+	rule('^<en:able> (?:algorithm-type \\S+ )?(?:<pas:sword>|<sec:ret>)(?: level \\d+)? <T><REST>'),
 	// Routing protocols and first-hop redundancy.
 	rule('\\bmessage-digest-key \\d+ \\S+ <T><REST>'),
-	rule('(?<!ntp )\\bauthentication-key <T><REST>'),
-	rule('^ntp authentication-keys? \\d+ \\S+ (?:\\d (?=\\S{3,}))?<W>'),
+	rule('(?<!ntp )\\b<authentication-k:ey> <T><REST>'),
+	rule('^ip rsvp authentication key <T><REST>'),
+	rule('\\bbfd authentication .*\\b(?:hex-)?key <T><REST>'),
+	rule('^ntp <auth:entication-keys> \\d+ \\S+ (?:\\d (?=\\S{3,}))?<W>'),
 	rule('^(?:ipv6 |ip )?(?:ospfv?3? |area \\S+ |encryption |authentication ).*\\b(?:md5|sha1|sha-?256) <T>(?!key-string\\b|key-?chain\\b)<W>'),
 	rule('\\besp (?:null|3des|des|aes-cbc|aes-gcm)(?: (?:128|192|256))? <T>(?!null\\b|md5\\b|sha1\\b)<W>'),
-	rule('^(?:standby|vrrp|glbp)(?: \\d+)? authentication (?:md5 key-string <T>|text <T>)?(?!md5\\b|key-?chain\\b)<W>'),
+	rule('^(?:<st:andby>|vrrp|glbp)(?: \\d+)? <au:thentication> (?:md5 key-string |text )?<T>(?!md5\\b|key-?chain\\b)<W>'),
 	rule('^authentication (?:text|md5 key-string) <T><REST>'),
 	rule('^authentication mode hmac-sha-256 <T><REST>'),
 	rule('\\b(?:area|domain)-password <T>(?<s>\\S.*?)(?= authenticate snp|\\s*$)'),
-	rule('^ip nhrp authentication <REST>'),
+	rule('^(?:ip )?nhrp authentication <T><REST>'),
 	rule('^ip pim .*\\bhello-authentication ah-md5 <T><REST>'),
 	rule('(?<![\\w-])key \\d+ (?:md5|sha\\S*) <T><REST>'),
 	rule('^tunnel key <REST>'),
 	// Key chains.
-	rule('^key-string <T><REST>'),
+	rule('^<key-s:tring> <T><REST>'),
 	rule('^key-octet-string <T>(?<s>\\S.*?)(?= cryptographic-algorithm |\\s*$)'),
 	rule('\\bkey-string <T><REST>'),
 	// VPNs.
-	rule('\\bisakmp key <T>(?<s>\\S.*?)(?= (?:address|hostname) |\\s*$)'),
+	rule('\\b<isa:kmp> key <T>(?<s>\\S.*?)(?= (?:<ad:dress>|hostname) |\\s*$)'),
 	rule('\\bpre-shared-key (?:address (?:ipv6 )?\\S+(?: \\d\\S+)? |hostname \\S+ )key <T>(?:hex )?<REST>'),
 	rule('\\bpre-shared-key (?!address |hostname )(?:(?:local|remote) )?<T>(?:hex )?<REST>'),
 	rule('\\bpre-share key <T>(?:hex )?<REST>'),
+	rule('^pre-shared(?!-key ) <T><REST>'),
 	rule('^group \\S+ key <T><REST>'),
+	// The passphrase of an exported or imported key stands at the end, with no word before it.
+	rule('^crypto (?:key|pki|ca) (?:export|import) .*\\b(?:3des|des|aes) (?!url\\b|terminal\\b)<REST>'),
+	rule('^crypto (?:key|pki|ca) import .*\\b(?:pem|pkcs12) (?:(?:usage-keys|check|exportable|storage \\S+) )*(?:terminal|url \\S+|(?:[a-z0-9]+:|(?:t?ftp|scp|sftp|rcp|flash|nvram|bootflash)\\b)\\S*) (?!password )<REST>'),
 	rule('^ppk .*\\bkey (?:hex )?<T><REST>'),
 	rule('\\bsession-key (?:in|out)bound (?:ah|esp) \\d+ <REST>'),
 	rule('^key config-key \\S+ <REST>'),
@@ -75,8 +92,16 @@ export const SECRET_RULES: RegExp[] = [
 	rule('^event manager environment \\S+ <REST>'),
 	rule('^action \\S+ cli command "?(?<s>\\d{3,})"?(?!\\S)'),
 	rule('^key-hash \\S+ <REST>'),
-	rule('^license smart trust idtoken <T><REST>'),
+	rule('\\bidtoken <T><REST>'),
+	// The license key of the web security connector, encrypted or not.
+	rule('^license [067] <REST>'),
+	rule('^secret-key <T><REST>'),
+	rule('\\bauthorization["\']? ?[:=]? ?["\']?(?:basic|bearer) <REST>'),
+	// A SIM's or a tunnel's login: the password follows the user.
+	rule('\\bprofile create \\d+ .*\\b(?:chap|pap|pap_chap|mschapv?2?) \\S+ <REST>'),
+	rule('\\bfingerprint (?:(?:md5|sha\\d+) )?<REST>'),
 	// Wireless.
+	rule('^encryption key \\d+ size \\S+ <T><W>'),
 	rule('\\bstatic-wep-key .*\\b(?:ascii|hex) <T><REST>'),
 	rule('\\b(?:set-key|wpa-psk) (?:ascii|hex) <T><REST>'),
 ];
@@ -110,3 +135,14 @@ export const NTP_KEY_ID = /^s?ntp\s+(?:server|peer|trusted-key)\s/i;
 
 // A number right after one of these may be a secret too.
 export const KEY_WORDS = new Set(['key', 'md5', 'hash', 'auth', 'pass', 'psk', 'sha1', 'sha256', 'hex', 'code']);
+
+// The first word of the rules above that are tied to the start of a command, for a command that stands
+// inside another line: in a script, a log message, the output of grep, or behind a mark of an email.
+export const COMMAND_STARTS = /(?<=^|[\s"'`|:;=>([{]|-\d{1,6}-)(?=(?:(?:no|default|do)\s+)?(?:snmp(?:-s\w*)?|username|enable|tacacs-server|radius-server|test\s+aaa|aaa\s+test|ntp|crypto|key-string|key-octet-string|neighbor|standby|vrrp|glbp|vtp|cts|mpls\s+ldp|ppp|server-private|pac|license|tunnel\s+key|event\s+manager|ip\s+(?:nhrp|rsvp|pim|msdp|ftp|http|ospf)|ipv6\s+ospf|ospfv3|area|key\s+config-key)\s)/gi;
+
+// "key: x", "community = x" and "Community name: x", as other formats and show commands write them. A
+// BGP community stays.
+export const LABELLED = [
+	rule('\\b(?:key|pass|pw|pin|psk|[a-z_]*community(?:[ _-]*(?:name|string|index|securityname))?)["\']? ?[:=] ?(?!["\']?\\d+:\\d)<REST>'),
+	rule('<(?:key|pass|psk|community)>(?<s>[^<]+)'),
+];
