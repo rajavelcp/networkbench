@@ -38,7 +38,7 @@ const WEB3FORMS = 'https://api.web3forms.com';
 export const CONTACT_CSP = cspFor([WEB3FORMS], ["'self'", WEB3FORMS]);
 
 // The pages that fetch the public file of network vendor CVEs (src/lib/cve-feed.ts): the home page
-// and the tools index, for the line under the intro, and the list page.
+// and the tools index, for the line with the newest one, and the list page.
 export const CVE_FEED_CSP = cspFor([CVE_FEED_ORIGIN]);
 
 // Whether a connect list lets the page reach a URL on another site, as the browser decides it

@@ -120,4 +120,7 @@ export const searchFields = (tool: Searchable): string[] => [
 // Vendors whose configuration the tools do not read: a search for one says what they follow.
 const OTHER_VENDORS = /\b(juniper|junos|arista|eos|asa|firepower|ftd|palo|panos|fortinet|fortigate|fortios|mikrotik|routeros|huawei|vrp|nokia|sros|checkpoint|extreme|aruba|dell|cumulus|sonic|vyos)\b/i;
 export const namesOtherVendor = (query: string) => OTHER_VENDORS.test(query);
+
+// A search for vendor CVEs, which are on /advisories/, a page and not a tool.
+export const namesAdvisories = (query: string) => /\b(cves?\b|psirt|kev\b|advisor|vulnerab)/i.test(query);
 export const OTHER_VENDOR_NOTE = 'The tools that read configuration follow Cisco IOS-XE and NX-OS; the calculators and lookups work with any vendor.';

@@ -404,8 +404,8 @@ so a local or preview build shows the plain link and the list's failure message.
   version 1 only, unknown fields ignored, links only over https (a bad `url` falls back to
   `nvd_url`), entries it cannot use left out and counted. `stale` is a `generated_at` more than six
   hours off.
-- `src/components/AdvisoryLine.astro` is the line under the intro of the home page and the tools
-  index. It is built as a plain link to the list, and the script swaps in the newest CVE after the
+- `src/components/AdvisoryLine.astro` is the line under the intro of the home page and under
+  the list of the tools index. It is built as a plain link to the list, and the script swaps in the newest CVE after the
   page has loaded. A file that fails, is empty or is stale leaves the plain link, as does a first
   entry that cannot be used: the second is not the newest. The line's height is kept from the start
   (one row, two on a phone, more on the narrowest and with large text), so nothing below it moves.

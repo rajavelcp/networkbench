@@ -16,7 +16,8 @@ const FINDINGS = new Set<string>(Object.values(FINDING_WORD));
 const lookups = toolGroups.flatMap((group) => group.tools).filter((tool) => tool.lookup).length;
 // The tools the home page shows with their output (src/data/featured.ts) carry a link to that
 // example here as well, so the directory keeps a way into a real result.
-// The featured tools show one line of what they print for their example, linking to it.
+// The featured tools have one line of what they print for their example, linking to it. Like the
+// "takes" lines, it shows once a search or a category is on.
 // A line of config the tool marks (the ACL analyzer's) is shown with the finding's word it
 // carries on the tool's page, the first word of the note under it: the note alone, without its
 // line, would say "its traffic" of nothing.
@@ -30,8 +31,9 @@ const listed = (href: string) => {
 	return { href: href + item.example, text: (row.code ?? row.note)!.trim(), mark };
 };
 
-// Every tool, by group, with its one-line description. A search or a category shows the matching
-// tools alone, with their full descriptions.
+// Every tool, by group, with its one-line description and, for a lookup, what it queries. A search
+// or a category shows the matching tools alone, with their full descriptions, what each takes and
+// what the featured ones print.
 ---
 
 <Base
@@ -45,9 +47,7 @@ const listed = (href: string) => {
 		<p class="lead">
 			I develop these tools as my own project, for problems I have encountered on data center, WAN
 			and cloud networks. Each names its sources, and where it cannot prove an answer, it says so.
-			<a href="/changes/">What changed</a> lists new tools and changes, with dates.
 		</p>
-		<AdvisoryLine />
 
 		<div class="search-row">
 			<label class="search">
@@ -83,13 +83,13 @@ const listed = (href: string) => {
 		</div>
 		<!-- Next to the labels it explains, rather than between the lead and the search. -->
 		<p class="privacy muted" id="privacy">
-			The {lookups} with a “queries” line send only your query; the rest run only in your browser (<a
+			The {lookups} marked “queries” send only your query; the rest run only in your browser (<a
 				href="/privacy/#in-your-browser">how to check</a>).
 		</p>
 		<p class="sr-only" id="status" aria-live="polite"></p>
 		<p class="shown" id="shown" hidden>
 			<span id="shown-count" aria-hidden="true"></span>
-			<button type="button" class="link-btn" id="show-all">Show all tools</button>
+			<button type="button" class="link-btn" id="show-all" hidden>Show all tools</button>
 		</p>
 		<p class="vendor" id="vendor" hidden>{OTHER_VENDOR_NOTE}</p>
 		<p class="none" id="none" hidden>
@@ -112,7 +112,7 @@ const listed = (href: string) => {
 											<span class="in">{group.title}</span>
 											<span class="short">{tool.short}</span>
 											<span class="text">{tool.text}</span>
-											<span class="io"><span class="key">takes</span><span>{tool.takes}</span></span>
+											<span class="io takes"><span class="key">takes</span><span>{tool.takes}</span></span>
 											{tool.lookup && <span class="io"><span class="key">queries</span><span>{tool.lookup}</span></span>}
 										</span>
 									</a>
@@ -131,13 +131,15 @@ const listed = (href: string) => {
 			<!-- While a search is typed: every match in one list, the best first, as Enter opens it. -->
 			<ol class="rows ranked" id="ranked" hidden></ol>
 		</div>
+		<!-- Under the list here, not under the intro as on the home page: this page is for finding a tool. -->
+		<AdvisoryLine />
 	</div>
 </Base>
 
 <script>
 	import { $, link, params, setParams } from '../../lib/dom';
 	import { plural } from '../../lib/format';
-	import { foldText, matches, namesOtherVendor, nearest, score, searchWords } from '../../lib/tool-search';
+	import { foldText, matches, namesAdvisories, namesOtherVendor, nearest, score, searchWords } from '../../lib/tool-search';
 
 	const search = $<HTMLInputElement>('#search');
 	const chips = $('#groups');
@@ -145,6 +147,7 @@ const listed = (href: string) => {
 	const status = $('#status');
 	const shown = $('#shown');
 	const shownCount = $('#shown-count');
+	const showAll = $<HTMLButtonElement>('#show-all');
 	const noneText = $('#none-text');
 	const noneAll = $<HTMLButtonElement>('#none-all');
 	const noneClear = $<HTMLButtonElement>('#none-clear');
@@ -217,7 +220,8 @@ const listed = (href: string) => {
 		// The note on what queries goes too, so the matches come right under the search; each row
 		// that queries still says so.
 		privacy.hidden = filtering;
-		// With a search or a category the list is short, so each tool shows its description.
+		// With a search or a category the list is short, so each tool shows its description, what it
+		// takes and what it prints.
 		index.classList.toggle('detailed', filtering);
 		none.hidden = total > 0;
 		// A search for another vendor says what the tools follow, whether or not something matched
@@ -225,23 +229,28 @@ const listed = (href: string) => {
 		const otherVendor = namesOtherVendor(search.value);
 		vendor.hidden = !(otherVendor && total > 0);
 		// With no match in the chosen category, say so and offer the others.
-		const inGroup = group !== '' && ranking;
+		// The vendor CVEs are a page, not a tool, so a search for them is pointed there.
+		const advisories = total === 0 && namesAdvisories(search.value);
+		const inGroup = group !== '' && ranking && !advisories;
 		noneText.textContent = inGroup
 			? `No tools in ${group} match “${query}”.`
 			: otherVendor
 				? `No tools match. ${vendor.textContent}`
 				: 'No tools match. Try a protocol or task, like “mss” or “summarize”.';
 		// A slip of the keys gets the tool it was near, as a link: "Nearest: Subnet calculator".
-		const near = total || inGroup || otherVendor ? -1 : nearest(rows.map((row) => row.fields), words);
+		const near = total || inGroup || otherVendor || advisories ? -1 : nearest(rows.map((row) => row.fields), words);
 		if (near >= 0) {
 			const { item } = rows[near];
 			noneText.replaceChildren('No tools match. Nearest: ', link(item.querySelector('.title')!.textContent!, item.querySelector<HTMLAnchorElement>('a.line')!.pathname), '.');
 		}
+		if (advisories) noneText.replaceChildren('No tools match. For recent vendor CVEs, see ', link('Network vendor advisories', '/advisories/'), '.');
 		noneAll.hidden = !inGroup;
 		// A way out on a touch screen too, which has no Escape key.
 		noneClear.hidden = !ranking;
-		noneAsk.hidden = inGroup || near >= 0;
+		noneAsk.hidden = inGroup || near >= 0 || advisories;
 		shown.hidden = !filtering || total === 0;
+		// With only a category on, its "All" chip is the way back.
+		showAll.hidden = !ranking;
 		shownCount.textContent = `${plural(total, 'tool')} shown.`;
 		const opens = first ? `. Enter opens ${first.querySelector('.title')!.textContent}` : '';
 		status.textContent = !filtering ? '' : total === 0 ? noneText.textContent : `${plural(total, 'tool')} shown${opens}${otherVendor ? `. ${vendor.textContent}` : ''}`;
@@ -264,7 +273,7 @@ const listed = (href: string) => {
 		setGroup(chip.dataset.group!);
 		update();
 	});
-	$('#show-all').addEventListener('click', () => {
+	showAll.addEventListener('click', () => {
 		setGroup('');
 		clearSearch();
 	});
@@ -326,6 +335,7 @@ const listed = (href: string) => {
 
 <style>
 	.privacy {
+		max-width: none;
 		margin: 1rem 0 0;
 		font-size: 0.9rem;
 	}
@@ -334,7 +344,7 @@ const listed = (href: string) => {
 		padding: 0.25rem 0;
 	}
 	.search-row {
-		margin-top: 1rem;
+		margin-top: 1.5rem;
 	}
 	/* The categories filter the list, so they sit above it, under its label. */
 	.chips {
@@ -460,7 +470,7 @@ const listed = (href: string) => {
 	.first .line::after {
 		content: 'Enter' / '';
 		position: absolute;
-		top: 0.45rem;
+		top: 0.6rem;
 		right: 0.5rem;
 		padding: 0.05rem 0.45rem;
 		border: 1px solid var(--rule);
@@ -481,7 +491,11 @@ const listed = (href: string) => {
 	.index {
 		columns: 2;
 		column-gap: 2rem;
-		margin-top: 1.1rem;
+		margin-top: 1.75rem;
+	}
+	/* The workbench groups on the left, the calculators and lookups on the right: 14 tools each. */
+	.index:not(.detailed) .group:nth-of-type(4) {
+		break-before: column;
 	}
 	.index.detailed {
 		columns: 1;
@@ -493,16 +507,16 @@ const listed = (href: string) => {
 	}
 	.group {
 		break-inside: avoid;
-		padding-bottom: 1.75rem;
+		padding-bottom: 2.4rem;
 	}
-	/* A config comment, as above the home page's code: the "!" is drawn, not read. In --muted,
-	   a step above the rows' "takes" lines, as the groups are the list's only structure. */
+	/* A config comment, as above the home page's code: the "!" is drawn, not read. In --text and
+	   medium weight, as the groups are the list's only structure. */
 	.group h3 {
 		margin: 0;
-		color: var(--muted);
+		color: var(--text);
 		font-family: var(--font-mono);
-		font-size: 0.82rem;
-		font-weight: 400;
+		font-size: 0.88rem;
+		font-weight: 500;
 	}
 	.group h3::before,
 	.ranking:not(.in-group) .in::before {
@@ -525,11 +539,11 @@ const listed = (href: string) => {
 		display: block;
 		color: var(--faint);
 		font-family: var(--font-mono);
-		font-size: 0.76rem;
+		font-size: 0.82rem;
 		line-height: 1.5;
 	}
 	.rows {
-		margin: 0.3rem 0 0;
+		margin: 0.45rem 0 0;
 		padding: 0;
 		list-style: none;
 	}
@@ -538,7 +552,7 @@ const listed = (href: string) => {
 		gap: 0.7rem;
 		align-items: start;
 		margin: 0 -0.5rem;
-		padding: 0.4rem 0.5rem;
+		padding: 0.6rem 0.5rem;
 		border-radius: 6px;
 		color: var(--text);
 		text-decoration: none;
@@ -569,8 +583,9 @@ const listed = (href: string) => {
 		line-height: 1.55;
 	}
 	.short {
+		margin-top: 0.15rem;
 		color: var(--muted);
-		font-size: 0.84rem;
+		font-size: 0.9rem;
 		line-height: 1.45;
 	}
 	/* What the visitor gives the tool and, for the featured ones, one line it prints for its
@@ -578,24 +593,36 @@ const listed = (href: string) => {
 	.io {
 		display: grid;
 		grid-template-columns: 8.5ch minmax(0, 1fr);
-		margin-top: 0.05rem;
+		margin-top: 0.2rem;
 		color: var(--muted);
 		font-family: var(--font-mono);
-		font-size: 0.76rem;
+		font-size: 0.82rem;
 		line-height: 1.5;
+	}
+	/* The whole list is for scanning, by name and purpose: 28 rows of detail read as congested. A
+	   search or a category shows what each of its tools takes and prints. "queries" always
+	   shows, as it says where a query goes. */
+	.index:not(.detailed) .takes,
+	.index:not(.detailed) .printed {
+		display: none;
 	}
 	.io .key {
 		color: var(--faint);
 	}
 	/* The printed line is the link to the example: under the row's own link, so it is a second,
 	   separate target, 24px tall to tap. */
-	.line:has(+ .printed) {
-		padding-bottom: 0.05rem;
+	.detailed .line:has(+ .printed) {
+		padding-bottom: 0.1rem;
 	}
 	.printed {
-		padding-block: 0.15rem 0.3rem;
+		margin-top: 0;
+		padding-block: 0.15rem;
 		color: var(--text);
 		text-decoration: none;
+	}
+	/* Close to the text, so the ring stays off the line above. */
+	.printed:focus-visible {
+		outline-offset: 0;
 	}
 	.printed .out {
 		text-decoration: underline;
@@ -613,15 +640,26 @@ const listed = (href: string) => {
 		color: var(--warn);
 		font-family: var(--font-sans);
 	}
+	/* Rows with a paragraph each need more room between them than rows of two lines. */
+	.detailed li + li {
+		margin-top: 0.5rem;
+	}
+	.detailed li:has(.printed) + li {
+		margin-top: 1rem;
+	}
 	.detailed .short {
 		display: none;
 	}
 	.detailed .line .text {
 		display: block;
 	}
-	@media (max-width: 34rem) {
+	/* Narrower than this, a description would wrap in half the width. */
+	@media (max-width: 46rem) {
 		.index {
 			columns: 1;
+		}
+		.index:not(.detailed) .group:nth-of-type(4) {
+			break-before: auto;
 		}
 	}
 </style>
