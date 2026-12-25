@@ -1283,6 +1283,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   more than its comment said (any `…_INTERFACE_TEMPLATE`, any word that starts like a model or an
   image, `password fallback` without a key chain). A pattern for what may stay lists what Cisco
   writes, whole; and a new rule is tried after a prompt, `no`, `+` and `--More--` too.
+- A second search the same day found what was left because a rule needs its command whole and at the
+  start of the line: cut short (`enable sec`), in a script or a log message, or after a file name. A
+  new rule also goes through `COMMAND_STARTS`: add its first word there when it begins with `^`.
+- The lines whose prefix covers other addresses than before are found by comparing, not by reasoning
+  (`uncovered` in `sanitize.ts`). Keep it when the address map changes.
 - Replacements are random and not kept, so there is no table to turn the output back.
 - Public IPv4 addresses go to 240.0.0.0/4, not to the documentation blocks: three /24s cannot hold a
   network's subnets apart.

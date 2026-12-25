@@ -14,6 +14,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'A second search of the <a href="/tools/config-sanitizer/">config sanitizer</a> found more that it left in. A password or community that is only digits, or is also a command word, stayed in commands typed short (<code>enable sec</code>), in a command inside a script, a log message or the output of <code>grep</code>, in JSON and XML, and in some commands such as <code>ip rsvp authentication key</code>, <code>nthash</code>, <code>test aaa group</code> and the export of a certificate. So did phone numbers in several voice and dialer commands, and numbers and common words in a banner pasted with its prompt and in web login texts. These are fixed. It now also lists every prefix that no longer covers the same addresses. If you shared its output before this entry, read it again, and change any password still in it.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'I searched the <a href="/tools/acl-analyzer/">ACL and prefix-list analyzer</a> for wrong answers and found several. If you removed a line because of it, check the list again when it has any of these. It stopped reading a list at a comment (<code>!</code>) or an <code>evaluate</code> line, and an object group at a comment or a blank line, without saying so. It read <code>deny ipv6 any any log undetermined-transport</code> as a deny of everything and called the lines after it dead. It ignored <code>no 20</code> and the like, kept only the last part of an object group opened twice, and called a <code>fragments</code> line dead because of an earlier deny with ports, which lets later fragments pass. A line without a number got the wrong one after a number such as 15, so a good line could show as rejected. An empty list was shown as denying everything; it permits everything. “Clean up” could bring a rejected line into force and dropped some remarks.',
 			},
 			{
