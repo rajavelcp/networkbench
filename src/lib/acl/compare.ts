@@ -7,6 +7,7 @@
 // lines do not match, and the page says so. Tests: tests/acl-compare.test.ts.
 import type { Acl, AclEntry, Action, FilterList } from './model';
 import { formatAddress } from '../ip';
+import { curly } from './words';
 import { PROTOCOLS } from './names';
 import { ALL_DSCP, ALL_ICMP, ALL_PORTS, type Box, type Family, type Interval, type Pattern, TooComplex, interBoxes, intersects, maskOf, overlaps, subtract } from './space';
 
@@ -90,8 +91,13 @@ export function compareAcls(before: Acl, after: Acl): AclComparison {
 	for (const [version, list, other] of [['before', before, after], ['after', after, before]] as const) {
 		const theirs = new Set(other.entries.map(wording));
 		list.entries.forEach((e, index) => {
-			if (decides(e) || e.rejected) return;
+			if (decides(e)) return;
 			const changed = !theirs.has(wording(e));
+			if (e.rejected) {
+				// Not in the router's list, so it changes nothing, which whoever wrote it should hear.
+				if (version === 'after') leftOut.push({ version, index, changed, reason: `is not in the list, so it has no effect. ${curly(e.problem ?? '').replace(/\.$/, '')}` });
+				return;
+			}
 			if (changed || version === 'before') leftOut.push({ version, index, changed, reason: e.boxes ? `matches only while a condition holds (${e.conditions.join(', ')})` : 'was not analyzed' });
 		});
 	}
@@ -248,7 +254,7 @@ export function changeWords({ traffic, except }: Change, family: Family): { traf
 }
 
 // A line as the comparison names it: its text, or that the router adds it.
-export const lineWords = (e: AclEntry) => (e.implicit ? `the hidden “${e.text}”` : `“${e.text.trim()}”`);
+export const lineWords = (e: AclEntry) => (e.empty ? 'having no lines, as an empty list permits everything' : e.implicit ? `the hidden “${e.text}”` : `“${e.text.trim()}”`);
 
 // The line under a comparison's title: what changed, and how far that can be relied on.
 export function verdict({ changes, leftOut }: AclComparison): string {

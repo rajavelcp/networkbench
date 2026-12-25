@@ -4,7 +4,7 @@
 import { type Range, parseAddress, subtractRanges } from '../ip';
 import type { Acl, AclEntry, PrefixList, PrefixListEntry } from './cisco';
 import { DSCP } from './names';
-import { ALL_DSCP, type Box, type Family, type Point, TooComplex, bitsOf, boxContains, maskOf, overlaps, subtract } from './space';
+import { ALL_DSCP, ALL_ICMP, ALL_PORTS, ALL_STATES, type Box, type Family, type Point, TooComplex, bitsOf, boxContains, maskOf, overlaps, subtract } from './space';
 
 export type Status =
 	// Matches some traffic, and removing it would change the result.
@@ -32,13 +32,48 @@ export interface Finding {
 // match, but it never stands as proof that another line never matches.
 const exact = (e: AclEntry) => e.boxes !== null && e.conditions.length === 0;
 
+// Fragments after the first carry no ports, ICMP type or TCP flags. The IOS-XE guide ("Access List
+// Processing of Fragments") says how an IPv4 line that looks at those meets one: a permit takes it
+// by its addresses and protocol alone, and a deny passes over it, even with "range 0 65535". This is
+// the list as such a fragment meets it. For IPv6 and NX-OS, and for "undetermined-transport", what
+// these lines do is not relied on (`known` false): they prove nothing and settle nothing.
+const FRAGMENTS = /^fragments$/i;
+const UNDETERMINED = /^undetermined-transport$/i;
+const has = (e: AclEntry, condition: RegExp) => e.conditions.some((c) => condition.test(c));
+
+function withoutLayer4(entries: AclEntry[], option: RegExp, known: boolean): AclEntry[] {
+	return entries.map((e) => {
+		const conditions = e.conditions.filter((c) => !option.test(c));
+		if (!e.boxes || !e.layer4) return { ...e, conditions };
+		if (known && e.action === 'deny') return { ...e, boxes: [] };
+		const boxes = e.boxes.map((b) => ({ ...b, sport: ALL_PORTS, dport: ALL_PORTS, icmp: ALL_ICMP, est: ALL_STATES }));
+		return { ...e, boxes, conditions: known ? conditions : [...conditions, 'layer 4'] };
+	});
+}
+
 export function analyzeAcl(acl: Acl): Finding[] {
+	let fragments: AclEntry[] | undefined;
+	const known = acl.platform === 'ios' && acl.family === 4;
+	const asFragment = (i: number) => analyzeEntry((fragments ??= withoutLayer4(acl.entries, FRAGMENTS, known)), i);
+	const anyLayer4 = acl.entries.some((e) => e.layer4);
+	const analyze = (entry: AclEntry, i: number): Finding => {
+		if (has(entry, UNDETERMINED)) return analyzeEntry(withoutLayer4(acl.entries, UNDETERMINED, false), i);
+		if (has(entry, FRAGMENTS)) return asFragment(i);
+		const whole = analyzeEntry(acl.entries, i);
+		// Later fragments reach a line too, so what holds for whole packets has to hold for them. A line
+		// with ports is still called shadowed when only fragments get to it, as whole packets are
+		// what it was written for; it just may not be called one to remove.
+		if (whole.status === 'ok' || !anyLayer4 || (entry.layer4 && (!known || whole.status === 'shadowed'))) return whole;
+		const later = asFragment(i);
+		if (later.status === 'ok' || whole.status === later.status) return later.status === 'ok' ? later : whole;
+		return whole.status === 'unneeded' || later.status === 'redundant' ? whole : later;
+	};
 	return acl.entries.map((entry, i) => {
 		if (entry.implicit) return { status: 'ok', by: [] };
 		if (entry.rejected) return { status: 'rejected', by: [], message: entry.problem };
 		if (!entry.boxes) return { status: 'unknown', by: [], message: entry.problem };
 		try {
-			return analyzeEntry(acl.entries, i);
+			return analyze(entry, i);
 		} catch (error) {
 			if (!(error instanceof TooComplex)) throw error;
 			return { status: 'unknown', by: [], message: 'The overlaps with other lines are too many to work out exactly.' };
@@ -77,7 +112,7 @@ function analyzeEntry(entries: AclEntry[], i: number): Finding {
 			// protocol rules it out.
 			const p = later.protocols;
 			if (p && !rest.some((b) => b.proto.lo <= p.hi && p.lo <= b.proto.hi)) continue;
-			if (later.action !== entry.action) return { status: 'ok', by: [] };
+			if (later.unclear || later.action !== entry.action) return { status: 'ok', by: [] };
 			continue;
 		}
 		if (!overlaps(rest, later.boxes)) continue;
@@ -267,6 +302,10 @@ export function analyzePrefixList(list: PrefixList): Finding[] {
 	});
 }
 
+// A prefix-list with no line the router accepts permits every route, as the NX-OS route policy
+// guide says; the implicit deny comes only with a first line.
+export const emptyPrefixList = (list: PrefixList) => list.entries.every((e) => e.rejected);
+
 export interface RouteResult {
 	// The entry that decides, or null for the implicit deny at the end.
 	decided: number | null;
@@ -319,16 +358,21 @@ export function removableLines(list: Acl | PrefixList): number[] {
 	return list.entries.flatMap((_, i) => (kept.has(i) ? [] : [i]));
 }
 
-// The list as configuration text, leaving out the given lines and their remarks.
+// The list as configuration text, leaving out the given lines and their remarks, and the lines the
+// router refuses: with a line gone, its number is free, and a refused one would be taken.
 export function listText(list: Acl | PrefixList, leaveOut: number[] = []): string {
 	const skip = new Set(leaveOut);
-	if (list.kind === 'prefix-list') return list.entries.filter((_, i) => !skip.has(i)).map((e) => e.text).join('\n');
+	if (list.kind === 'prefix-list') return list.entries.filter((e, i) => !skip.has(i) && !e.rejected).map((e) => e.text).join('\n');
 	const named = list.header !== undefined;
-	const lines = named ? [list.header!] : [];
+	const lines = named ? [list.header!, ...list.settings.map((s) => ` ${s}`)] : [];
+	const remarks = (text = '') => {
+		if (text) for (const remark of text.split('\n')) lines.push(named ? ` remark ${remark}` : `access-list ${list.name} remark ${remark}`);
+	};
 	list.entries.forEach((e, i) => {
-		if (e.implicit || skip.has(i)) return;
-		if (e.remark !== undefined) lines.push(named ? ` remark ${e.remark}` : `access-list ${list.name} remark ${e.remark}`);
+		if (e.implicit || e.rejected || skip.has(i)) return;
+		remarks(e.remark);
 		lines.push(named ? ` ${e.text}` : e.text);
 	});
+	remarks(list.endRemark);
 	return lines.join('\n');
 }
