@@ -61,6 +61,7 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 	],
 	'/tools/route-policy/': [
 		IOS_BGP_FILTERS,
+		{ name: 'IOS BGP Command Reference: O through show bgp', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/command/irg-cr-book/bgp-n1.html`, use: 'set comm-list delete' },
 		{ name: 'IOS XE 17: BGP Route-Map Continue', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/configuration/xe-17/irg-xe-17-book/bgp-route-map-continue.html` },
 		{ name: 'Cisco: Use Regular Expressions in BGP', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/13754-26.html`, use: 'AS-path lists' },
 		{ name: 'Cisco: Examine Border Gateway Protocol Case Studies', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/26634-bgp-toc.html`, use: 'communities' },
@@ -70,6 +71,7 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'Cisco: Select BGP Best-path Algorithm', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/13753-25.html`, use: 'IOS-XE' },
 		{ name: 'Cisco: How the bgp deterministic-med Command Differs from the bgp always-compare-med Command', href: `${CISCO}/support/docs/ip/border-gateway-protocol-bgp/16046-bgp-med.html`, use: 'IOS-XE' },
 		{ name: 'Nexus 9000 10.6(x): BGP', href: `${NX_ROUTING}/configuring-bgp.html`, use: 'path selection and multipath' },
+		{ name: 'IOS XE 16: BGP Origin AS Validation', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/configuration/xe-16/irg-xe-16-book/bgp-origin-as-validation.html`, use: 'RPKI states' },
 		{ name: 'IOS BGP Command Reference: show ip through Z', href: `${CISCO}/td/docs/ios-xml/ios/iproute_bgp/command/irg-cr-book/bgp-s1.html`, use: 'the format of show ip bgp' },
 	],
 	'/tools/ospf/': [

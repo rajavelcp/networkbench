@@ -54,6 +54,8 @@ export function parseCommunity(word: string): string | null {
 
 export interface AsPathEntry {
 	line: number;
+	// The number in "seq N", which decides the order; null when the line has none.
+	seq: number | null;
 	text: string;
 	action: Action;
 	regex: RegExp | null;
@@ -68,6 +70,7 @@ export interface AsPathList {
 
 export interface CommunityEntry {
 	line: number;
+	seq: number | null;
 	text: string;
 	action: Action;
 	// Every community the route must carry for the line to match: none for "internet".
@@ -122,12 +125,21 @@ export interface Sequence {
 	// continue with no number goes to the next sequence: target undefined.
 	continue?: { line: number; text: string; target?: number };
 	problems: string[];
+	// Lines inside the sequence that were not understood: what it matches cannot be told.
+	unread: UnreadLine[];
+}
+
+export interface UnreadLine {
+	line: number;
+	reason: string;
 }
 
 export interface RouteMap {
 	name: string;
 	line: number;
 	sequences: Sequence[];
+	// route-map lines whose sequence is not known, so the map is not complete.
+	unread: UnreadLine[];
 }
 
 export interface Policy {
@@ -136,6 +148,8 @@ export interface Policy {
 	prefixLists: Map<string, PrefixList>;
 	asPathLists: Map<string, AsPathList>;
 	communityLists: Map<string, CommunityList>;
+	// "no" lines that took nothing out of the paste.
+	unread: UnreadLine[];
 }
 
 export const prefixListKey = (family: Family, name: string) => `${family} ${name}`;
@@ -243,27 +257,70 @@ function readSet(words: string[], lower: string[], line: number, text: string): 
 
 const stripQuotes = (s: string) => (s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
 
+const LIST_COMMAND = /^(ip|ipv6) (prefix-list|as-path access-list|community-list( standard| expanded)?) \S/i;
+const tidy = (s: string) => s.trim().replace(/\s+/g, ' ');
+
+// "no ip prefix-list NAME", or one line of a list with "no" in front, takes out the lines above it
+// that start with the same words. Emptied lines keep the line numbers.
+function applyRemovals(lines: string[], unread: UnreadLine[]): string[] {
+	const out = [...lines];
+	lines.forEach((raw, n) => {
+		const target = /^no (.+)$/i.exec(tidy(raw))?.[1];
+		if (!target || !LIST_COMMAND.test(target)) return;
+		// Without a word after the name, the whole list goes.
+		const start = `${target.replace(/^\S+ \S+/, (w) => w.toLowerCase())} `;
+		let found = false;
+		for (let i = 0; i < n; i++) {
+			if (!`${tidy(out[i]).replace(/^\S+ \S+/, (w) => w.toLowerCase())} `.startsWith(start)) continue;
+			out[i] = '';
+			found = true;
+		}
+		const list = start.split(' ').slice(0, /^ip as-path|(standard|expanded) /.test(start) ? 4 : 3).join(' ');
+		if (!found && list.length + 1 < start.length && out.slice(0, n).some((l) => `${tidy(l)} `.startsWith(`${list} `))) {
+			unread.push({ line: n + 1, reason: `"${tidy(raw)}" matches no line above it, so nothing was taken out.` });
+		}
+	});
+	return out;
+}
+
+// Lines with "seq" are in that order, whatever the order in the paste; one without goes after the
+// lines before it. Cisco does not say what a second line with the same number does.
+function inOrder<Entry extends { seq: number | null; problem?: string }>(entries: Entry[]): Entry[] {
+	const count = new Map<number, number>();
+	for (const { seq } of entries) if (seq !== null) count.set(seq, (count.get(seq) ?? 0) + 1);
+	let last = 0;
+	const placed = entries.map((entry) => {
+		const at = entry.seq ?? last;
+		last = Math.max(last, at);
+		if (entry.seq === null || count.get(entry.seq) === 1) return { entry, at };
+		return { entry: { ...entry, regex: null, problem: `Two lines have seq ${entry.seq}, and Cisco does not document which one counts.` }, at };
+	});
+	return placed.sort((a, b) => a.at - b.at).map((p) => p.entry);
+}
+
 export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto'): Policy {
 	const platform = platformChoice === 'auto' ? detectPlatform(text) : platformChoice;
+	const unread: UnreadLine[] = [];
+	const lines = applyRemovals(text.split(/\r?\n/), unread);
 	const prefixLists = new Map<string, PrefixList>();
-	for (const list of parseConfig(text, platform).lists) {
+	for (const list of parseConfig(lines.join('\n'), platform).lists) {
 		if (list.kind === 'prefix-list') prefixLists.set(prefixListKey(list.family, list.name), list);
 	}
 	const routeMaps = new Map<string, RouteMap>();
 	const asPathLists = new Map<string, AsPathList>();
 	const communityLists = new Map<string, CommunityList>();
 	let current: Sequence | null = null;
+	// How far the current route-map line is indented: its own lines are further in.
+	let indent = 0;
+	const indentOf = (s: string) => s.length - s.trimStart().length;
 
-	const lines = text.split(/\r?\n/);
 	for (let n = 0; n < lines.length; n++) {
 		const line = n + 1;
 		const textLine = lines[n].trim();
 		const words = textLine.split(/\s+/).filter(Boolean);
 		const lower = words.map((w) => w.toLowerCase());
-		if (!words.length || /^[!#]/.test(textLine)) {
-			if (textLine.startsWith('!')) current = null;
-			continue;
-		}
+		// A comment does not leave the route-map: the router ignores it.
+		if (!words.length || /^[!#]/.test(textLine)) continue;
 
 		// Inside a route-map sequence: its match, set, continue and description lines.
 		if (current) {
@@ -277,7 +334,7 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 			}
 			if (lower[0] === 'continue' && words.length <= 2) {
 				const target = words[1] === undefined ? undefined : readNumber(words[1], 65535);
-				if (target === null) current.problems.push(`"${textLine}" does not name a sequence number.`);
+				if (target === null) current.unread.push({ line, reason: `"${textLine}" does not name a sequence number.` });
 				else current.continue = { line, text: textLine, target };
 				continue;
 			}
@@ -285,35 +342,76 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 				current.description = words.slice(1).join(' ');
 				continue;
 			}
-			if (lower[0] === 'exit') {
+			if (lower[0] === 'exit' || lower[0] === 'end') {
 				current = null;
+				continue;
+			}
+			// "no" takes out the same line above it.
+			if (lower[0] === 'no' && ['match', 'set', 'continue', 'description'].includes(lower[1])) {
+				const same = tidy(textLine).slice(3).toLowerCase();
+				const other = (x: { text: string }) => tidy(x.text).toLowerCase() !== same;
+				const { matches, sets }: Sequence = current;
+				if (lower[1] === 'continue') delete current.continue;
+				else if (lower[1] === 'description') delete current.description;
+				else if (matches.every(other) && sets.every(other)) current.unread.push({ line, reason: `"${textLine}" matches no line above it in the sequence, so what it leaves is not known.` });
+				else {
+					current.matches = matches.filter(other);
+					current.sets = sets.filter(other);
+				}
+				continue;
+			}
+			if (lower[0] !== 'route-map' && lower[0] !== 'no' && indentOf(lines[n]) > indent) {
+				current.unread.push({ line, reason: `"${textLine}" is not a route-map line this tool reads.` });
 				continue;
 			}
 			current = null;
 		}
 
+		// no route-map NAME [permit|deny] [SEQ]: the whole map, or one sequence.
+		if (lower[0] === 'no' && lower[1] === 'route-map' && words.length >= 3) {
+			const map = routeMaps.get(words[2]);
+			const seq = lower[3] === 'permit' || lower[3] === 'deny' ? words[4] : words[3];
+			if (map && words.length === 3) routeMaps.delete(map.name);
+			else if (map && isNumber(seq)) {
+				map.sequences = map.sequences.filter((s) => s.seq !== Number(seq));
+				if (!map.sequences.length && !map.unread.length) routeMaps.delete(map.name);
+			} else if (map) map.unread.push({ line, reason: `"${textLine}" does not name a sequence number.` });
+			continue;
+		}
+
 		// route-map NAME [permit|deny] [SEQ]: both default to permit 10. Entering an existing
-		// sequence again adds to it, and a new action replaces the old one.
-		if (lower[0] === 'route-map' && words.length >= 2 && words.length <= 4) {
+		// sequence again adds to it, and a new action replaces the old one. "route-map NAME in" (or
+		// out) under an NX-OS neighbor applies a map, and pbr-statistics only counts.
+		if (lower[0] === 'route-map' && words.length >= 2 && !(words.length === 3 && ['in', 'out', 'pbr-statistics'].includes(lower[2]))) {
 			const name = words[1];
 			let action: Action = 'permit';
-			let seq = 10;
 			let i = 2;
 			if (lower[i] === 'permit' || lower[i] === 'deny') action = lower[i++] as Action;
-			if (words[i] !== undefined) {
-				const value = readNumber(words[i], 65535);
-				if (value === null || i + 1 !== words.length) continue;
-				seq = value;
-			}
 			let map = routeMaps.get(name);
 			if (!map) {
-				map = { name, line, sequences: [] };
+				map = { name, line, sequences: [], unread: [] };
 				routeMaps.set(name, map);
 			}
+			let seq: number;
+			if (words[i] !== undefined) {
+				const value = readNumber(words[i], 65535);
+				if (value === null || i + 1 !== words.length) {
+					map.unread.push({ line, reason: `"${textLine}" is not read as a route-map line, so a sequence is missing here.` });
+					continue;
+				}
+				seq = value;
+			} else if (platform === 'ios' && map.sequences.length > 1) {
+				map.unread.push({ line, reason: `"${textLine}" needs a sequence number: IOS-XE refuses it when the route-map has more than one sequence.` });
+				continue;
+			} else {
+				// IOS-XE: with one sequence already there, that is the one entered again.
+				seq = (platform === 'ios' && map.sequences[0]?.seq) || 10;
+			}
+			indent = indentOf(lines[n]);
 			current = map.sequences.find((s) => s.seq === seq) ?? null;
 			if (current) current.action = action;
 			else {
-				current = { line, seq, action, matches: [], sets: [], problems: [] };
+				current = { line, seq, action, matches: [], sets: [], problems: [], unread: [] };
 				map.sequences.push(current);
 				map.sequences.sort((a, b) => a.seq - b.seq);
 			}
@@ -324,7 +422,11 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 		if (lower[0] === 'ip' && lower[1] === 'as-path' && lower[2] === 'access-list' && words.length >= 5) {
 			const name = words[3];
 			let i = 4;
-			if (lower[i] === 'seq' && isNumber(words[i + 1])) i += 2;
+			let seq: number | null = null;
+			if (lower[i] === 'seq' && isNumber(words[i + 1])) {
+				seq = Number(words[i + 1]);
+				i += 2;
+			}
 			const action = lower[i];
 			if (action !== 'permit' && action !== 'deny') continue;
 			const source = stripQuotes(textLine.split(/\s+/).slice(i + 1).join(' '));
@@ -336,8 +438,8 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 			}
 			list.entries.push(
 				typeof compiled === 'string'
-					? { line, text: textLine, action, regex: null, problem: compiled }
-					: { line, text: textLine, action, regex: compiled },
+					? { line, seq, text: textLine, action, regex: null, problem: compiled }
+					: { line, seq, text: textLine, action, regex: compiled },
 			);
 			continue;
 		}
@@ -359,7 +461,11 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 				name = words[2];
 				i = 3;
 			} else continue;
-			if (lower[i] === 'seq' && isNumber(words[i + 1])) i += 2;
+			let seq: number | null = null;
+			if (lower[i] === 'seq' && isNumber(words[i + 1])) {
+				seq = Number(words[i + 1]);
+				i += 2;
+			}
 			const action = lower[i];
 			if (action !== 'permit' && action !== 'deny') continue;
 			let list = communityLists.get(name);
@@ -367,7 +473,7 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 				list = { name, type, line, entries: [] };
 				communityLists.set(name, list);
 			}
-			const base = { line, text: textLine, action: action as Action, communities: [] as string[] };
+			const base = { line, seq, text: textLine, action: action as Action, communities: [] as string[] };
 			if (type === 'expanded') {
 				list.entries.push({ ...base, problem: 'Expanded community lists are not modelled yet.' });
 				continue;
@@ -383,12 +489,16 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 		}
 	}
 
+	for (const list of asPathLists.values()) list.entries = inOrder(list.entries);
+	for (const list of communityLists.values()) list.entries = inOrder(list.entries);
+
 	// continue: IOS-XE only goes forward, to a sequence that exists. NX-OS does not document
 	// where continue goes, so it is not modelled there.
 	for (const map of routeMaps.values()) {
 		for (const s of map.sequences) {
 			if (!s.continue) continue;
 			if (platform === 'nxos') s.problems.push('Cisco does not document how NX-OS evaluates "continue", so it is not modelled.');
+			else if (s.action === 'deny') s.problems.push('Cisco does not document what "continue" does in a deny sequence.');
 			else if (s.continue.target === undefined && s === map.sequences.at(-1)) s.problems.push('"continue" in the last sequence has nowhere to go; what IOS-XE does then is not documented.');
 			else if (s.continue.target !== undefined && s.continue.target <= s.seq) s.problems.push(`"continue ${s.continue.target}" points back; IOS-XE only continues to a higher sequence.`);
 			else if (s.continue.target !== undefined && !map.sequences.some((t) => t.seq === s.continue!.target)) {
@@ -396,5 +506,5 @@ export function parsePolicy(text: string, platformChoice: PlatformChoice = 'auto
 			}
 		}
 	}
-	return { platform, routeMaps, prefixLists, asPathLists, communityLists };
+	return { platform, routeMaps, prefixLists, asPathLists, communityLists, unread };
 }

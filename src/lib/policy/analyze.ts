@@ -187,7 +187,7 @@ function upper(s: Sequence, family: Family, lists: Lists): Box[] {
 // (a lower bound), or null when E cannot be shown to match any of them.
 function lower(e: Sequence, s: Sequence, family: Family, lists: Lists): Box[] | null {
 	const mine = groupsOf(e);
-	if (mine.unknown.length) return null;
+	if (mine.unknown.length || e.unread.length) return null;
 	const theirs = groupsOf(s).groups;
 	let boxes = [base(family)];
 	for (const g of mine.groups.values()) {
@@ -255,6 +255,8 @@ function judge(sequences: Sequence[], i: number, lists: Lists): Verdict {
 function analyzeMap(map: RouteMap, lists: Lists): SequenceFinding[] {
 	const jump = map.sequences.findIndex((s) => s.continue);
 	const verdict = (i: number): Verdict => {
+		if (map.unread.length) return { status: 'not analyzed', by: [], reason: `Line ${map.unread[0].line} of the paste is not read, so a sequence may be missing.` };
+		if (map.sequences[i].unread.length) return { status: 'not analyzed', by: [], reason: 'It has a line that is not read.' };
 		if (jump >= 0 && i > jump)
 			return { status: 'not analyzed', by: [], reason: `Sequence ${map.sequences[jump].seq} has continue, so a route can arrive here having skipped earlier sequences.` };
 		try {
@@ -272,7 +274,9 @@ function analyzeMap(map: RouteMap, lists: Lists): SequenceFinding[] {
 function mapNotes(policy: Policy, map: RouteMap): PolicyNote[] {
 	const notes: PolicyNote[] = [];
 	const at = (s: Sequence, line: number, level: PolicyNote['level'], message: string) => notes.push({ level, line, map: map.name, seq: s.seq, message });
+	for (const u of map.unread) notes.push({ level: 'warning', line: u.line, map: map.name, message: u.reason });
 	for (const s of map.sequences) {
+		for (const u of s.unread) at(s, u.line, 'warning', u.reason);
 		for (const m of s.matches) {
 			const missing = m.names.filter((n) =>
 				m.kind === 'prefix' || m.kind === 'next-hop'
@@ -318,10 +322,18 @@ function takenLines<Entry extends { line: number; text: string; action: 'permit'
 
 // A standard community-list line never matches when an earlier line needs only communities it
 // also needs: every route it would match is taken by that line first. That is exact: a route
-// carrying exactly this line's communities matches an earlier line only in that case.
+// carrying exactly this line's communities matches an earlier line only in that case. It does not
+// hold for a list used with exact-match, nor for one that says what to delete.
 function communityLines(policy: Policy): ListLineFinding[] {
+	const other = new Set<string>();
+	for (const map of policy.routeMaps.values()) {
+		for (const s of map.sequences) {
+			for (const m of s.matches) if (m.kind === 'community' && m.exact) for (const n of m.names) other.add(n);
+			for (const set of s.sets) if (set.kind === 'comm-list-delete') other.add(set.name);
+		}
+	}
 	return [...policy.communityLists.values()]
-		.filter((list) => list.type === 'standard')
+		.filter((list) => list.type === 'standard' && !other.has(list.name))
 		.flatMap((list) => takenLines('community', list, (e) => !e.problem, (earlier, e) => earlier.communities.every((c) => e.communities.includes(c))));
 }
 
@@ -373,8 +385,9 @@ function unusedLists(policy: Policy, text: string): UnusedList[] {
 	}
 	for (const raw of text.split(/\r?\n/)) {
 		const line = raw.trim();
-		if (/^(ip|ipv6) (prefix-list|as-path|community-list)\b/i.test(line) || /^(match|set)\b/i.test(line)) continue;
+		if (/^(ip|ipv6) (prefix-list|as-path|community-list)\b/i.test(line) ) continue;
 		for (const m of line.matchAll(/\bprefix-list\s+(\S+)/gi)) for (const f of [4, 6]) used.prefix.add(prefixListKey(f as Family, m[1]));
+		for (const m of line.matchAll(/\b(?:distribute-list|filter-list) prefix\s+(\S+)/gi)) for (const f of [4, 6]) used.prefix.add(prefixListKey(f as Family, m[1]));
 		for (const m of line.matchAll(/\bfilter-list\s+(\S+)/gi)) used.asPath.add(m[1]);
 	}
 	const out: UnusedList[] = [];
@@ -389,7 +402,7 @@ export function analyzePolicy(policy: Policy, text: string): PolicyAnalysis {
 	const maps = [...policy.routeMaps.values()];
 	return {
 		sequences: maps.flatMap((m) => analyzeMap(m, lists)),
-		notes: maps.flatMap((m) => mapNotes(policy, m)),
+		notes: [...policy.unread.map((u): PolicyNote => ({ level: 'warning', line: u.line, message: u.reason })), ...maps.flatMap((m) => mapNotes(policy, m))],
 		listLines: [...prefixLines(policy), ...asPathLines(policy), ...communityLines(policy)].sort((a, b) => a.line - b.line),
 		unused: unusedLists(policy, text),
 	};

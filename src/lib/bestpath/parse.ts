@@ -42,6 +42,8 @@ export interface ParsedOutput {
 	listedBest: number | null;
 	// "Paths: (N available, no best path)": the router chose none.
 	noBest: boolean;
+	// Paths the output has that were not read: any of them could be the best one.
+	unreadPaths: number;
 	paths: ParsedPath[];
 	// Lines inside a path that were not read, and other things the reader should know.
 	notes: string[];
@@ -89,6 +91,8 @@ const IGNORED = [
 	/^VPN AF advertise information:/,
 	/^path \S+ RPKI State/,
 	/^Flags?:/,
+	/^Dampinfo:/,
+	/^EVPN ESI:/,
 	/^Multipath:/,
 	/^Additional-path/,
 	/^BGP routing table information for VRF/,
@@ -119,7 +123,7 @@ interface Block {
 export function parseBgpOutput(text: string, platform: Platform | 'auto' = 'auto'): ParsedOutput {
 	const lines = text.replace(/\r\n?/g, '\n').split('\n').map((t, i) => ({ n: i + 1, text: t.trim() }));
 	const found = platform === 'auto' ? detectOutputPlatform(text) : platform;
-	const out: ParsedOutput = { platform: found ?? 'ios', prefix: null, available: null, listedBest: null, noBest: false, paths: [], notes: [], problems: [] };
+	const out: ParsedOutput = { platform: found ?? 'ios', prefix: null, available: null, listedBest: null, noBest: false, unreadPaths: 0, paths: [], notes: [], problems: [] };
 	if (/^\s*Network\s+Next Hop\s+Metric/m.test(text)) {
 		out.problems.push('This is the table of all prefixes. Paste the detail for one prefix: "show ip bgp <prefix>" or "show bgp ipv4 unicast <prefix>".');
 		return out;
@@ -142,31 +146,55 @@ export function parseBgpOutput(text: string, platform: Platform | 'auto' = 'auto
 		out.noBest = !!header[3];
 	}
 	const blocks = found === 'nxos' ? nxosBlocks(lines) : iosBlocks(lines, out);
+	const rpki = new Map<string, string>();
 	blocks.forEach((b, i) => {
+		for (const l of b.lines) {
+			const state = l.text.match(/^path \S+ RPKI State (.+)$/)?.[1];
+			if (state) rpki.set(String(i + 1), state);
+		}
 		const p = found === 'nxos' ? readNxos(b, String(i + 1), out.notes) : readIos(b, String(i + 1), out.notes);
 		if (p) out.paths.push(p);
 	});
+	out.unreadPaths = Math.max(blocks.length, out.available ?? 0) - out.paths.length;
+	if (out.platform === 'ios') compareRpki(out.paths, rpki);
 	if (out.paths.length === 0) out.problems.push('No paths were found in the output.');
 	else if (out.available !== null && out.available !== out.paths.length) {
 		out.notes.push(`The output says ${out.available} paths are available, and ${out.paths.length} were read.`);
 	}
 	if (out.listedBest !== null) {
-		out.paths.forEach((p, i) => {
-			if (i + 1 === out.listedBest && !p.path.routerBest) p.path.routerBest = true;
+		out.paths.forEach((p) => {
+			if (p.path.id === String(out.listedBest) && !p.path.routerBest) p.path.routerBest = true;
 		});
 	}
 	return out;
 }
 
+// IOS-XE compares paths by the steps only when their RPKI states are the same ("BGP: Origin AS
+// Validation"): valid comes before not found, whatever the weight, and by default an invalid path
+// is never the best. "bgp bestpath prefix-validate" changes that and does not show here, so such
+// paths are not modelled.
+function compareRpki(paths: ParsedPath[], states: Map<string, string>) {
+	const used = paths.filter((p) => !p.path.invalid);
+	const stateOf = (p: ParsedPath) => states.get(p.path.id) ?? 'not found';
+	if (new Set(used.map(stateOf)).size <= 1 && !used.some((p) => stateOf(p) === 'invalid')) return;
+	for (const p of used) (p.path.unmodelled ??= []).push(`the RPKI state "${stateOf(p)}"`);
+}
+
+// AS numbers as "1.10" (bgp asnotation dot) are read as one number: 65546.
+const readAsPath = (text: string) =>
+	normalizeAsPath(text.replace(/(?<![\d.])(\d{1,5})\.(\d{1,5})(?![\d.])/g, (all, hi, lo) => (Number(hi) <= 65535 && Number(lo) <= 65535 ? String(Number(hi) * 65536 + Number(lo)) : all)));
+
 // --- IOS-XE
 
 // A path starts on the line before its next hop line: the AS path.
-function iosBlocks(lines: { n: number; text: string }[], out: ParsedOutput): Block[] {
+function iosBlocks(all: { n: number; text: string }[], out: ParsedOutput): Block[] {
+	// A paste can come with an empty line after every line.
+	const lines = all.filter((l) => l.text);
 	const starts: number[] = [];
 	lines.forEach((l, i) => {
 		if (isHopLine(l.text) && i > 0) starts.push(i - 1);
 	});
-	return starts.map((s, k) => ({ start: lines[s].n, lines: lines.slice(s, k + 1 < starts.length ? starts[k + 1] : lines.length).filter((l) => l.text) }))
+	return starts.map((s, k) => ({ start: lines[s].n, lines: lines.slice(s, k + 1 < starts.length ? starts[k + 1] : lines.length) }))
 		.filter((b) => {
 			if (b.lines.length < 2) {
 				out.notes.push(`Line ${b.start}: a path without its next hop line was left out.`);
@@ -178,8 +206,9 @@ function iosBlocks(lines: { n: number; text: string }[], out: ParsedOutput): Blo
 
 function readIos(b: Block, id: string, notes: string[]): ParsedPath | null {
 	const [asLine, hopLine, ...rest] = b.lines;
-	const [asText, ...flags] = asLine.text.split(/,\s+/);
-	const asPath = /^Local$/i.test(asText) ? '' : normalizeAsPath(asText);
+	// "64500 64510, (suppressed due to dampening)"; the mark may also follow without a comma.
+	const [asText, ...flags] = asLine.text.replace(/,?\s+(?=\((history|suppressed|received)\b)/i, ', ').split(/,\s+/);
+	const asPath = /^Local$/i.test(asText) ? '' : readAsPath(asText);
 	if (asPath === null) {
 		notes.push(`Line ${asLine.n}: "${asLine.text}" was expected to be an AS path; this path was left out.`);
 		return null;
@@ -187,6 +216,9 @@ function readIos(b: Block, id: string, notes: string[]): ParsedPath | null {
 	const flagText = flags.join(', ');
 	const path = basePath(id, asPath);
 	if (/received-only/i.test(flagText)) path.invalid = 'received only (kept by soft reconfiguration, not used)';
+	if (/suppressed due to dampening/i.test(flagText)) path.invalid = 'suppressed due to dampening';
+	if (/history entry/i.test(flagText)) path.invalid = 'a history entry, withdrawn and kept only for dampening';
+	for (const flag of flags) if (!AS_LINE_FLAGS.test(flag)) notes.push(`Line ${asLine.n}: "${flag}" was not read.`);
 	if (!readHop(hopLine.text, path, 'ios')) {
 		notes.push(`Line ${hopLine.n}: the next hop line "${hopLine.text}" could not be read; this path was left out.`);
 		return null;
@@ -207,7 +239,8 @@ function readIos(b: Block, id: string, notes: string[]): ParsedPath | null {
 		else if (t === 'sourced') sourced = true;
 		else if (t === 'aggregated') aggregated = true;
 		else if (t === 'best') path.routerBest = true;
-		else if (t === 'multipath') multipath = true;
+		else if (/^multipath(\(\w+\))?$/.test(t)) multipath = true;
+		else if (t === 'not synchronized') path.invalid ??= 'not synchronized';
 		else return IOS_FLAGS.has(t);
 		return true;
 	};
@@ -234,6 +267,9 @@ function readIos(b: Block, id: string, notes: string[]): ParsedPath | null {
 	if (!valid) path.invalid ??= 'the router marks it as not valid';
 	return { path, multipath, line: b.start };
 }
+
+// Marks after the AS path that are known.
+const AS_LINE_FLAGS = /^\((received|suppressed due to dampening|history entry|aggregated by|stale|long-lived stale)\b|^imported (safety )?path from /i;
 
 // Marks on the IOS-XE Origin line that do not change the comparison.
 const IOS_FLAGS = new Set([
@@ -286,10 +322,11 @@ function readNxos(b: Block, id: string, notes: string[]): ParsedPath | null {
 	const status = head[2];
 	if (/path is invalid/.test(status)) path.invalid = 'the router marks it as not valid';
 	else if (!/path is valid/.test(status)) notes.push(`Line ${typeLine.n}: whether the path is valid was not read.`);
+	if (/dampen|suppressed|history/i.test(status)) path.invalid ??= 'suppressed or kept only as history';
 	if (/received only/.test(status)) path.invalid = 'received only (kept by soft reconfiguration, not used)';
 	if (/is best path/.test(status)) path.routerBest = true;
 	const multipath = /is multi-path/.test(status);
-	const reason = status.match(/not best reason:\s*(.*?)\s*(?:,\s*(?:not )?in rib\b.*|\s+AS-Path:.*)?$/)?.[1];
+	const reason = status.match(/not best reason:\s*(.*?)\s*(?:,.*|\s+AS-Path:.*)?$/)?.[1];
 	// In the guide's samples the AS path can follow on the same line.
 	let asRead = false;
 	let hopRead = false;
@@ -297,7 +334,7 @@ function readNxos(b: Block, id: string, notes: string[]): ParsedPath | null {
 	const readAs = (text: string, n: number) => {
 		const m = text.match(/AS-Path:\s*(.*?)\s*,\s*path\b/);
 		if (!m) return false;
-		const as = /^NONE$/i.test(m[1]) ? '' : normalizeAsPath(m[1]);
+		const as = /^NONE$/i.test(m[1]) ? '' : readAsPath(m[1]);
 		if (as === null) notes.push(`Line ${n}: the AS path "${m[1]}" could not be read.`);
 		else path.asPath = as;
 		asRead = as !== null;
@@ -363,13 +400,19 @@ function readHop(text: string, path: BgpPath, platform: Platform): boolean {
 	for (const [, inner] of m[2].matchAll(/\(([^)]*)\)/g)) {
 		const metricMatch = inner.match(/^metric (\d+)$/);
 		if (metricMatch) metric = Number(metricMatch[1]);
-		else if (/^inaccessible$/i.test(inner)) path.invalid = 'next hop inaccessible';
+		else if (/^inaccessible\b/i.test(inner)) {
+			path.invalid = 'next hop inaccessible';
+			metric ??= 0;
+		}
+		// The table the next hop is in: "(via default)", "(via vrf RED)".
+		else if (/^via /i.test(inner)) continue;
 		else if (!ADDRESS(inner)) return false;
 	}
 	// IOS-XE leaves the metric out for a connected next hop; NX-OS always shows it.
 	if (metric === null && platform === 'nxos') return false;
 	path.igpMetric = metric ?? 0;
-	const peer = ADDRESS(m[3]);
+	// IOS-XE puts a star before a neighbor it learned from a listen range.
+	const peer = ADDRESS(m[3].replace(/^\*/, ''));
 	const rid = ADDRESS(m[4]);
 	if (!peer || !rid || rid.family !== 4) return false;
 	path.peer = peer.value === 0n ? null : peer;
@@ -432,6 +475,7 @@ const IOS_RULES: Rule[] = [
 	[/^maximum-paths (\d+)$/, (m) => ({ maximumPaths: Number(m[1]) })],
 	[/^maximum-paths ibgp (\d+)$/, (m) => ({ maximumPathsIbgp: Number(m[1]) })],
 	[/^maximum-paths eibgp \d+/, () => '"maximum-paths eibgp" is not modelled.'],
+	[/^bgp bestpath prefix-validate \S+/, (m) => `"${m[0]}" was noted; paths with different RPKI states are not modelled.`],
 	[/^bgp bestpath aigp ignore$/, () => '"bgp bestpath aigp ignore" was noted; AIGP is not modelled.'],
 	[/^bgp bestpath cost-community ignore$/, () => '"bgp bestpath cost-community ignore" was noted; the cost community is not modelled.'],
 	[/^bgp bestpath (igp-metric ignore|as-path multipath-relax)$/, (m) => `"bgp bestpath ${m[1]}" is not in Cisco’s IOS-XE best-path document, so it is not modelled.`],
@@ -445,6 +489,8 @@ const NXOS_RULES: Rule[] = [
 	[/^bestpath compare-routerid$/, () => ({ compareRouterId: true })],
 	[/^bestpath as-path multipath-relax$/, () => ({ multipathRelax: true })],
 	[/^bestpath igp-metric ignore$/, () => ({ igpMetricIgnore: true })],
+	[/^maximum-paths (mixed|eibgp|local) \d+/, (m) => `"maximum-paths ${m[1]}" is not modelled.`],
+	[/^bestpath origin-as \S+/, (m) => `"${m[0]}" is not modelled.`],
 	[/^bestpath cost-community ignore$/, () => '"bestpath cost-community ignore" was noted; the cost community is not modelled.'],
 	[/^maximum-paths (\d+)$/, (m) => ({ maximumPaths: Number(m[1]) })],
 	[/^maximum-paths ibgp (\d+)$/, (m) => ({ maximumPathsIbgp: Number(m[1]) })],

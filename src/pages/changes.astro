@@ -14,6 +14,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'I searched the two BGP tools for wrong answers. The <a href="/tools/route-policy/">route policy simulator</a> dropped the rest of a sequence after a <code>!</code> comment, skipped route-map lines it could not read without saying so, ran numbered AS-path and community lists in the order of the paste, ignored <code>no</code> lines, and applied <code>set community</code> before <code>set comm-list delete</code> when it was written first; Cisco does the delete first. The <a href="/tools/bgp-best-path/">best-path explainer</a> could choose a dampened path, ignored RPKI states, left out paths with <code>(via default)</code> or a VRF after the next hop, and moved the router’s best mark to another path when one was left out. For IOS-XE multipath it asked only for the same neighboring AS; Cisco asks for the same AS path. If one of these fits your configuration or output, run it again.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'I searched the <a href="/tools/link-check/">link config checker</a> for wrong answers on its first day. If you used it before this entry, run the comparison again. It could say that two ends fit when they do not: with a paste that had lost its indentation, <code>interface range</code>, a native VLAN the trunk does not allow, one link-local address at both ends, two different OSPF keys next to an old simple password, a BGP neighbor with <code>shutdown message</code> or in the wrong VRF, and Nexus neighbors without an address family. It took a Nexus port with no <code>no shutdown</code> line for up, and showed defaults for an OSPF process, template or port-channel that was not in the paste; it now says it cannot tell. It also reported mismatches that are not: <code>cl74</code> against <code>fc-fec</code>, one member of a port-channel shut down, and AS numbers from <code>alternate-as</code> or a template inside a template.',
 			},
 			{
