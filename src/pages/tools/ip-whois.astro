@@ -8,7 +8,7 @@ import Tool from '../../layouts/Tool.astro';
 >
 	<p class="lead">
 		Enter an address or prefix to see who announces it, its origin AS and RPKI status, who it is
-		registered to, and its service and region if AWS or Azure lists it. Enter an AS number to see its holder and registration, what it announces, who
+		registered to, and its service and region if AWS or Azure (public, US Government or China) lists it. Enter an AS number to see its holder and registration, what it announces, who
 		its neighbors are, ranked by the routes seen through each, and how its routes spread.
 	</p>
 
@@ -33,7 +33,9 @@ import Tool from '../../layouts/Tool.astro';
 	</p>
 	<p class="source">
 		The cloud service and region come from the lists <a href="https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html">AWS</a> and
-		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=56519">Azure</a> publish, copied to this site
+		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=56519">Azure</a> publish, with
+		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=57063">Azure Government</a> and
+		<a href="https://www.microsoft.com/en-us/download/details.aspx?id=57062">Azure China</a> from lists of their own, copied to this site
 		every day and compared in your browser. The lists leave out addresses that customers bring
 		to AWS themselves, so an address without a cloud row can still be in a cloud. EC2 can be any
 		customer’s server.

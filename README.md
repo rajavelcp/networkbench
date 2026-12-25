@@ -159,7 +159,7 @@ Needs Node.js 22.23.4 or later.
 | `npm run test:live`     | Check that the outside services still answer                    |
 | `npm run icons`         | Render the icons from `public/favicon.svg`                      |
 | `npm run update:oui`    | Refresh the MAC vendor list in `public/data/oui.txt`            |
-| `npm run update:clouds` | Refresh the AWS and Azure lists in `public/data/`               |
+| `npm run update:clouds` | Refresh the cloud lists in `public/data/`                       |
 
 GitHub Actions type-checks, tests and builds every push. Scheduled workflows check the outside
 services every week, refresh the cloud lists every day and the MAC vendor list every month. Pushes

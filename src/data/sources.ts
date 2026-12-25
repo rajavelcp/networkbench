@@ -208,7 +208,7 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 	'/tools/myip/': [],
 	'/tools/ip-whois/': [
 		{ name: 'AWS: IP address range JSON syntax', href: 'https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-syntax.html', use: 'services, regions and zones' },
-		{ name: 'Azure: service tags', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview', use: 'service tags and their regions' },
+		{ name: 'Azure: service tags', href: 'https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview', use: 'service tags, their regions and the file for each Azure cloud' },
 	],
 	'/tools/mac/': [
 		{ name: 'Wireshark’s copy of the IEEE registries', href: 'https://www.wireshark.org/download/automated/data/manuf' },
