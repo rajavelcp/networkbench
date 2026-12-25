@@ -111,6 +111,16 @@ describe('IPsec ESP', () => {
 		expect(run({ ipsec: 'transport' }).notes.map(([kind]) => kind)).toContain('warn');
 	});
 
+	it('counts one IP header for transport mode without a tunnel, the packet’s own', () => {
+		// ESP adds 8 + 8 IV + 2 trailer + 16 ICV = 34 to a packet that keeps its IP header.
+		const r = run({ ipsec: 'transport' });
+		expect([r.inner, r.overhead, r.mss]).toEqual([1466, 34, 1426]);
+		expect(underlay({ ipsec: 'transport', want: 1466 })).toBe(1500);
+		// Its IP version is the outer one, whatever is chosen for an inner packet.
+		const v6 = run({ ipsec: 'transport', outer: 6 });
+		expect([v6.inner, v6.version, v6.mss]).toEqual([1466, 6, 1406]);
+	});
+
 	it('finds the underlay MTU, padding included', () => {
 		// 1400 + 2 = 1402, padded to 1408; plus 20 + 8 + 16 IV + 16 ICV.
 		expect(underlay({ want: 1400, ipsec: 'tunnel', cipher: 'cbc-sha256' })).toBe(1468);

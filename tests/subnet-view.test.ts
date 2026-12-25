@@ -188,3 +188,8 @@ describe('with a cloud’s rules', () => {
 		expect(splitChoices(tree('10.20.0.0/26'), 'aws').slice(0, 3).map((c) => c.label)).toEqual(['/27 (2 subnets of 27 hosts)', '/28 (4 subnets of 11 hosts)', '/29 (8 subnets, too small for AWS)']);
 	});
 });
+
+it('says when a block holds other types than its address', () => {
+	expect(fact(facts('10.0.0.0/8'), 'Type')?.value).toBe('Private (RFC 1918)');
+	expect(fact(facts('10.0.0.0/7'), 'Type')?.value).toBe('Private (RFC 1918), with other types in the block');
+});
