@@ -89,12 +89,33 @@ function classfulNetwork(text: string): string {
 function qosType(text: string, parent: string): string {
 	if (/^class-map (?!type )/i.test(text)) text = text.replace(/^class-map /i, 'class-map type qos ');
 	if (/^policy-map (?!type )/i.test(text)) return text.replace(/^policy-map /i, 'policy-map type qos ');
-	if (/^service-policy (input|output) /i.test(text)) return text.replace(/^service-policy /i, 'service-policy type qos ');
+	// The control plane shows its policy without a type.
+	if (/^service-policy (input|output) /i.test(text) && !/^control-plane/i.test(parent)) return text.replace(/^service-policy /i, 'service-policy type qos ');
 	if (/^policy-map (type qos )?(?!type )\S+$/i.test(parent)) {
 		if (/^class type qos class-default$/i.test(text)) return 'class class-default';
 		if (/^class (?!type |class-default$)/i.test(text)) return text.replace(/^class /i, 'class type qos ');
 	}
 	return text.replace(/^(class-map type qos) (?!match-)(\S+)$/i, '$1 match-all $2');
+}
+
+// Lines that mean the same in a routing process, by the section they are in.
+function processLine(text: string, platform: Platform, path: string[]): string {
+	const top = path[0] ?? '';
+	if (platform === 'nxos') {
+		// NX-OS leaves out the VRF of the keepalive when it is "management" (Ansible's nxos_vpc).
+		if (/^vpc domain /i.test(top)) return text.replace(/^(peer-keepalive .*?) vrf management\b/i, '$1');
+		// "hsrp 10" is a group for IPv4.
+		return /^interface /i.test(top) ? text.replace(/^((?:no )?hsrp \d+) ipv4$/i, '$1') : text;
+	}
+	// The OSPFv3 process shows "unicast" where BGP leaves it out.
+	if (/^router ospfv3 /i.test(top) && path.length === 1) return text.replace(/^(address-family ipv[46])(?! unicast| multicast)\b/i, '$1 unicast');
+	// The wildcard of a whole class A, B or C network says no more than the network.
+	if (/^router eigrp /i.test(top)) {
+		return text.replace(/^((?:no )?network (\d+)\.\S+) (0\.\S+)$/i, (all, short, first, wildcard) => (wildcard === (Number(first) < 128 ? '0.255.255.255' : Number(first) < 192 ? '0.0.255.255' : '0.0.0.255') ? short : all));
+	}
+	// A standby line without a group is about group 0.
+	if (/^interface /i.test(top)) return text.replace(/^((?:no )?standby) (?=(?:ip|ipv6|priority|timers|name|authentication|preempt|track|mac-address|follow)\b)/i, '$1 0 ');
+	return text;
 }
 
 function spelling(text: string, platform: Platform): string {
@@ -114,17 +135,63 @@ function spelling(text: string, platform: Platform): string {
 
 // An interface named inside a line, in full, so "Lo0" and "Loopback0" are the same.
 export const fullNames = (text: string) =>
-	text.replace(/\b(passive-interface|update-source|source-interface|source) ([a-z][a-z-]*) ?(\d[\d/.]*)(?=\s|$)/gi, (_, word, name, number) => `${word} ${interfaceName(`${name}${number}`)}`);
+	text.replace(/\b(passive-interface|af-interface|update-source|source-interface|source) ([a-z][a-z-]*) ?(\d[\d/.]*)(?=\s|$)/gi, (_, word, name, number) => `${word} ${interfaceName(`${name}${number}`)}`);
 
-function tidy(nodes: ConfigLine[], platform: Platform, inBgp = false, parent = ''): ConfigLine[] {
+// --- Entries of ACLs and object groups
+
+const PORTS: Record<string, number> = {
+	...{ echo: 7, discard: 9, daytime: 13, chargen: 19, 'ftp-data': 20, ftp: 21, ssh: 22, telnet: 23, smtp: 25, time: 37, nameserver: 42, whois: 43, tacacs: 49, domain: 53 },
+	...{ bootps: 67, bootpc: 68, tftp: 69, gopher: 70, finger: 79, www: 80, hostname: 101, pop2: 109, pop3: 110, sunrpc: 111, ident: 113, nntp: 119, ntp: 123 },
+	...{ 'netbios-ns': 137, 'netbios-dgm': 138, 'netbios-ss': 139, snmp: 161, snmptrap: 162, xdmcp: 177, bgp: 179, irc: 194, dnsix: 195, 'mobile-ip': 434, 'pim-auto-rp': 496 },
+	...{ isakmp: 500, biff: 512, exec: 512, login: 513, who: 513, cmd: 514, syslog: 514, lpd: 515, talk: 517, rip: 520, uucp: 540, klogin: 543, kshell: 544, 'non500-isakmp': 4500 },
+};
+const PROTOCOLS: Record<string, number> = { icmp: 1, igmp: 2, tcp: 6, udp: 17, gre: 47, esp: 50, ahp: 51, eigrp: 88, ospf: 89, nos: 94, pim: 103, pcp: 108 };
+const dscp = (name: string) => {
+	const n = name.toLowerCase();
+	return n === 'ef' ? '46' : n === 'default' ? '0' : /^cs[0-7]$/.test(n) ? String(Number(n[2]) * 8) : /^af[1-4][1-3]$/.test(n) ? String(Number(n[2]) * 8 + Number(n[3]) * 2) : name;
+};
+
+// One form for the ways to write an entry: "host 10.0.0.1" and "10.0.0.1/32", a wildcard and a length, a
+// port or protocol by name and by number. Only to compare: what is sent is what was written.
+export function sameEntry(text: string): string {
+	if (/^(?:no )?(?:match|set) (?:ip )?dscp /i.test(text)) return text.replace(/\S+/g, dscp);
+	const m = /^((?:access-list \S+ |\d+ |sequence \d+ )?(?:permit|deny) )(.*)$/i.exec(text);
+	const member = !m && /^(\d+ )?(host |\d+\.\d+\.\d+\.\d+[/ ]|eq |gt |lt |neq |range )/i.test(text);
+	if (!m && !member) return text;
+	const port = (name: string) => String(PORTS[name.toLowerCase()] ?? name);
+	const body = (m ? m[2] : text)
+		.replace(/(^| )host (\d+\.\d+\.\d+\.\d+)(?= |$)/gi, '$1$2/32')
+		.replace(/(\d+\.\d+\.\d+\.\d+) (\d+\.\d+\.\d+\.\d+)(?= |$)/g, (all, address, wildcard) => {
+			const length = maskLength(wildcard.split('.').map((p: string) => 255 - Number(p)).join('.'));
+			return length === null ? all : `${address}/${length}`;
+		})
+		.replace(/(^| )\d+\.\d+\.\d+\.\d+\/0(?= |$)/g, '$1any')
+		.replace(/\b(eq|gt|lt|neq) (\S+)/gi, (_, word, name) => `${word} ${port(name)}`)
+		.replace(/\brange (\S+) (\S+)/gi, (_, from, to) => `range ${port(from)} ${port(to)}`)
+		.replace(/\bdscp (\S+)/gi, (_, name) => `dscp ${dscp(name)}`);
+	// A standard list shows one host as its address alone.
+	if (m && /^\d+\.\d+\.\d+\.\d+(?= log$|$)/.test(body)) return m[1] + body.replace(/^\S+/, '$&/32');
+	return m ? m[1] + body.replace(/^[a-z]+/i, (name) => String(PROTOCOLS[name.toLowerCase()] ?? name)) : body;
+}
+
+// The entries of an NX-OS object group have numbers in the running configuration, and may have none in
+// an intended one. Their order has no meaning, so they are compared, added and removed without.
+function plainGroups(nodes: ConfigLine[], other: ConfigLine[]): ConfigLine[] {
+	return nodes.map((n) => {
+		if (!/^object-group (ip|ipv6) /i.test(n.text) || !other.some((o) => o.text === n.text)) return n;
+		return { ...n, children: n.children.map((c) => make(c.text.replace(/^\d+ (?=\S)/, ''), c)) };
+	});
+}
+
+function tidy(nodes: ConfigLine[], platform: Platform, inBgp = false, path: string[] = []): ConfigLine[] {
 	return nodes
 		.filter((n) => !EXIT.test(n.text))
 		.flatMap((n) => {
-			let text = spelling(n.text, platform);
-			if (platform === 'nxos') text = qosType(text, parent);
+			let text = processLine(spelling(n.text, platform), platform, path);
+			if (platform === 'nxos') text = qosType(text, path.at(-1) ?? '');
 			else if (inBgp) text = classfulNetwork(text).replace(/^((?:no )?neighbor \S+ send-community) standard$/i, '$1');
 			const bgp = inBgp || text.startsWith('router bgp ');
-			const children = tidy(n.children, platform, bgp, text);
+			const children = tidy(n.children, platform, bgp, [...path, text]);
 			if (text.startsWith('interface ')) {
 				const names = namesOf(n);
 				if (n.lower[1] === 'range' || names.length > 1) return names.map((name) => make(`interface ${name}`, n, children));
@@ -251,7 +318,7 @@ export function readBoth(running: ConfigLine[], intended: ConfigLine[], platform
 	const certificates = (nodes: ConfigLine[]) => nodes.filter(isPublicKeyChain).map(flat).sort().join('\n');
 	if (certificates(a) !== certificates(b)) warnings.push('The certificates under "crypto pki certificate chain" differ. The commands leave them alone: enroll or import a certificate instead.');
 	const [x, y] = [a, b].map((nodes) => nodes.filter((n) => !isPublicKeyChain(n)));
-	if (platform === 'nxos') return { run: x, want: y, warnings };
+	if (platform === 'nxos') return { run: plainGroups(x, y), want: plainGroups(y, x), warnings };
 	const [v, z] = ipv4Families(x, y, warnings);
 	const [p, q] = [numberedAcls(v, z), numberedAcls(z, v)];
 	return { run: cutVty(p, q), want: cutVty(q, p), warnings };

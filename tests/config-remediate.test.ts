@@ -103,7 +103,7 @@ describe('sections', () => {
 		const af = ' address-family ipv4\n  neighbor 192.0.2.1 activate';
 		const r = remediate(`router bgp 65000\n neighbor G peer-group\n${own}\n neighbor 192.0.2.1 peer-group G\n${af}`, `router bgp 65000\n neighbor G peer-group\n${own}\n${af}`, 'ios');
 		expect(r.text).toBe(`router bgp 65000\n no neighbor 192.0.2.1 peer-group G\n${own}\n${af}`);
-		expect(r.warnings).toEqual(['In router bgp 65000, "no neighbor 192.0.2.1 peer-group G" removes all the configuration of neighbor 192.0.2.1; the commands set it again after. Its BGP session goes down in between.']);
+		expect(r.warnings).toEqual(['In router bgp 65000, "no neighbor 192.0.2.1 peer-group G" removes all the configuration of neighbor 192.0.2.1; the commands set it again after. Its BGP session goes down in between.', expect.stringMatching(/^Less tested here: BGP peer groups\./)]);
 	});
 
 	// Cisco's BGP command reference, "neighbor activate": the "no" form removes the neighbor's other lines too,
@@ -136,8 +136,7 @@ describe('sections', () => {
 		expect(remediate(`router bgp 64496\n${vrf}`, `router bgp 64496\n${added}\n${vrf}`, 'ios').warnings).toEqual([]);
 		const r = remediate(`router bgp 64496\n neighbor G peer-group\n neighbor 10.0.0.1 peer-group G`, `router bgp 64496\n neighbor G peer-group\n${added}`, 'ios');
 		expect(r.text).toContain('  no neighbor 10.0.0.1 activate');
-		expect(r.warnings).toHaveLength(1);
-		expect(r.warnings[0]).toContain('the commands set it again after');
+		expect(r.warnings).toEqual([expect.stringContaining('the commands set it again after'), expect.stringContaining('Less tested here')]);
 		// Activating is never marked.
 		expect(remediate(`router bgp 64496\n${added}`, `router bgp 64496\n${added.replace('no neighbor', 'neighbor')}`, 'ios').warnings).toEqual([]);
 	});

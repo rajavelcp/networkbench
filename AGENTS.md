@@ -1258,6 +1258,25 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
     an address family. The order used is right either way.
   - Order: a neighbor or port comes up last; templates before neighbors; sections that go before lines that are set;
     a logical interface goes after what uses it.
+- The third bug search of 2026-12-25 (`tests/remediate-services.test.ts`, shared parts in `tests/remediate-device.ts`):
+  HSRP, vPC, OSPFv3, ACLs, QoS, EIGRP, IS-IS and multicast. Nothing was tried on a device.
+  - `src/lib/config/remediate-untested.ts` lists the parts no device model covers. The tool shows one warning that
+    names them when either configuration uses one (Rajavel's ask). Take a part off only when a model covers it.
+  - A rule in `REPLACE` can name its section (`in`), as `priority` means other things in other sections.
+  - `sameEntry` compares ACL entries, object-group members and DSCP values in one form (`host`, wildcards, port
+    names). Only to compare: the commands keep what the person wrote.
+  - `ALWAYS`: `system qos`, `control-plane` and `topology base` cannot be removed, so their lines are.
+  - From Ansible's nxos_vpc: NX-OS refuses `no` for some vPC values, so the default is set (it and the node utils
+    give different defaults for `delay restore`, so that line is marked), refuses every `no peer-keepalive`
+    (warning only), and `no vpc domain` takes the vPC configuration along and finishes some time after.
+  - From the node utils: an HSRP group's address and authentication are reset before a new value. From the NX-OS
+    HSRP guide: the rest of a group is set before its address.
+  - `no ip passive-interface eigrp N` has no known `default` form, so what is sent depends on
+    `passive-interface default` of the intended side (`passiveChange`). Named EIGRP on IOS works the same way.
+  - An IS-IS NET with the same system ID: new before old. With another one: old before new.
+  - Assumed: secondary HSRP addresses may go with the primary, `no ip msdp peer` takes the peer's other lines, an RP
+    address is refused while another RP has its groups, values are set over the old one where a command holds
+    one value. IOS may change `ip router isis` by itself with `passive-interface` (warning).
 - Output repeats the section lines a block sits under, except those just printed; it relies on
   the device returning to the parent mode for a command not valid in the current one, as when a
   configuration is pasted. No "exit" lines: one too many leaves configuration mode. Where the current

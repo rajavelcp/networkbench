@@ -12,6 +12,10 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2026-12-25',
+				html: '<a href="/tools/config-remediation/">Config remediation</a> shows a warning when a configuration uses a part it has been tested on less, such as VRRP, NAT or IPsec, and names the part. The tests behind the rest are on a model written from Cisco’s documents, not on a device.',
+			},
+			{
+				date: '2026-12-25',
 				html: 'New tool: the <a href="/tools/config-sanitizer/">config sanitizer</a>. It removes passwords and keys from a Cisco IOS-XE or NX-OS configuration and replaces its names, addresses and AS numbers the same way on every line, so you can share it. It cannot promise that nothing is left, so read the output before you send it. I have not checked it on a device.',
 			},
 			{
@@ -258,8 +262,8 @@ const corrections: Correction[] = [
 		tool: 'Config remediation',
 		href: '/tools/config-remediation/',
 		date: '2026-12-25',
-		html: 'Some commands were wrong or in an unsafe order, and could remove settings or cut off access. The last fixes are for NX-OS, BGP and OSPF, where routes, BGP neighbors, VNIs and QoS policies could be lost. If you used it, check that device, and make any commands you have not used yet again.',
-		pulls: [23, 26],
+		html: 'Some commands were wrong or in an unsafe order, and could remove settings or cut off access. Routes, BGP neighbors, VNIs, vPC, HSRP addresses and QoS or control plane policies could be lost, and EIGRP or IS-IS interfaces could turn passive. If you used it, check that device, and make any commands you have not used yet again.',
+		pulls: [23, 26, 27],
 	},
 	{
 		tool: 'Config sanitizer',
