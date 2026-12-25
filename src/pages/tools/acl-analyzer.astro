@@ -83,7 +83,9 @@ import Tool from '../../layouts/Tool.astro';
 				protocol and port names, several ports after <code>eq</code>, <code>neq</code>,
 				<code>lt</code>, <code>gt</code>, <code>range</code>, ICMP types and codes,
 				<code>established</code>, <code>log</code>, remarks and sequence numbers, with lines
-				numbered the way the router numbers them. Every ACL ends with the lines the router adds
+				numbered the way the router numbers them. Lines taken out again with <code>no</code> are left
+				out. A list with no lines permits everything, as Cisco’s guides say of an empty list on an
+				interface. Every other ACL ends with the lines the router adds
 				without showing them, including the permits IPv6 ACLs have for
 				neighbor solicitations and advertisements.
 			</p>
@@ -97,8 +99,10 @@ import Tool from '../../layouts/Tool.astro';
 				An NX-OS DSCP mask (<code>dscp 33 30</code>) is not analyzed, as Cisco does not say which
 				bits it leaves out. In the packet test, a DSCP left empty is not known, so a line that
 				matches by DSCP is named as one that may decide first. Reflexive ACLs and options the tool does not know are marked
-				“not analyzed” with the reason, never guessed. The packet test assumes a packet that is not a
-				fragment.
+				“not analyzed” with the reason, never guessed. The packet test and the comparison assume a
+				packet that is not a fragment. Findings take later fragments into account, by the rules in the
+				IOS-XE guide: a permit with ports lets them in by address and protocol, and a deny with ports
+				does not stop them.
 			</p>
 			<h2>Object groups</h2>
 			<p>

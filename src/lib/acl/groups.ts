@@ -38,8 +38,16 @@ export class Groups implements GroupLookup {
 	private resolving = new Set<string>();
 	private networks = new Map<string, { patterns: Pattern[]; notes: Note[] }>();
 
-	add(group: RawGroup) {
+	// A group opened again gets more members, as on the router.
+	open(group: RawGroup): RawGroup {
+		const found = this.raw.get(group.name);
+		if (found && found.kind === group.kind && found.family === group.family && found.style === group.style) return found;
 		this.raw.set(group.name, group);
+		return group;
+	}
+
+	remove(name: string) {
+		this.raw.delete(name);
 	}
 
 	private find(name: string | undefined, kind: GroupKind, used: string): RawGroup {
@@ -189,28 +197,40 @@ function groupHeader(lower: string[], words: string[]): Omit<RawGroup, 'line' | 
 
 const MEMBER_START = /^(host|range|any|group-object|description|tcp|udp|tcp-udp|icmp|ip|ipv6|esp|gre|ahp|eigrp|ospf|pim|pcp|igmp|eq|neq|lt|gt|source|\d+|[\da-f]*[.:][\da-f.:/]*)$/i;
 
+const bareMember = (words: string[]) => (words.length > 1 && isNumber(words[0]) ? words.slice(1) : words).join(' ').toLowerCase();
+
 export function collectGroups(lines: string[]): Groups {
 	const groups = new Groups();
 	let current: RawGroup | null = null;
+	let indent = 0;
 	lines.forEach((raw, n) => {
 		const text = raw.trim();
-		const words = text.split(/\s+/).filter(Boolean);
+		// Blank lines and comments do not leave the group.
+		if (!text || /^[!#]/.test(text)) return;
+		const removes = /^no\s/i.test(text);
+		const words = text.split(/\s+/).slice(removes ? 1 : 0);
 		const lower = words.map((w) => w.toLowerCase());
 		const header = groupHeader(lower, words);
 		if (header) {
-			current = { ...header, line: n + 1, members: [] };
-			groups.add(current);
+			if (removes) groups.remove(header.name);
+			indent = raw.search(/\S/);
+			current = removes ? null : groups.open({ ...header, line: n + 1, members: [] });
 			return;
 		}
 		if (!current) return;
-		// An unindented "ip ..." or "ipv6 ..." with more words is the next command (ip access-list,
+		// A line set in from the header is a member. Beside it, "ip ..." or "ipv6 ..." with more words is the next command (ip access-list,
 		// ip prefix-list...); a service member that is just "ip" stands alone.
-		const nextCommand = !/^\s/.test(raw) && (lower[0] === 'ip' || lower[0] === 'ipv6') && words.length > 1;
-		if (!words.length || text.startsWith('!') || nextCommand || !(/^\s/.test(raw) || MEMBER_START.test(words[0]))) {
+		const inside = raw.search(/\S/) > indent;
+		const nextCommand = !inside && (lower[0] === 'ip' || lower[0] === 'ipv6') && words.length > 1;
+		if (nextCommand || !(inside || MEMBER_START.test(words[0]))) {
 			current = null;
 			return;
 		}
-		current.members.push({ line: n + 1, words });
+		if (lower[0] === 'exit') current = null;
+		else if (removes) {
+			const [seq] = words.length === 1 && isNumber(words[0]) ? words : [undefined];
+			current.members = current.members.filter((m) => (seq ? m.words[0] !== seq : bareMember(m.words) !== bareMember(words)));
+		} else current.members.push({ line: n + 1, words });
 	});
 	return groups;
 }

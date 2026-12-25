@@ -77,6 +77,23 @@ describe('comparing two versions of an access list', () => {
 	});
 });
 
+describe('lines that never reach the list', () => {
+	it('names a new line the router refuses, as it changes nothing', () => {
+		const list = 'ip access-list extended X\n 10 permit ip any any';
+		const result = handle({ kind: 'compare', before: list, after: `${list}\n 10 deny tcp any any eq 23`, platform: 'auto' });
+		if (result.kind !== 'compared') throw new Error(result.kind);
+		expect(result.comparisons[0].changes).toEqual([]);
+		expect(comparisonText(result.comparisons[0])).toMatch(/has no effect\. Sequence number 10 is already used/);
+	});
+
+	it('compares a list without lines as one that permits everything', () => {
+		const result = handle({ kind: 'compare', before: 'ip access-list extended X', after: 'ip access-list extended X\n permit tcp any any', platform: 'auto' });
+		if (result.kind !== 'compared') throw new Error(result.kind);
+		expect(result.comparisons[0].changes.map((c) => c.now)).toEqual(['deny']);
+		expect(comparisonText(result.comparisons[0])).toMatch(/Before, by having no lines/);
+	});
+});
+
 describe('the comparison agrees with brute force', () => {
 	const ADDRESSES = ['any', 'host 10.0.0.1', '10.0.0.0 0.0.0.1', '10.0.0.0 0.0.0.3', '10.0.0.1 0.0.0.2'];
 	const PORTS = ['', 'eq 22', 'eq 22 80', 'range 20 23', 'gt 79', 'neq 22'];

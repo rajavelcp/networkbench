@@ -57,7 +57,7 @@ export function readPrefixListLine(words: string[], line: number, text: string):
 		return { name, family, seq, entry: { ...base, network, length, lo: eq, hi: eq } };
 	}
 	if ((ge ?? 0) > bits || (le ?? 0) > bits) return fail(`ge and le cannot be more than ${bits} for IPv${family}.`);
-	if (ge !== undefined && ge <= length) return fail(`ge ${ge} must be greater than the prefix length /${length}; IOS-XE rejects this line.`);
+	if (ge !== undefined && ge <= length) return fail(`ge ${ge} must be greater than the prefix length /${length}; the router rejects this line.`);
 	if (ge !== undefined && le !== undefined && le < ge) return fail(`le ${le} is less than ge ${ge}, so the line matches nothing; routers reject it.`);
 	if (le !== undefined && le < length) return fail(`le ${le} is shorter than the prefix length /${length}, so the line matches nothing.`);
 	const lo = ge ?? length;

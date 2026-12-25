@@ -742,6 +742,19 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   named as conditional, never decided by assuming DSCP 0. The packet decoder's hand-off carries
   the DSCP from the IP header as `dscp N` at the end of `packet` (2026-12-14; `/privacy/` says
   so); an older link without it still reads, with the DSCP not known.
+- From a search for wrong answers (2026-12-25), each from Cisco's documents and pinned under "awkward
+  but valid configuration" in the tests: a comment or a line the tool does not know never ends a list
+  (the lines after it had been dropped without a word); `no` takes lines out in the order written; a
+  number is 10 (prefix-lists 5) above the last, not the next round one; a list with no line permits
+  everything, so it has no hidden deny (`empty`); a word after `log` is a cookie only on IPv4 and only
+  when it is no option (`log undetermined-transport` had read as a plain `deny ipv6 any any`).
+- Later fragments (2026-12-25): on IOS-XE IPv4 a permit with ports takes them by addresses and
+  protocol, a deny with ports passes over them ("Refining an IP Access List"). A `fragments` line is
+  judged as they meet the list, and any line called redundant or unneeded has to be so for them too;
+  a line with ports stays shadowed when only fragments reach it. NX-OS and IPv6 lines with ports prove
+  nothing about fragments. The packet test and the comparison are about whole packets, and say so.
+- Cisco's Nexus guides differ on the hidden neighbor discovery permits (7000: NS, NA, RS and RA;
+  9000 6.x: none; 9000 10.4: RS and RA dropped). The list keeps NS and NA and says the guides differ.
 - "Unneeded" ignores the implicit deny (an explicit final deny is kept for its hit counter) and
   never applies to lines with `log`.
 - `src/lib/acl/examples.ts` holds two samples, each with suggested packets and routes to try: a

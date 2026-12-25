@@ -419,8 +419,9 @@ describe('the analysis agrees with brute force', () => {
 			if (ported) parts.push(pick(PORTS));
 			if (proto === 'icmp') parts.push(pick(['', 'echo', 'echo-reply']));
 			if (proto === 'tcp' && next() < 0.2) parts.push('established');
-			if (next() < 0.3) parts.push(pick(MARKS));
+			if (next() < 0.45) parts.push(pick(MARKS));
 			if (next() < 0.1) parts.push('log');
+			if (parts.length === 4 && next() < 0.15) parts.push('fragments');
 			return ` ${parts.filter(Boolean).join(' ')}`;
 		});
 		return acl([...GROUPS, 'ip access-list extended R', ...lines].join('\n'));
@@ -433,24 +434,48 @@ describe('the analysis agrees with brute force', () => {
 		return { index: a.entries.indexOf(entries[r.decided]), action: entries[r.decided].action };
 	};
 
+	// Fragments after the first, as the IOS-XE guide has lines meet them: by addresses, protocol and
+	// DSCP; a deny that names ports, an ICMP type or established passes over them.
+	const fragments = packets.filter((p) => !p.established && (p.dport ?? 0) === 0 && (p.icmpType ?? 0) === 0);
+	const decideFragment = (a: Acl, p: Packet, skip = -1) => {
+		const index = a.entries.findIndex((e, i) => {
+			if (i === skip || (e.layer4 && e.action === 'deny')) return false;
+			return e.boxes!.some(
+				(b) => p.protocol >= b.proto.lo && p.protocol <= b.proto.hi && (p.src & b.src.care) === b.src.value && (p.dst & b.dst.care) === b.dst.value && p.dscp! >= b.dscp.lo && p.dscp! <= b.dscp.hi,
+			);
+		});
+		return { index, action: a.entries[index].action };
+	};
+
 	it('on 400 random ACLs', () => {
 		const next = rng(20261114);
 		let checked = 0;
 		// Dead lines with a DSCP option, and dead lines that a DSCP line helps take.
 		let deadMarked = 0;
 		let takenByMarked = 0;
+		let deadFragments = 0;
 		for (let n = 0; n < 400; n++) {
 			const a = randomAcl(next);
 			const findings = analyzeAcl(a);
-			const firstMatches = new Set(packets.map((p) => decide(a, p).index));
+			// What decides each packet. Taking a line out can only change the packets it decided.
+			const decided = packets.map((p) => decide(a, p));
+			const decidedFragments = fragments.map((p) => decideFragment(a, p));
+			const firstMatches = new Set(decided.map((d) => d.index));
+			const fragmentMatches = new Set(decidedFragments.map((d) => d.index));
 			a.entries.forEach((entry, i) => {
 				if (entry.implicit) return;
 				const { status } = findings[i];
 				const context = `${a.entries.map((e) => e.text).join(' | ')} -> line ${i}: ${status}`;
 				expect(status, context).not.toBe('unknown');
-				const neverMatches = !firstMatches.has(i);
+				// A line that names ports is judged by whole packets, any other by later fragments as well,
+				// and one with "fragments" by those alone.
+				const onlyFragments = entry.conditions.includes('fragments');
+				const withFragments = onlyFragments || !entry.layer4;
+				const neverMatches = (onlyFragments || !firstMatches.has(i)) && !(withFragments && fragmentMatches.has(i));
+				if (onlyFragments && neverMatches) deadFragments++;
 				expect(status === 'shadowed' || status === 'redundant', context).toBe(neverMatches);
-				const removable = packets.every((p) => decide(a, p).action === decide(a, p, i).action);
+				const removable = packets.every((p, k) => decided[k].index !== i || decide(a, p, i).action === entry.action) &&
+					fragments.every((p, k) => decidedFragments[k].index !== i || decideFragment(a, p, i).action === entry.action);
 				if (status === 'unneeded') expect(removable, context).toBe(true);
 				// "ok" may still be removable only when the implicit deny would do its work.
 				if (status === 'ok' && removable) expect(entry.action === 'deny' || entry.logs, context).toBe(true);
@@ -461,9 +486,14 @@ describe('the analysis agrees with brute force', () => {
 			// A cleaned-up list decides every packet exactly as the original does.
 			const removed = new Set(removableLines(a));
 			const cleaned = { ...a, entries: a.entries.filter((_, i) => !removed.has(i)) };
-			for (const p of packets) expect(decide(cleaned, p).action, a.entries.map((e) => e.text).join(' | ')).toBe(decide(a, p).action);
+			const lines = a.entries.map((e) => e.text).join(' | ');
+			if (removed.size) {
+				expect(packets.filter((p, k) => decide(cleaned, p).action !== decided[k].action), lines).toEqual([]);
+				expect(fragments.filter((p, k) => decideFragment(cleaned, p).action !== decidedFragments[k].action), lines).toEqual([]);
+			}
 		}
 		expect(checked).toBeGreaterThan(1500);
+		expect(deadFragments, 'dead lines with fragments').toBeGreaterThan(10);
 		expect(deadMarked, 'dead lines with a DSCP option').toBeGreaterThan(30);
 		expect(takenByMarked, 'dead lines taken partly by a DSCP line').toBeGreaterThan(30);
 	}, SLOW);
@@ -784,6 +814,119 @@ describe('object groups', () => {
 		const big = Array.from({ length: 70 }, (_, i) => ` host 10.0.${i}.1`);
 		const e = line(['object-group network BIG', ...big, 'ip access-list extended A', ' permit ip object-group BIG object-group BIG']);
 		expect(e.problem).toMatch(/4,900 separate matches/);
+	});
+});
+
+// Found by a search for wrong answers on 2026-12-25.
+describe('awkward but valid configuration', () => {
+	const x = (body: string) => acl(`ip access-list extended X\n${body}`);
+	const seqs = (a: Acl) => a.entries.filter((e) => !e.implicit && !e.rejected).map((e) => e.seq);
+
+	it('keeps reading a list past a comment, and an object group past comments and blank lines', () => {
+		expect(seqs(x(' permit tcp any any eq 80\n ! the rest\n!\n deny ip any any'))).toEqual([10, 20]);
+		const a = acl(`object-group network G
+ ! servers
+ host 10.0.0.1
+
+ host 10.0.0.2
+!
+object-group network G
+ host 10.0.0.3
+!
+interface Vlan1
+ ip address 10.9.9.9 255.255.255.0
+!
+ip access-list extended X
+ deny ip object-group G any
+ permit ip host 10.0.0.2 any
+ permit ip host 10.0.0.3 any
+ permit ip host 10.9.9.9 any`);
+		expect(explicit(a)).toEqual(['ok', 'shadowed', 'shadowed', 'ok']);
+	});
+
+	it('reads groups and lists from a paste where every line is set in', () => {
+		const a = acl([' object-group network G', '  host 10.0.0.1', ' !', ' interface Vlan1', '  shutdown', ' ip access-list extended X', '  permit ip object-group G any', ' interface Vlan2'].join('\n'));
+		expect(explicit(a)).toEqual(['ok']);
+	});
+
+	it('keeps the list going past lines it does not read, and names them', () => {
+		const a = x(' permit tcp any any eq 80\n evaluate MIRROR\n frobnicate now\n permit udp any any\n permit ip any any');
+		expect(seqs(a)).toEqual([10, 20, 30, 40, 50]);
+		expect(explicit(a)).toEqual(['ok', 'unknown', 'unknown', 'unneeded', 'ok']);
+		expect(testPacket(a, tcp('10.0.0.1', '10.0.0.2', 22)).unknown).toEqual([1, 2]);
+		const d = acl('access-list 101 dynamic GUEST timeout 5 permit ip any any\naccess-list 101 deny ip any any');
+		expect(explicit(d)).toEqual(['unknown', 'ok']);
+	});
+
+	it('numbers a line 10 above the last, and a prefix-list line 5 above', () => {
+		expect(seqs(x(' 15 permit ip host 10.0.0.1 any\n permit ip host 10.0.0.2 any\n 20 permit ip host 10.0.0.3 any'))).toEqual([15, 20, 25]);
+		const p = prefixList('ip prefix-list P seq 3 permit 10.0.0.0/8\nip prefix-list P permit 11.0.0.0/8\nip prefix-list P permit 12.0.0.0/8');
+		expect(p.entries.map((e) => e.seq)).toEqual([3, 8, 13]);
+		const nx = parseConfig('ip access-list X\n 10 remark web\n 20 permit tcp any 10.0.0.0/8 eq 80\n 30 remark rest\n deny ip any any').lists[0] as Acl;
+		expect(seqs(nx)).toEqual([20, 40]);
+	});
+
+	it('takes lines out with "no", as the router does', () => {
+		const a = x(' 10 permit tcp any any eq 80\n 20 deny ip any any\n no 20\n 20 permit udp any any\n no permit tcp any any eq 80');
+		expect(a.entries.map((e) => e.text)).toEqual(['20 permit udp any any', 'deny ip any any']);
+		const n = acl('access-list 101 permit ip any any\nno access-list 101\naccess-list 101 deny ip any any');
+		expect(explicit(n)).toEqual(['ok']);
+		const p = prefixList('ip prefix-list P seq 5 permit 10.0.0.0/8\nip prefix-list P seq 10 deny 0.0.0.0/0 le 32\nno ip prefix-list P seq 5');
+		expect(p.entries.map((e) => e.seq)).toEqual([10]);
+		expect(parseConfig('ip access-list extended X\n permit ip any any\nno ip access-list extended X').lists).toEqual([]);
+		const g = acl('object-group network G\n host 10.0.0.1\n host 10.0.0.2\n no host 10.0.0.1\nip access-list extended X\n deny ip object-group G any\n permit ip host 10.0.0.1 any');
+		expect(explicit(g)).toEqual(['ok', 'ok']);
+	});
+
+	it('does not move a line that is already further down the list on IOS-XE', () => {
+		const body = ' 10 deny tcp any any eq 23\n 20 permit ip any any\n 5 permit ip any any';
+		expect(x(body).entries[0]).toMatchObject({ seq: 5, rejected: true });
+		const nx = parseConfig(`ip access-list X\n${body}`).lists[0] as Acl;
+		expect(nx.entries[0].rejected).toBeUndefined();
+	});
+
+	it('never takes an option after log for a cookie', () => {
+		const a = acl('ipv6 access-list X\n deny ipv6 any any log undetermined-transport\n permit tcp any any eq 443');
+		expect(a.entries[0].conditions).toEqual(['undetermined-transport']);
+		expect(explicit(a)).toEqual(['ok', 'ok']);
+		expect(x(' permit tcp any any eq 22 log SSH-IN').entries[0]).toMatchObject({ logs: true, conditions: [] });
+	});
+
+	it('reads the sequence number at the end of an IPv6 line', () => {
+		const a = acl('ipv6 access-list X\n permit tcp any any eq 443 sequence 20\n deny ipv6 any any log sequence 10');
+		expect(a.entries.map((e) => e.seq).slice(0, 2)).toEqual([10, 20]);
+		expect(explicit(a)).toEqual(['ok', 'shadowed']);
+	});
+
+	it('does not read a bare address in an extended line as a host', () => {
+		expect(explicit(x(' permit ip 10.0.0.1 any\n permit tcp any 10.0.0.1 eq 80'))).toEqual(['unknown', 'unknown']);
+	});
+
+	it('knows that a deny with ports lets later fragments pass', () => {
+		expect(explicit(x(' deny tcp any any range 0 65535 log\n deny tcp any any fragments\n permit ip any any'))).toEqual(['ok', 'ok', 'ok']);
+		expect(explicit(x(' deny tcp any any range 0 65535 log\n deny tcp any any\n permit ip any any'))).toEqual(['ok', 'ok', 'ok']);
+		// A permit with ports takes them, so this deny comes too late.
+		expect(explicit(x(' permit tcp any host 10.0.0.1 eq 80\n deny tcp any host 10.0.0.1 fragments'))).toEqual(['ok', 'shadowed']);
+		// The IOS-XE guide is on IPv4: on NX-OS nothing is claimed.
+		expect(explicit(parseConfig('ip access-list X\n permit tcp any host 10.0.0.1 eq 80\n deny tcp any host 10.0.0.1 fragments').lists[0] as Acl)).toEqual(['ok', 'ok']);
+	});
+
+	it('permits everything while a list has no line, and denies once it has one', () => {
+		const empty = x('');
+		expect(empty.empty).toBe(true);
+		expect(empty.entries.map((e) => [e.action, e.implicit, e.empty])).toEqual([['permit', true, true]]);
+		expect(x(' permit udp any any').empty).toBe(false);
+	});
+
+	it('opens no list for commands that are not one', () => {
+		expect(parseConfig('ip access-list persistent\nip access-list match-local-traffic').lists).toEqual([]);
+	});
+
+	it('writes every remark and setting back, and never a line the router rejects', () => {
+		const a = x(' remark one\n remark two\n 10 permit tcp any any eq 80\n 10 deny tcp any any\n 20 permit tcp any any\n remark three\n remark four\n 30 deny ip any any\n remark end');
+		expect(listText(a, removableLines(a))).toBe('ip access-list extended X\n 20 permit tcp any any\n remark three\n remark four\n 30 deny ip any any\n remark end');
+		const nx = parseConfig('ip access-list X\n statistics per-entry\n 10 permit ip any any').lists[0] as Acl;
+		expect(listText(nx)).toBe('ip access-list X\n statistics per-entry\n 10 permit ip any any');
 	});
 });
 
