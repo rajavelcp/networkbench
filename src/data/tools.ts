@@ -120,6 +120,16 @@ export const toolGroups: ToolGroup[] = [
 				sourceRef: 'based-on',
 				keywords: 'ospf ospfv2 igp link state link-state database lsdb lsa router lsa network lsa spf shortest path first dijkstra tree cost metric equal cost multipath ecmp maximum-paths next hop designated router dr area abr asbr stub router max-metric inter-area intra-area summary lsa type 3 type 4 type 5 type 7 external e1 e2 n1 n2 nssa forwarding address routing table routing underlay leaf spine convergence failure single point of failure what if what-if link down ospfv3 link lsa intra-area-prefix link-local interface id parallel links cisco ios ios-xe nx-os nexus ipv4 ipv6',
 			},
+			{
+				href: '/tools/route-lookup/',
+				icon: 'lookup',
+				title: 'Route lookup',
+				text: 'Paste show ip route, type an address, and see which route it takes, its next hop and interface, and why the other routes are not used. Cisco IOS-XE and NX-OS.',
+				short: 'Which route an address takes, and why',
+				takes: 'show ip route and an address',
+				source: 'Follows Cisco’s “Route Selection in Cisco Routers”, and reads output as its IOS-XE and NX-OS documents print it.',
+				keywords: 'route lookup routing table rib show ip route show ipv6 route longest prefix match lpm longest match next hop nexthop recursive egress exit interface which route administrative distance metric default route gateway of last resort null0 discard blackhole ecmp equal cost vrf leak ubest destination path forwarding cisco ios ios-xe nx-os nexus ipv4 ipv6',
+			},
 		],
 	},
 	{

@@ -44,6 +44,7 @@ only in your browser.
 | [BGP route policy simulator](https://networkbench.net/tools/route-policy/) | Run a route through a route-map |
 | [BGP best-path explainer](https://networkbench.net/tools/bgp-best-path/) | Which path wins, and why each other lost |
 | [OSPF path and failure explainer](https://networkbench.net/tools/ospf/) | Shortest paths from any router in an area |
+| [Route lookup](https://networkbench.net/tools/route-lookup/) | Which route an address takes, and why |
 | **Configuration and automation** | |
 | [Config reference audit](https://networkbench.net/tools/config-references/) | Missing, misspelled and unused objects |
 | [Config remediation](https://networkbench.net/tools/config-remediation/) | Commands from running to intended config |

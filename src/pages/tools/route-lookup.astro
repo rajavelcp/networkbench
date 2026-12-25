@@ -1,0 +1,239 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Route lookup"
+	tabTitle="Route lookup in show ip route output"
+	description="Paste show ip route, type an address, and see which route it takes, its next hop and interface, and why the other routes are not used. Cisco IOS-XE and NX-OS."
+>
+	<p class="lead">
+		Paste the route table of a Cisco IOS-XE or NX-OS device and type an address. The tool finds the
+		route the address takes, follows its next hops to the interface the packet leaves by, and says
+		why the other routes are not used. If something in the paste shows that routes are missing, it
+		says that the answer is not certain.
+	</p>
+
+	<ConfigInput
+		label="Route table"
+		platform={false}
+		placeholder="Paste show ip route or show ipv6 route, for one VRF or all of them, or drop a file here"
+	>
+		<label class="field">
+			<span>Address</span>
+			<input id="address" class="mono-input" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="10.20.5.9 or 2001:db8::1" aria-describedby="address-problem" />
+		</label>
+		<label class="field" id="table-field" hidden>
+			<span>Look in</span>
+			<select id="table"></select>
+		</label>
+	</ConfigInput>
+	<p class="error breakout" id="address-problem" role="status"></p>
+
+	<div class="breakout tries" id="tries" hidden></div>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>How a route is chosen, and what the tool cannot see</summary>
+		<div class="ref-body">
+			<h2>The longest prefix wins</h2>
+			<p>
+				A device forwards a packet by the route with the longest prefix that holds the destination:
+				a /24 is used before a /16, whatever protocol each came from. The two numbers in brackets,
+				<code>[110/20]</code>, are the administrative distance and the metric. They decide which
+				route to <em>one</em> prefix enters the table, and play no part between a /24 and a /16.
+			</p>
+			<h2>Next hops</h2>
+			<p>
+				A BGP or static route often names a next hop and no interface. The next hop is then looked up
+				in the table as well, until a route names an interface. A route to <code>Null0</code> drops the
+				packet, and the device does not go on to a shorter route. With several next hops in use, the
+				device picks one for each flow, and the table does not show which. NX-OS marks the ones in
+				use for unicast with one <code>*</code>.
+			</p>
+			<h2>When the answer is not certain</h2>
+			<p>
+				A route that is missing from the paste could be a longer match. The tool looks for signs of
+				that: a command that shows only some routes (<code>show ip route ospf</code>,
+				<code>| include</code>), a count in the output that is higher than the routes pasted, output
+				that stops at <code>--More--</code>, no heading, no connected routes, or a line for this address
+				that it cannot read. NX-OS prints no counts, so a line left out of its output by hand
+				leaves no trace. Paste the whole table.
+			</p>
+			<h2>What is not in a route table</h2>
+			<p>
+				Policy-based routing, access lists, NAT and the VRF a packet arrives in can all change where it
+				goes, and none of them is in this output. The tool assumes <code>ip classless</code>, the
+				default on IOS-XE. It does not read <code>show ip cef</code>, the output for one address on IOS-XE
+				(<code>Routing entry for …</code>), masks written out in full, or the tables of IOS XR and other
+				vendors.
+			</p>
+			<p>
+				The forms of output come from samples in Cisco’s documents, and for IPv6 on IOS-XE from open
+				source templates that read it. They have not been checked on a device.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The route table is read in your browser, in a separate worker. Neither it nor the address you
+		type is sent anywhere, kept on this device or put in the address bar.
+	</p>
+</Tool>
+
+<script>
+	import { configBox, tryList } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, make } from '../../lib/dom';
+	import { pluralCount } from '../../lib/format';
+	import { routeLookup } from '../../lib/route/client';
+	import { ROUTE_SAMPLES, type RouteSample } from '../../lib/route/examples';
+	import type { Lookup } from '../../lib/route/lookup';
+	import { resultOf } from '../../lib/worker-client';
+	import { answerSections } from '../../ui/route/result';
+
+	const results = $('#results');
+	const address = $<HTMLInputElement>('#address');
+	const tableField = $('#table-field');
+	const table = $<HTMLSelectElement>('#table');
+	const problem = $('#address-problem');
+	const triesBox = $('#tries');
+	const job = routeLookup();
+	const updateLater = debounce(() => update(), 250);
+	// The VRF an example or a try looks in, by its name, until the list of tables is there.
+	let wanted: string | undefined;
+
+	const { box, detected, outcome, openLinked } = configBox({
+		samples: ROUTE_SAMPLES,
+		result: '#results',
+		filled: [address],
+		replaced: (sample) => {
+			if (sample) {
+				address.value = sample.address;
+				wanted = sample.vrf ?? '';
+			}
+			showTries(sample);
+			update();
+		},
+		typed: () => {
+			showTries(ROUTE_SAMPLES.find((sample) => sample.config === box.value));
+			updateLater();
+		},
+		refused: (message) => fail(message),
+	});
+
+	function showTries(sample?: RouteSample) {
+		triesBox.hidden = !sample;
+		triesBox.replaceChildren(
+			...tryList(
+				(sample?.tries ?? []).map((each) => ({
+					label: each.label,
+					note: each.note,
+					run: () => {
+						address.value = each.address;
+						wanted = each.vrf ?? '';
+						outcome.expect();
+						update();
+					},
+				})),
+			),
+		);
+	}
+
+	function sayProblem(message: string) {
+		problem.textContent = message;
+		if (message) address.setAttribute('aria-invalid', 'true');
+		else address.removeAttribute('aria-invalid');
+	}
+
+	function fillTables({ tables, table: chosen }: Lookup) {
+		tableField.hidden = tables.length < 2;
+		const now = [...table.options].map((option) => option.value + option.text).join();
+		if (now !== tables.map(({ id, label }) => id + label).join()) table.replaceChildren(...tables.map(({ id, label }) => new Option(label, id)));
+		table.value = chosen;
+	}
+
+	function fail(message: string) {
+		detected.textContent = '';
+		tableField.hidden = true;
+		sayProblem('');
+		results.replaceChildren(make('p', 'note bad', message));
+		outcome.say('No lookup.');
+	}
+
+	async function update() {
+		updateLater.cancel();
+		if (!box.value.trim()) {
+			detected.textContent = '';
+			tableField.hidden = true;
+			sayProblem('');
+			results.replaceChildren();
+			outcome.say('');
+			return;
+		}
+		const answer = await job.run({ text: box.value, address: address.value, table: table.value });
+		const result = resultOf(answer, 'looked-up', { timeout: 'Reading the route table took too long and was stopped.', failed: 'The lookup failed.' });
+		if (result === undefined) return;
+		if (typeof result === 'string') return fail(result);
+		fillTables(result);
+		// The VRF an example names is known only now that its tables are.
+		const named = wanted === undefined ? undefined : wanted ? result.tables.find((each) => each.label === wanted)?.id : result.tables[0].id;
+		wanted = undefined;
+		if (named !== undefined && named !== result.table) {
+			table.value = named;
+			return update();
+		}
+		detected.textContent = `${pluralCount(result.routes, 'route')} read${result.tables.length > 1 ? ' in this table' : ''}`;
+		sayProblem(result.message);
+		if (!result.answer) {
+			results.replaceChildren(result.message ? '' : make('p', 'muted', 'Type an address to look it up in this table.'));
+			outcome.say('');
+			return;
+		}
+		results.replaceChildren(...answerSections(result.answer));
+		outcome.say(`${result.answer.sure ? '' : 'Not certain: '}${result.answer.headline}`);
+	}
+
+	address.addEventListener('input', updateLater);
+	table.addEventListener('change', update);
+	openLinked();
+</script>
+
+<style>
+	#address {
+		width: 21rem;
+		max-width: 100%;
+	}
+	#address-problem {
+		margin-block: 0.6rem 0;
+	}
+	#address-problem:empty {
+		margin-top: 0;
+	}
+	.tries {
+		margin-top: 1rem;
+	}
+	.results :global(.verdict) {
+		font-size: 1.1rem;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.why) {
+		max-width: 38em;
+		margin: 0;
+		padding-left: 1.1rem;
+	}
+	.results :global(.why li + li) {
+		margin-top: 0.35rem;
+	}
+	.results :global(.why li),
+	.results :global(td.mono) {
+		overflow-wrap: anywhere;
+	}
+	.results :global(.at) {
+		color: var(--faint);
+		font-size: 0.8rem;
+	}
+</style>

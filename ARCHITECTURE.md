@@ -826,6 +826,42 @@ parallel links' what-if and drawing, and its sweep.
 field names, not checked against a device's output. Virtual links are not modelled, and OSPFv3's
 IPv4 address family (RFC 5838) is not read.
 
+#### Route lookup
+
+- **Page:** `/tools/route-lookup/` (`src/pages/tools/route-lookup.astro`)
+- **Runs:** in the browser, in a Web Worker
+- **Logic:** `src/lib/route/`; the table is read by `src/lib/show/parse.ts`, shared with Config and text
+  compare; tests in `tests/route-lookup.test.ts`. The result is drawn in `src/ui/route/result.ts`
+- **What it does:** finds the route an address takes in pasted `show ip route` or `show ipv6 route`
+  output, follows it to an interface, and says why the other routes are not used.
+
+**How it works.**
+
+1. **Input.** The output of one or more commands, and an address. With several VRFs or devices in the
+   paste the visitor chooses the table. Examples: `?example=simple` (IOS-XE) and `?example=complex`
+   (NX-OS, VXLAN); the visitor's paste and address never go into the address bar.
+2. **Reading** (`readShow`). Each route keeps its parts apart (`RouteEntry`): prefix, code, next hops
+   with their VRF, interface and metric, and line numbers. Each table keeps `facts`: its heading, the
+   counts it prints, the gateway of last resort, a stop at the pager, and every line not read.
+3. **Choosing** (`lookup.ts`). Of the routes that hold the address the longest prefix is used,
+   whatever its distance. A next hop without an interface is looked up again, in the VRF it names,
+   until an interface, Null0, a loop or the end of the paste (`follow`). NX-OS next hops count only
+   with one `*`. Without a route, IOS's gateway of last resort is used when it is another network's
+   (`ip default-network`).
+4. **Doubts** (`doubtsOf`). A missing route could be a longer match, so the answer is "Not certain" when
+   the command shows only some routes, a count is higher than the routes read, the output stops at the
+   pager, the heading or every connected route is missing, or a line that could hold the address was
+   not read. A match of /32 or /128 cannot be beaten, so there these do not matter.
+5. **Output.** The answer in a sentence, each path with its next hop and interface, the reasons, and
+   every route that holds the address with why it is not used.
+
+**How it is tested.** Random nested tables printed in both forms are compared with a plain search over
+the bits. Each line of the IOS example is removed in turn, and no address may then get another answer
+that is called certain (except for one of several next hops, which IOS does not count).
+
+**Not covered.** Policy routing, access lists, NAT, `show ip cef`, `Routing entry for` output, masks
+written out in full, IOS XR and other vendors. A route deleted by hand from NX-OS output leaves no trace.
+
 ### Configuration and automation
 
 #### Config reference audit

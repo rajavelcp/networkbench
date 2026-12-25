@@ -1306,6 +1306,20 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The formats were read in the documents in `sources.ts`; the forms with no sample there are named
   at the top of `src/lib/show/parse.ts`. None was checked on a device.
 
+## Route lookup
+
+- `/tools/route-lookup/` (2026-12-25, Rajavel's choice), in "Routing and security"; logic in
+  `src/lib/route/`, on the reader of the compare tool (`src/lib/show/parse.ts`). A change to that reader
+  can change both tools: run both tests.
+- It answers "Not certain" on any sign that a route which could be a longer match is missing
+  (`doubtsOf`), and only then: a doubt about another network must not touch the answer.
+- Every line of a route table that is not read must end up in the table's `facts`, or a route could
+  vanish without a doubt.
+- IOS prints the count of all subnets of a network also when the command shows only some of them
+  (seen in the "show ip route connected" output of the IOS Cookbook), which is how a filtered paste
+  without its command is noticed. NX-OS has no counts; the page says so.
+- "is directly connected (VRF)" and other next hops in a VRF are followed in that VRF only.
+
 ## Link config checker
 
 - `/tools/link-check/` ("Link config checker", 2026-12-25, Rajavel's choice from a list of ideas), in
