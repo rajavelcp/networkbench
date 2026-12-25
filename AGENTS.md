@@ -799,6 +799,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   case "not modelled" rather than guess.
 - As with the ACL analyzer, a line that is not understood is never guessed: a sequence using it
   is "not modelled", with the reason.
+- After the bug search of 2026-12-25 (`tests/bgp-hard.test.ts`): a line is never dropped in silence. A
+  route-map line that is not read, or an indented line inside a sequence, makes the answer "cannot
+  tell" (`unread`); `!` does not end a sequence; "no" lines take out what they name. `set comm-list
+  delete` comes before `set community` (both command references). Two `set community` or prepend
+  lines in one sequence, and `continue` in a deny sequence, are "cannot tell".
 - Dual-stack route-maps stay strict: an IPv4 match on an IPv6 route (or the reverse) is "cannot
   tell", because neither platform documents it. The page suggests one route-map per family.
 - `src/lib/policy/examples.ts` holds a simple and a complex sample with routes to try
@@ -829,6 +834,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   "(inaccessible)" marks. A line it does not read is named in `notes`, never skipped silently;
   AIGP and cost communities make the path "not modelled". `settingsFromConfig` reads only the
   `router bgp` section, and leaves a setting with two values (two VRFs) unset with a note.
+  Since 2026-12-25: dampened, history and not synchronized paths are not candidates; paths with
+  different RPKI states are "not modelled" (Cisco compares the state before weight); a path that was
+  not read is counted (`unreadPaths`), and the headline then says it could win.
+- IOS-XE multipath needs the same AS path, not only the same neighboring AS: document 13753 gives the
+  latter for releases before eiBGP multipath (corrected 2026-12-25).
 - Engine: `src/lib/bestpath/decide.ts`, tests in `tests/bestpath.test.ts`. Sources are named at
   the top of the file: Cisco documents 13753 and 16046 for IOS-XE, the Nexus 9000 10.6(x)
   unicast routing guide for NX-OS. Each platform follows its own document; where one is silent

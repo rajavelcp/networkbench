@@ -44,6 +44,11 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'I searched the two BGP tools for wrong answers. The <a href="/tools/route-policy/">route policy simulator</a> dropped the rest of a sequence after a <code>!</code> comment, skipped route-map lines it could not read without saying so, ran numbered AS-path and community lists in the order of the paste, ignored <code>no</code> lines, and applied <code>set community</code> before <code>set comm-list delete</code> when it was written first; Cisco does the delete first. The <a href="/tools/bgp-best-path/">best-path explainer</a> could choose a dampened path, ignored RPKI states, left out paths with <code>(via default)</code> or a VRF after the next hop, and moved the router’s best mark to another path when one was left out. For IOS-XE multipath it asked only for the same neighboring AS; Cisco asks for the same AS path. If one of these fits your configuration or output, run it again.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'In its first hours, the <a href="/tools/diff/">config and text compare</a> tool could miss a loss in <code>show</code> output, or report one that did not happen. It missed a neighbor when the same address was in two VRFs of one BGP summary, a route when the output of a VRF was filtered, an OSPFv3 neighbor of one address family when the other still had it, and everything that was gone when a command was run a second time and printed nothing. It could also call IPv4 routes lost because <code>show ipv6 route</code> was empty. If you compared output like that on 25 December, run it again.',
 			},
 			{

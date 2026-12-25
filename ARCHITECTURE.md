@@ -622,10 +622,12 @@ NX-OS `system qos` are not modelled.
    - the first matching sequence decides: deny drops the route, permit applies its set lines; a
      route that matches nothing is denied;
    - IOS-XE `continue` applies the set lines and goes on to the named or the next sequence;
-     additive sets (prepend, `community additive`) build up, others take the last value.
+     additive sets (prepend, `community additive`) build up, others take the last value;
+   - within a sequence, `set comm-list delete` comes before `set community`.
 
    Where the documentation does not settle a case (a missing list, a match on an attribute an
-   earlier sequence changed, an IPv4 match on an IPv6 route), the result is "cannot tell", with
+   earlier sequence changed, an IPv4 match on an IPv6 route, a repeated `set community`), or a line
+   of the route-map was not read, the result is "cannot tell", with
    the reason, never a guess.
 4. **Output.** For each route: the deciding sequence, why each match line matched or not
    ("Sequence by sequence"), and the attributes before and after ("Attributes").
@@ -642,6 +644,7 @@ documents and RFCs, with the results they state, through this tool, the best-pat
 analyzer, config remediation, the QoS analyzer, the OSPF explainer and the reference audit. `tests/policy.test.ts` covers reading and evaluation, and pins every try of
 both samples (`?example=simple`, `?example=complex`, from `examples.ts`).
 `tests/policy-analyze.test.ts` runs random cross-checks of every finding against the evaluator.
+`tests/bgp-hard.test.ts` has awkward pastes for this tool and the best-path explainer.
 
 **Not covered.** There is no lab to check against, so the engine follows Cisco's documentation for
 IOS-XE and NX-OS, and the page says so. Dual-stack route-maps are strict: an IPv4 match on an
@@ -671,7 +674,8 @@ make "decides the same way" hard to prove.
    type, next hop and IGP metric, neighbor, router ID, originator and cluster list, validity, and
    the router's best and multipath marks (and on NX-OS its "not best reason"). The formats come
    from Cisco's published samples. A line it does not read is named under the result; AIGP and
-   cost communities make the decision "not modelled". IOS-XE lists the paths newest first, so
+   cost communities, and RPKI states that differ, make the decision "not modelled". A path that
+   could not be read is counted (`unreadPaths`), and the headline says it could win. IOS-XE lists the paths newest first, so
    without deterministic-med that gives the order of arrival (`withArrival`).
 3. **Deciding** (`decide.ts`). Each platform's steps from its own document: weight, local
    preference, locally originated, AS path length, origin, MED (only between paths from the same
