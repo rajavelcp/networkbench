@@ -82,6 +82,13 @@ so that a browser does not keep a 404 it got while a deploy was spreading. Web W
 `/_astro/workers/`, get their own strict policy (see [Privacy and security
 model](#privacy-and-security-model)). The build adds each page's own Content-Security-Policy to
 `dist/_headers` (below).
+
+**security.txt.** `/.well-known/security.txt` (RFC 9116) sends security reports to GitHub's private
+vulnerability reporting. `src/pages/.well-known/security.txt.ts` writes it at build time from
+`src/lib/security-txt.ts`, with an expiry date 180 days after the build, so every deploy renews it;
+the scheduled list updates below deploy often enough on their own. The weekly live check fails when
+fewer than 90 days are left.
+
 `public/_redirects` would hold redirects for renamed URLs; none are needed before the site is
 announced.
 
@@ -135,7 +142,7 @@ src/data/           tools.ts (the list of tools: the heart of the site), feature
 src/integrations/   csp-headers.ts: after the build, writes each page's policy into dist/_headers
 src/layouts/        Base.astro (every page) and Tool.astro (every tool page)
 src/lib/            The logic behind the tools; one file or folder per tool, plus shared helpers
-src/pages/          One file per page: index, about, advisories, changes, contact/, privacy, 404, og/ (preview images),
+src/pages/          One file per page: index, about, advisories, changes, contact/, privacy, 404, og/ (preview images), .well-known/ (security.txt),
                     tools/ (the tools index and one page per tool)
 src/ui/             What the larger pages draw with the results of src/lib/: a folder per tool, and the
                     parts two tools share (packet-test.ts, reference.ts)
@@ -2073,7 +2080,8 @@ Scheduled workflows:
 
 - **Check outside hosts** (`.github/workflows/check-hosts.yml`), Mondays at 05:23 UTC: asks
   every outside service a real question and fails if an answer comes from, or redirects to, a
-  host the tool's page does not allow, or if IANA's lists name a server IP WHOIS cannot reach.
+  host the tool's page does not allow, or if IANA's lists name a server IP WHOIS cannot reach. It
+  also fails if the live `security.txt` is missing or has fewer than 90 days left.
   A failure is retried after ten minutes; a second failure fails the run and GitHub emails it.
 - **Update MAC vendor list** (`.github/workflows/update-oui.yml`), on the 1st of each month:
   rebuilds `public/data/oui.txt` with `scripts/update-oui.mjs` and commits it if it changed,
