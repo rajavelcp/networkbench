@@ -173,8 +173,9 @@ keep that file, and strike items through with the date when done.
   of links; the name is the link people see, and the rows carry a title saying they open the
   example. A line under the heading says once that the fainter lines are what the visitor gives
   a tool; the ACL analyzer's line stays in the text colour, as the analyzer prints it back with
-  its finding. On a phone a command never wraps, as its second half would read as another config
-  line: it scrolls on its own, a long one fading at the edge; an
+  its finding. On a phone a long command wraps since 2026-12-25 (Rajavel's yes, issue 37), the rest
+  hanging 4ch in so it does not read as another config line; it had scrolled on its own and faded at
+  the edge, out of a keyboard's reach, as a box inside a link cannot be a tab stop of its own; an
   indent is drawn without the underline), then a "Follows …" line at the description's size, in `--muted` (2026-12-13: it had been the
   faintest text on the page, though it is the section's other half) (the name had opened the example until 2026-12-08, when a critique found it opened the tool
   on the index: one rule for both pages now). From 72rem the list reaches right as far as the
