@@ -19,6 +19,21 @@ const months: { name: string; entries: Entry[] }[] = [
 			{
 				date: '2026-12-25',
 				corrected: true,
+				html: 'I searched the four calculators for wrong answers. The <a href="/tools/vlsm/">VLSM planner</a> read “Users 1,500” as 500 hosts and “VLAN20” as 20, and could give twice the size needed with 10% growth (a /20 for 1860 hosts, which fit a /21). In what is already in use, it took the masks in lines such as <code>10.0.0.0 255.255.255.0 10.0.1.0 255.255.255.0</code> for addresses, and could plan over those subnets. From a pasted route table it took the default route and the “is variably subnetted” heading for subnets in use. If you planned around a list like that, run it again.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
+				html: 'The <a href="/tools/prefixes/">prefix calculator</a> read those lines the same wrong way, and took an address and its mask in two CSV columns for two addresses, so its summary could miss a network or hold a mask. The <a href="/tools/subnet/">subnet calculator</a> read <code>10.1.1.1 0.0.0.0</code> as all of IPv4 (it is one host with a wildcard), refused <code>10.0.0.0/255.255.255.0</code>, and called a block such as 10.0.0.0/7 private although half of it is public.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
+				html: 'The <a href="/tools/mtu/">MTU calculator</a> counted the IP header twice for IPsec transport mode without a tunnel: the MTU it gave was 20 bytes too small with IPv4, 40 with IPv6. For an IP-in-IP tunnel it could refuse the NX-OS config because of a GRE key ticked before. It also gave IOS-XE lines for an MTU above 9216, which no interface takes.',
+			},
+			{
+				date: '2026-12-25',
+				corrected: true,
 				html: 'I searched the <a href="/tools/link-check/">link config checker</a> for wrong answers on its first day. If you used it before this entry, run the comparison again. It could say that two ends fit when they do not: with a paste that had lost its indentation, <code>interface range</code>, a native VLAN the trunk does not allow, one link-local address at both ends, two different OSPF keys next to an old simple password, a BGP neighbor with <code>shutdown message</code> or in the wrong VRF, and Nexus neighbors without an address family. It took a Nexus port with no <code>no shutdown</code> line for up, and showed defaults for an OSPF process, template or port-channel that was not in the paste; it now says it cannot tell. It also reported mismatches that are not: <code>cl74</code> against <code>fc-fec</code>, one member of a port-channel shut down, and AS numbers from <code>alternate-as</code> or a template inside a template.',
 			},
 			{

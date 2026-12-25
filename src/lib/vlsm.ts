@@ -2,7 +2,9 @@
 // tests/vlsm.test.ts.
 
 import { type Cloud, RESERVED, cloudName, cloudSizes } from './cloud';
+import { plural } from './format';
 import { type Prefix, type Range, type Subnet, cidr, formatAddress, maskFromPrefix, mergeRanges, prefixToRange, rangeSize, rangeToPrefixes, subtractRanges } from './ip';
+import { readEntries } from './prefix-entries';
 
 export interface Need {
 	name: string;
@@ -22,6 +24,26 @@ export interface NeedOptions {
 	cloud?: Cloud | null;
 }
 
+// The most hosts any IPv4 subnet holds.
+const MOST = 2 ** 32 - 2;
+
+// The name and host count of a line, or what is wrong with it. A count is a whole number after a
+// space, a tab or a mark, so "VLAN20" is a name without one. In "Users 1,500" the comma can group
+// thousands or stand between a name and a count: after a tab or another mark it groups them,
+// otherwise the line is not read.
+function readNeed(line: string): { name: string; hosts: number } | string {
+	const text = line.replace(/(?<=\d)[\u00a0\u202f](?=\d{3}(?!\d))/g, '');
+	const [, before, gap, count] = text.match(/^(.*?)(\s*)(\d{1,3}(?:,\d{3})+)$/) ?? [];
+	if (count) {
+		const hosts = Number(count.replaceAll(',', ''));
+		if (gap.includes('\t') || /[,;:=]$/.test(before)) return { name: before.replace(/[\s,;:=]+$/, ''), hosts };
+		if (gap || !before) return `“${line}” can be ${Number(count.split(',').at(-1)).toLocaleString('en')} or ${hosts.toLocaleString('en')} hosts. Write the count without a comma.`;
+	}
+	const match = text.match(/^(?:(.*?)[\s,;:=]+)?(\d+)$/);
+	if (match && Number(match[2]) > 0) return { name: (match[1] ?? '').trim(), hosts: Number(match[2]) };
+	return `“${line}” needs a host count at the end${!match && /\d$/.test(line) ? ', a whole number after a space' : ''}.`;
+}
+
 // One need on each line, its name and then a host count; empty lines and comments (#) are left
 // out. `skipped` says which lines have no count, `oversized` which needs no subnet of the cloud can
 // hold. A cloud has no point-to-point links: no /31, and growth on every need.
@@ -34,25 +56,49 @@ export function readNeeds(text: string, { growth, p2p, cloud = null }: NeedOptio
 	text.split('\n').forEach((raw, i) => {
 		const line = raw.trim();
 		if (!line || line.startsWith('#')) return;
-		const match = line.match(/^(.*?)[\s,;:]*(\d+)$/);
-		const hosts = match ? Number(match[2]) : NaN;
-		if (!match || hosts < 1) {
-			skipped.push(`Line ${i + 1}: “${line}” needs a host count at the end.`);
+		const need = readNeed(line);
+		if (typeof need === 'string') {
+			skipped.push(`Line ${i + 1}: ${need}`);
 			return;
 		}
-		// Growth isn't added to point-to-point links: they stay at two hosts.
-		const wanted = !cloud && hosts <= 2 ? hosts : Math.ceil(hosts * (1 + growth / 100));
+		const { hosts } = need;
+		// Growth isn't added to point-to-point links: they stay at two hosts. The percentage is taken
+		// in whole numbers: 1860 * 1.1 is a hair over 2046, which doubled the subnet.
+		const wanted = !cloud && hosts <= 2 ? hosts : Math.ceil((hosts * (100 + growth)) / 100);
 		const fits = Math.min(sizes.smallest, 32 - Math.ceil(Math.log2(wanted + reserved)));
 		const order = needs.length + oversized.length;
-		const name = match[1].trim() || `Subnet ${order + 1}`;
+		const name = need.name || `Subnet ${order + 1}`;
+		if (!cloud && wanted > MOST) {
+			oversized.push(`“${name}” needs room for ${wanted.toLocaleString('en')} hosts, more than all of IPv4.`);
+			return;
+		}
 		if (cloud && fits < sizes.largest) {
 			const most = 2 ** (32 - sizes.largest) - reserved;
 			oversized.push(`“${name}” needs room for ${wanted.toLocaleString('en')} hosts. The largest ${cloudName(cloud)} subnet, a /${sizes.largest}, holds ${most.toLocaleString('en')}: split it over several.`);
 			return;
 		}
-		needs.push({ name, hosts, order, prefix: !cloud && p2p && wanted <= 2 ? 31 : Math.max(0, fits) });
+		needs.push({ name, hosts, order, prefix: !cloud && p2p && wanted <= 2 ? 31 : fits });
 	});
 	return { needs, skipped, oversized };
+}
+
+// What the block already holds, and what to say about lines that were not read, or not whole. A
+// default route, from a pasted route table, takes no address: it would leave nothing free.
+export function readInUse(text: string, block: Subnet): { ranges: Range[]; notes: string[] } {
+	const { entries, bad } = readEntries(text);
+	const isDefault = (e: Range) => e.start === 0n && rangeSize(e) === 1n << BigInt(e.family === 4 ? 32 : 128);
+	// A line can hold several, such as an ACL's source and destination: the plan keeps clear of all.
+	const ranges = entries.flatMap((e) => [e, ...(e.more ?? []).map((m) => ({ ...m, line: e.line }))]).filter((e) => !isDefault(e));
+	const outside = ranges.filter((e) => e.family !== 4 || e.start > block.last || e.end < block.network);
+	const whole = ranges.find((e) => e.family === 4 && e.start <= block.network && e.end >= block.last);
+	const notes = [
+		...bad.map((b) => `Already in use, line ${b.line}: could not read “${b.text}”.`),
+		...entries.filter(isDefault).map((e) => `Already in use, line ${e.line}: the default route was left out, as it holds no subnet.`),
+	];
+	if (whole) notes.push(`Already in use, line ${whole.line}: “${whole.text}” covers the whole block, so nothing in it is free.`);
+	if (outside.length)
+		notes.push(`${plural(outside.length, 'entry', 'entries')} already in use ${outside.length === 1 ? 'is' : 'are'} outside the block: ${outside.slice(0, 5).map((e) => e.text).join(', ')}${outside.length > 5 ? ' and more' : ''}.`);
+	return { ranges, notes };
 }
 
 const sizeOf = (prefix: number) => 1n << BigInt(32 - prefix);

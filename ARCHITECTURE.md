@@ -1180,6 +1180,7 @@ one configuration into the other, the page links to Config remediation.
    padding of payload plus two trailer bytes up to a whole number of cipher blocks (4 bytes for
    GCM and ChaCha20, 16 for the CBC ciphers). Because of that padding, the inner MTU is found as
    the largest that still fits, and the underlay MTU as the smallest that carries the inner one.
+   Transport mode without an overlay adds no IP header: the packet keeps its own, outside ESP.
 3. **Output.** Each header with its size, the total overhead, the inner MTU, the TCP MSS for IPv4
    and IPv6, and, with PPPoE, the PPP MTU (8 less than the access link's Ethernet MTU).
 4. **Config** (`src/lib/mtu-config.ts`). The lines to paste for Cisco IOS-XE (`ip mtu`,
@@ -1248,7 +1249,7 @@ and other congestion control behave differently under loss.
 2. **Facts** (`src/lib/subnet-view.ts` decides what is shown and in which order; `ip.ts` does the
    maths). Network and last address, netmask and wildcard, broadcast and usable hosts (none for
    IPv6, and none needed on an IPv4 /31, RFC 3021), the address type from the special-purpose
-   ranges (RFC 6890 and others), the address in binary with the network and host bits apart, in
+   ranges (RFC 6890 and others; a block that runs into another type says so), the address in binary with the network and host bits apart, in
    hex and in decimal (IPv4), and the reverse DNS zones to delegate: one zone on an octet or
    nibble boundary, the first and last of several off it (a /22 is four /24 zones), the /24 zone
    with RFC 2317 for an IPv4 block smaller than a /24, and the PTR name for one address. A
@@ -1288,7 +1289,10 @@ Join layout.
    entries, separated by commas or semicolons; an entry can be a prefix, an address, an IPv4
    address with a netmask or a Cisco wildcard, or a range written `start - end`. A mask of
    `0.0.0.0` after a host address is read as a wildcard (that host); `0.0.0.0 0.0.0.0` is the
-   default route. Lines copied
+   default route, and `0.0.0.0 255.255.255.255` every address. An address and its mask stay together
+   with several pairs on a line or in two CSV columns. In a pasted `show ip route`, the "is subnetted"
+   headings, further next hops, ages and interfaces are left out. A span from one prefix to another
+   (`10.0.0.0/24 - 10.0.3.0/24`) is reported, not guessed. Lines copied
    from a config (`ip prefix-list X permit 10.0.0.0/8 le 24`) are read for their first prefix,
    and anything after `#`, `!` or `//` is a comment. IPv4 output can be in CIDR, netmask or
    wildcard form.
@@ -1327,8 +1331,9 @@ been checked on a device.
 
 1. **Input.** A block, a growth headroom (none, 10, 25, 50 or 100 percent), whether to use /31 for
    two-host links, and the subnets needed: one per line, a name and a number of hosts (two
-   columns pasted from a spreadsheet work). Optionally, what is already in use, read as the prefix
-   calculator reads its list (`src/lib/prefix-entries.ts`).
+   columns pasted from a spreadsheet work). A count that can be read two ways ("Users 1,500") is
+   reported, not guessed. Optionally, what is already in use, read as the prefix calculator reads its
+   list (`src/lib/prefix-entries.ts`), less a default route (`readInUse`).
 2. **Sizing.** Each need, plus the headroom, is rounded up to the smallest subnet that holds that
    many hosts plus the network and broadcast addresses, at most a /30. Point-to-point links stay
    at two hosts, without headroom: a /30, or a /31 if chosen. By the Azure or AWS rules, five

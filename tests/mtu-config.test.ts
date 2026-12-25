@@ -139,3 +139,18 @@ describe('WireGuard on Linux', () => {
 it('offers no config when the result is an error', () => {
 	expect(config({ mtu: 40, tunnel: 'gre' })).toEqual([]);
 });
+
+it('gives no IOS-XE config for an MTU no interface takes', () => {
+	const p = ios({ mode: 'outer', want: 12000, tunnel: 'gre' });
+	expect([p.blocks, p.notes]).toEqual([[], ['12024 is above 9216, the most an IOS-XE interface takes, so no config is given.']]);
+	expect(ios({ mode: 'outer', want: 9192, tunnel: 'gre' }).blocks).toHaveLength(2);
+});
+
+it('says the dialer’s own MTU comes first above 1500', () => {
+	expect(ios({ mode: 'outer', pppoe: true, tunnel: 'gre' }).notes.join(' ')).toContain('raise it to 1524 first');
+	expect(ios({ mode: 'outer', pppoe: true }).notes.join(' ')).not.toContain('dialer’s own');
+});
+
+it('ignores a GRE key left ticked when the tunnel is IP-in-IP', () => {
+	expect(text(nxos({ tunnel: 'ipip', grekey: true }))).toBe('interface tunnel1\n  mtu 1480');
+});

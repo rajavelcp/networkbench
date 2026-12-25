@@ -66,8 +66,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { csvQuoted, plural } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { statusLine } from '../../lib/outcome';
-	import { readEntries } from '../../lib/prefix-entries';
-	import { describeAllocation, planSubnets, readNeeds } from '../../lib/vlsm';
+	import { describeAllocation, planSubnets, readInUse, readNeeds } from '../../lib/vlsm';
 	import { $, copyButton, link, make, params, setParams, stat, table, toolHref } from '../../lib/dom';
 
 	const block = $<HTMLInputElement>('#block');
@@ -114,10 +113,8 @@ WAN link 2	2`;
 		const { needs: wanted, skipped, oversized } = readNeeds(needs.value, { growth: Number(growth.value), p2p: p2p.checked, cloud });
 		const asked = wanted.length + oversized.length;
 		const missed = asked - wanted.length;
-		const listed = readEntries(inUse.value);
-		const { placed, failed, free, used, taken, takenSize } = planSubnets(root, wanted, listed.entries);
-		// Entries that touch no address of the block: a typo, or another block's subnets.
-		const outside = listed.entries.filter((e) => e.family !== 4 || e.start > root.last || e.end < root.network);
+		const listed = readInUse(inUse.value, root);
+		const { placed, failed, free, used, taken, takenSize } = planSubnets(root, wanted, listed.ranges);
 		const share = Number((used * 1000n) / root.total) / 10;
 		const rows = placed.map((n) => describeAllocation(n, cloud));
 		const csv = () =>
@@ -160,8 +157,7 @@ WAN link 2	2`;
 			...[
 				...skipped,
 				...oversized,
-				...listed.bad.map((b) => `Already in use, line ${b.line}: could not read “${b.text}”.`),
-				...(outside.length ? [`${plural(outside.length, 'entry', 'entries')} already in use ${outside.length === 1 ? 'is' : 'are'} outside the block: ${outside.slice(0, 5).map((e) => e.text).join(', ')}${outside.length > 5 ? ' and more' : ''}.`] : []),
+				...listed.notes,
 				...failed.map((n) => `“${n.name}” (${n.hosts} hosts, a /${n.prefix}) did not fit in ${taken.length ? 'the space left' : 'the block'}.`),
 			].map(
 				(text) => make('p', 'note warn', text),
