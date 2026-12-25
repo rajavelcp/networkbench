@@ -339,10 +339,11 @@ describe('the page’s request', () => {
 
 	it('reads a long configuration in good time', () => {
 		const text = Array.from({ length: 20_000 }, (_, i) => `interface Vlan${i}\n description link ${i}\n ip address 10.${i % 200}.${i % 250}.1 255.255.255.0\n ip access-group ACL${i % 3000} in`).join('\n');
-		const start = performance.now();
+		// Processor time, as the other test files run at the same time and the clock counts them too.
+		const start = process.cpuUsage();
 		run(text);
-		expect(performance.now() - start).toBeLessThan(6000);
-	});
+		expect(process.cpuUsage(start).user / 1000).toBeLessThan(6000);
+	}, 30_000);
 });
 
 describe('the command words', () => {
