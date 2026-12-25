@@ -37,7 +37,7 @@ function formatter(zone: string) {
 // A zone's name in a locale, short (CET) or long (Central European Standard Time). The
 // formatters are kept, as the zone search names every zone the browser knows.
 const nameFormatters = new Map<string, Intl.DateTimeFormat>();
-function zoneName(date: Date, zone: string, locale: string, style: 'short' | 'long'): string {
+function zoneName(date: Date, zone: string, locale: string, style: 'short' | 'long' | 'longGeneric'): string {
 	const key = `${zone} ${locale} ${style}`;
 	let format = nameFormatters.get(key);
 	if (!format) nameFormatters.set(key, (format = new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: style })));
@@ -438,8 +438,13 @@ const sameRules = (a: string, b: string, now: Date) =>
 // several countries under one city: Denmark, Belgium and Spain all come out as Paris. When
 // the browser's languages point to a country whose own zone keeps the same time, that
 // country's zone is used instead, so the row carries the right city.
-export function homeZone(browserZone: string, languages: readonly string[], now = new Date()): string {
-	if (!isZone(browserZone)) return 'UTC';
+export const homeZone = (browserZone: string, languages: readonly string[], now = new Date()): string =>
+	languageZone(browserZone, languages, now) ?? (isZone(browserZone) ? modernZone(browserZone) : 'UTC');
+
+// The zone the languages point to, or null when none of them points to a country that keeps the
+// browser's time (a browser set to English alone, in Denmark): the city is then only the browser's.
+export function languageZone(browserZone: string, languages: readonly string[], now = new Date()): string | null {
+	if (!isZone(browserZone)) return null;
 	for (const tag of languages) {
 		let region: string | undefined;
 		try {
@@ -450,7 +455,7 @@ export function homeZone(browserZone: string, languages: readonly string[], now 
 		const zone = region && COUNTRY_ZONES[region];
 		if (zone && isZone(zone) && sameRules(zone, browserZone, now)) return zone;
 	}
-	return modernZone(browserZone);
+	return null;
 }
 
 // ---- Finding a zone by name ----
@@ -485,6 +490,17 @@ export function longName(date: Date, zone: string): string {
 		if (name && !/^(GMT|UTC)([+-]|$)/.test(name)) return name;
 	}
 	return offsetAt(date, zone) === 0 && GMT_ZONES.has(zone) ? 'Greenwich Mean Time' : '';
+}
+
+// A zone's name for the whole year, "Central European Time", or none where the browser has only an
+// offset or does not know this form.
+export function genericName(date: Date, zone: string): string {
+	try {
+		const name = zoneName(date, zone, 'en-US', 'longGeneric');
+		return /^(GMT|UTC)([+-]|$)/.test(name) ? '' : name;
+	} catch {
+		return '';
+	}
 }
 
 // "India Standard Time" is known as IST, "Central European Standard Time" as CET: the

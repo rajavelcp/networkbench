@@ -149,7 +149,10 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 			<p>
 				The first zone is the reference: the strip shows its day, from midnight, or from noon when
 				the moment or window would end in its last hour, and every other zone says how far it is
-				from it. A zone whose hours turn half way through the first zone's, such as India's
+				from it. On a first visit that is your own zone. Windows gives browsers one city for several
+				countries (Denmark comes out as Paris), so when the browser's languages do not say which
+				country you are in, the row is named "Local time". Copied text and links name the zone
+				itself. A zone whose hours turn half way through the first zone's, such as India's
 				beside Paris, has the minute on its row's first hour ("12:30"), and the rest of its row
 				turns at that minute too. Offsets and clock changes come from your browser's time zone
 				database.
@@ -167,14 +170,17 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	import { debounce } from '../../lib/debounce';
 	import { $, copyButton, facts, make, makeButton, params, setParams, table } from '../../lib/dom';
 	import { lineIcon } from '../../lib/svg';
-	import { formatClock, formatDay, formatSpan, homeZone, isoDay, isoIn, longName, partsIn, relativeTo } from '../../lib/time';
+	import { formatClock, formatDay, formatSpan, homeZone, isoDay, isoIn, languageZone, longName, partsIn, relativeTo } from '../../lib/time';
 	import {
 		HOUR,
 		type Place,
 		clockNotices,
+		dayThere,
 		durationLabel,
-		encodePlaces,
 		endTags,
+		homePlace,
+		inWords,
+		keepPlaces,
 		linkedMinutes,
 		marked,
 		meaningLabel,
@@ -190,6 +196,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		startingPlaces,
 		stepHalfHour,
 		stripStart,
+		timeThere,
 		wall,
 		windowLine,
 		windowText,
@@ -226,10 +233,13 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	// ---- The list of zones: from the link, else the last one used here, else local and UTC ----
 
 	// The browser gives a zone, not a place: on Windows, Denmark comes out as Paris. Its
-	// languages usually say which country it is.
+	// languages usually say which country it is. When they do not, a city from Windows is not
+	// shown as the visitor's: the row is named "Local time".
 	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-	const local = homeZone(browserZone, navigator.languages?.length ? navigator.languages : [navigator.language]);
-	const places: Place[] = startingPlaces(p.get('z'), read(STORE), browserZone, local);
+	const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
+	const guessed = /Windows/.test(navigator.userAgent) && !languageZone(browserZone, languages);
+	const ownPlace = homePlace(homeZone(browserZone, languages), guessed);
+	const places: Place[] = startingPlaces(p.get('z'), read(STORE), browserZone, ownPlace);
 
 	// ---- The moment being shown ----
 
@@ -260,7 +270,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		const result = readMoment(input.value, place, new Date(), readAs);
 		stale = 'error' in result;
 		if ('error' in result) {
-			const shown = live ? 'the time now' : `${wall(at, home())}, ${places[0].name} time`;
+			const shown = live ? 'the time now' : `${wall(at, home())}, ${timeThere(places[0])}`;
 			return showHint(`${result.error} Still showing ${shown}.`, true);
 		}
 		({ at, live, assumed } = result);
@@ -293,13 +303,13 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		const others = assumed ? places.filter((other) => other !== place) : [];
 		if (!others.length) return;
 		const links = others.map((other, i) => {
-			const button = makeButton('readin', other.name, () => {
+			const button = makeButton('readin', other.local ? 'local' : other.name, () => {
 				readIn = other.zone;
 				readInput();
 				update();
 				hint.querySelector<HTMLElement>('.readin')?.focus();
 			});
-			button.setAttribute('aria-label', `Read it as ${other.name} time`);
+			button.setAttribute('aria-label', `Read it as ${timeThere(other)}`);
 			return [i ? (i === others.length - 1 ? ' or ' : ', ') : '', button];
 		});
 		hint.append(' Read it as ', ...links.flat(), ' time instead.');
@@ -390,7 +400,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		const control = ['grip', 'up', 'down'].find((name) => used?.contains(name));
 		refocus = control ? `[data-index="${to}"].${control}` : null;
 		changePlaces(() => places.splice(to, 0, ...places.splice(from, 1)));
-		$('#moved').textContent = `${name} moved to ${to + 1} of ${places.length}${to === 0 ? `; times are now laid out on ${name}'s day` : ''}.`;
+		$('#moved').textContent = `${name} moved to ${to + 1} of ${places.length}${to === 0 ? `; times are now laid out on ${dayThere(places[0])}` : ''}.`;
 	}
 
 	// Removes a zone. When its button had the focus, the focus goes to the handle of the zone that
@@ -401,7 +411,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		const left = places.length - 1;
 		if (document.activeElement?.classList.contains('remove')) refocus = left > 1 ? `[data-index="${Math.min(index, left - 1)}"].grip` : '#add';
 		changePlaces(() => places.splice(index, 1));
-		$('#moved').textContent = `${place.name} removed${index === 0 ? `; times are now laid out on ${places[0].name}'s day` : ''}. Undo is under the strip.`;
+		$('#moved').textContent = `${place.name} removed${index === 0 ? `; times are now laid out on ${dayThere(places[0])}` : ''}. Undo is under the strip.`;
 		// Until the list changes again, the zone can be put back where it was.
 		const undo = $('#undo');
 		const button = makeButton('readin', 'Undo', () => {
@@ -533,8 +543,8 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		const minutes = length;
 		const end = new Date(at.getTime() + minutes * 60000);
 
-		setParams(pageParams(input.value, minutes, twelve, places, local, live || !assumed ? null : readIn, live || assumed ? null : readAs));
-		write(STORE, encodePlaces(places));
+		setParams(pageParams(input.value, minutes, twelve, places, ownPlace, live || !assumed ? null : readIn, live || assumed ? null : readAs));
+		write(STORE, keepPlaces(places));
 
 		date.value = isoDay(partsIn(at, home()));
 		for (const step of document.querySelectorAll<HTMLElement>('.controls [data-moves]')) {
@@ -543,7 +553,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 			step.title = name;
 		}
 		dayName.textContent = formatDay(partsIn(at, home())).replace(/ \d{4}$/, '');
-		date.setAttribute('aria-label', `Date in ${places[0].name}`);
+		date.setAttribute('aria-label', `Date in ${inWords(places[0])}`);
 
 		const dayStart = stripStart(at, minutes, home(), shownFrom);
 		shownFrom = dayStart.getTime();
@@ -630,7 +640,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 					['Unix time', String(Math.floor(at.getTime() / 1000))],
 					['In milliseconds', String(at.getTime())],
 					['ISO 8601, UTC', isoIn(at, 'UTC')],
-					[`ISO 8601, ${places[0].name}`, isoIn(at, home())],
+					[`ISO 8601, ${inWords(places[0])}`, isoIn(at, home())],
 					...(live ? [] : [['From now', relativeTo(at, new Date()), 'plain'] as [string, string, string]]),
 				]),
 			),
@@ -769,7 +779,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 			update();
 		} else pick(stepHalfHour(at, step));
 		offerUndo(was);
-		$('#moved').textContent = `${length ? 'Window' : 'Moment'}: ${windowLine(home(), at, length, twelve)}, ${places[0].name} time.`;
+		$('#moved').textContent = `${length ? 'Window' : 'Moment'}: ${windowLine(home(), at, length, twelve)}, ${timeThere(places[0])}.`;
 	});
 
 	// Turning a phone or resizing the window across 560px changes how the strip is laid out.

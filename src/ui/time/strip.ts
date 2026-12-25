@@ -4,7 +4,7 @@
 import { make, makeButton } from '../../lib/dom';
 import { lineIcon } from '../../lib/svg';
 import { formatClock, formatDay, formatSpan, longName, partsIn } from '../../lib/time';
-import { type Grip, HALF, HOUR, type Place, aheadOf, cover, dayLabel, dragTo, gripFor, hourLabel, marked, withOffset, zoneTags } from '../../lib/time-plan';
+import { type Grip, HALF, HOUR, type Place, aheadOf, cover, dayLabel, dragTo, gripFor, hourLabel, inWords, marked, withOffset, zoneTags } from '../../lib/time-plan';
 import { trace } from './trace';
 
 const DAY = 24 * HOUR;
@@ -153,7 +153,7 @@ function placeCell(view: StripView, index: number, lift: (handle: HTMLElement, i
 	let fromFirst: HTMLElement | null = null;
 	if (index) {
 		const ahead = aheadOf(at, place.zone, places[0].zone);
-		fromFirst = make('span', 'ahead', ahead ? `${ahead} from ${places[0].name}` : `Same time as ${places[0].name}`);
+		fromFirst = make('span', 'ahead', ahead ? `${ahead} from ${inWords(places[0])}` : places[0].local ? 'Same as local time' : `Same time as ${places[0].name}`);
 	} else if (places.length > 1) {
 		fromFirst = make('span', 'ahead first', 'Reference zone');
 		fromFirst.title = 'The other zones are counted from this one, and the strip shows its day. Move another zone to the top to change it.';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abbreviation, cityOf, clockChanges, formatClock, formatDay, formatOffset, formatSpan, formatTime, fromZone, homeZone, isZone, isoIn, longName, offsetAt, parseTimestamp, partsIn, relativeTo, searchZones, wallFit, zoneIndex } from '../src/lib/time';
+import { abbreviation, cityOf, clockChanges, formatClock, formatDay, formatOffset, formatSpan, formatTime, fromZone, homeZone, isZone, isoIn, languageZone, longName, offsetAt, parseTimestamp, partsIn, relativeTo, searchZones, wallFit, zoneIndex } from '../src/lib/time';
 
 const utc = (iso: string) => new Date(iso);
 const CPH = 'Europe/Copenhagen';
@@ -184,6 +184,12 @@ describe('homeZone', () => {
 		expect(homeZone('Europe/Paris', ['da'], NOW)).toBe('Europe/Copenhagen');
 		expect(homeZone('Europe/Paris', ['en-GB', 'es-ES'], NOW)).toBe('Europe/Madrid');
 		expect(homeZone('Europe/Berlin', ['sv-SE'], NOW)).toBe('Europe/Stockholm');
+	});
+
+	it('says when no language points to a country with the same time', () => {
+		expect(languageZone('Europe/Paris', ['en-US', 'da-DK'], NOW)).toBe('Europe/Copenhagen');
+		expect(languageZone('Europe/Paris', ['fr-FR'], NOW)).toBe('Europe/Paris');
+		for (const languages of [['en-US', 'en'], ['en-GB'], []]) expect(languageZone('Europe/Paris', languages, NOW)).toBeNull();
 	});
 
 	it('keeps the browser zone when nothing better is known', () => {

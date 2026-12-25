@@ -12,6 +12,8 @@ import {
 	dragTo,
 	durationLabel,
 	encodePlaces,
+	homePlace,
+	keepPlaces,
 	endTags,
 	gripFor,
 	hourKind,
@@ -45,6 +47,8 @@ const CPH = 'Europe/Copenhagen';
 const CHENNAI = { name: 'Chennai', zone: 'Asia/Kolkata' };
 const COPENHAGEN = { name: 'Copenhagen', zone: CPH };
 const UTC = { name: 'UTC', zone: 'UTC' };
+const PARIS = { name: 'Paris', zone: 'Europe/Paris' };
+const LOCAL = { name: 'Local time', zone: 'Europe/Paris', local: true as const };
 // Friday 13 November 2026, 12:00 UTC, 13:00 in Copenhagen.
 const NOW = utc('2026-11-13T12:00:00Z');
 
@@ -61,28 +65,77 @@ describe('the list of zones', () => {
 	});
 
 	it('starts from the link, else the stored list, else local and UTC', () => {
-		expect(startingPlaces('Asia/Kolkata', 'UTC', CPH, CPH)).toEqual([{ name: 'Kolkata', zone: 'Asia/Kolkata' }]);
-		expect(startingPlaces(null, 'UTC', CPH, CPH)).toEqual([UTC]);
-		expect(startingPlaces(null, null, CPH, CPH)).toEqual([COPENHAGEN, UTC]);
-		expect(startingPlaces('nonsense', '', 'UTC', 'UTC')).toEqual([UTC]);
-		expect(defaultPlaces('UTC')).toEqual([UTC]);
+		expect(startingPlaces('Asia/Kolkata', 'UTC', CPH, COPENHAGEN)).toEqual([{ name: 'Kolkata', zone: 'Asia/Kolkata' }]);
+		expect(startingPlaces(null, 'UTC', CPH, COPENHAGEN)).toEqual([UTC]);
+		expect(startingPlaces(null, null, CPH, COPENHAGEN)).toEqual([COPENHAGEN, UTC]);
+		expect(startingPlaces('nonsense', '', 'UTC', UTC)).toEqual([UTC]);
+		expect(defaultPlaces(UTC)).toEqual([UTC]);
 	});
 
 	it('replaces a stored browser city with the zone the languages point to', () => {
 		// Windows in Denmark reports Paris; a list saved then starts with Paris.
-		expect(startingPlaces(null, 'Europe/Paris,UTC', 'Europe/Paris', CPH)).toEqual([COPENHAGEN, UTC]);
+		expect(startingPlaces(null, 'Europe/Paris,UTC', 'Europe/Paris', COPENHAGEN)).toEqual([COPENHAGEN, UTC]);
 		// A Paris the visitor named, or added further down, is kept.
-		expect(startingPlaces(null, 'Home~Europe/Paris', 'Europe/Paris', CPH)).toEqual([{ name: 'Home', zone: 'Europe/Paris' }]);
-		expect(startingPlaces(null, 'UTC,Europe/Paris', 'Europe/Paris', CPH)).toEqual([UTC, { name: 'Paris', zone: 'Europe/Paris' }]);
+		expect(startingPlaces(null, 'Home~Europe/Paris', 'Europe/Paris', COPENHAGEN)).toEqual([{ name: 'Home', zone: 'Europe/Paris' }]);
+		expect(startingPlaces(null, 'UTC,Europe/Paris', 'Europe/Paris', COPENHAGEN)).toEqual([UTC, { name: 'Paris', zone: 'Europe/Paris' }]);
+	});
+
+	it('names a zone whose city is a guess "Local time"', () => {
+		expect(homePlace('Europe/Paris', true)).toEqual(LOCAL);
+		expect(homePlace('Europe/Paris', false)).toEqual(PARIS);
+		expect(homePlace('UTC', true)).toEqual(UTC);
+		expect(startingPlaces(null, null, 'Europe/Paris', LOCAL)).toEqual([LOCAL, UTC]);
+	});
+
+	it('renames the browser city an older list starts with, not a city the visitor chose', () => {
+		expect(startingPlaces(null, 'Europe/Paris,UTC', 'Europe/Paris', LOCAL)).toEqual([LOCAL, UTC]);
+		expect(startingPlaces(null, 'Europe/Copenhagen,Europe/Paris', 'Europe/Paris', LOCAL)).toEqual([COPENHAGEN, PARIS]);
+		// Kept under the zone's newer name, where the browser gives the older one.
+		const india = homePlace('Asia/Kolkata', true);
+		expect(startingPlaces(null, 'Asia/Kolkata,UTC', 'Asia/Calcutta', india)).toEqual([india, UTC]);
+		// Paris added since, and moved to the top.
+		for (const places of [[PARIS, UTC], [PARIS, LOCAL], [LOCAL, PARIS, CHENNAI]]) {
+			expect(startingPlaces(null, keepPlaces(places), 'Europe/Paris', LOCAL)).toEqual(places);
+		}
+	});
+
+	it('works out the local zone again on each visit', () => {
+		const kept = keepPlaces([LOCAL, COPENHAGEN, UTC]);
+		const india = homePlace('Asia/Kolkata', true);
+		expect(startingPlaces(null, kept, 'Asia/Kolkata', india)).toEqual([india, COPENHAGEN, UTC]);
+		// Danish added to the browser: the city is known, and is not listed twice.
+		expect(startingPlaces(null, kept, 'Europe/Paris', COPENHAGEN)).toEqual([COPENHAGEN, UTC]);
+	});
+
+	it('gives others the zone, never "Local time"', () => {
+		const places = [LOCAL, CHENNAI];
+		const { z } = shareParams(NOW, false, 0, false, places);
+		expect(z).toBe('Europe/Paris,Chennai~Asia/Kolkata');
+		expect(startingPlaces(z, null, CPH, COPENHAGEN)).toEqual([PARIS, CHENNAI]);
+		// The page's own address, on a reload, keeps the name.
+		expect(pageParams('', 0, false, places, LOCAL).z).toBe(z);
+		expect(startingPlaces(z, keepPlaces(places), 'Europe/Paris', LOCAL)).toEqual(places);
+		expect(windowText(places, NOW, 60, false)).toBe(
+			'Central European Time: Fri 13 Nov 2026 13:00 – 14:00 CET, UTC+01:00\nChennai: Fri 13 Nov 2026 17:30 – 18:30 IST, UTC+05:30',
+		);
+	});
+
+	it('words the hints and notes for local time', () => {
+		expect(readMoment('2026-10-25 02:30', LOCAL, NOW)).toMatchObject({
+			hint: 'Read as date and time. No zone given, so taken as local time. That time happens twice in local time, as clocks go back then; this is the first, at UTC+02:00. Add UTC+01:00 after the time for the second.',
+		});
+		const note = (places: typeof COPENHAGEN[]) => clockNotices(places, utc('2026-10-20T10:00:00Z'), 0, false)[0].text;
+		expect(note([LOCAL, COPENHAGEN])).toMatch(/^Local time and Copenhagen: clocks go back/);
+		expect(note([COPENHAGEN, LOCAL])).toMatch(/^Copenhagen and local time: clocks go back/);
 	});
 
 	it('leaves defaults out of the address', () => {
-		expect(pageParams(' Nov 13 16:40 ', 90, true, [COPENHAGEN, UTC], CPH)).toEqual({ t: 'Nov 13 16:40', d: '90', h: '12', z: '', in: '', as: '' });
-		expect(pageParams('', 0, false, [COPENHAGEN, CHENNAI], CPH)).toEqual({ t: '', d: '', h: '', z: 'Europe/Copenhagen,Chennai~Asia/Kolkata', in: '', as: '' });
-		expect(pageParams('Nov 13 16:40 CST', 0, false, [COPENHAGEN], CPH, null, 480).as).toBe('480');
+		expect(pageParams(' Nov 13 16:40 ', 90, true, [COPENHAGEN, UTC], COPENHAGEN)).toEqual({ t: 'Nov 13 16:40', d: '90', h: '12', z: '', in: '', as: '' });
+		expect(pageParams('', 0, false, [COPENHAGEN, CHENNAI], COPENHAGEN)).toEqual({ t: '', d: '', h: '', z: 'Europe/Copenhagen,Chennai~Asia/Kolkata', in: '', as: '' });
+		expect(pageParams('Nov 13 16:40 CST', 0, false, [COPENHAGEN], COPENHAGEN, null, 480).as).toBe('480');
 		// The zone text is read in, unless it is the first zone.
-		expect(pageParams('Nov 13 16:40', 0, false, [COPENHAGEN, CHENNAI], CPH, 'Asia/Kolkata').in).toBe('Asia/Kolkata');
-		expect(pageParams('Nov 13 16:40', 0, false, [COPENHAGEN, CHENNAI], CPH, CPH).in).toBe('');
+		expect(pageParams('Nov 13 16:40', 0, false, [COPENHAGEN, CHENNAI], COPENHAGEN, 'Asia/Kolkata').in).toBe('Asia/Kolkata');
+		expect(pageParams('Nov 13 16:40', 0, false, [COPENHAGEN, CHENNAI], COPENHAGEN, CPH).in).toBe('');
 	});
 
 	it('shares a link that opens the same view for anyone, at any time', () => {
