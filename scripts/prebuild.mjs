@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 // Set by Cloudflare's build machine.
 const { WORKERS_CI, WORKERS_CI_BRANCH } = process.env;
 
-if (WORKERS_CI === '1' && WORKERS_CI_BRANCH === 'main') {
+if (WORKERS_CI === '1' && WORKERS_CI_BRANCH) {
 	for (const script of ['check', 'test']) {
 		const { status } = spawnSync('npm', ['run', script], { stdio: 'inherit' });
 		if (status !== 0) {
