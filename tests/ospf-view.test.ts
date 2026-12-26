@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AREAS_DATABASE, COMPLEX_DATABASE, OSPF_SAMPLES, SIMPLE_DATABASE } from '../src/lib/ospf/examples';
 import { parseDatabase } from '../src/lib/ospf/parse';
-import { LANE, NODE, explain, sweepView } from '../src/lib/ospf/view';
+import { FAN, type GraphLayout, LANE, NODE, explain, sweepView } from '../src/lib/ospf/view';
 import { idText } from '../src/lib/ospf/spf';
 import type { AreaLsas } from '../src/lib/ospf/table';
 import { type Adapter, type Change, V2, sweep, sweepTable } from '../src/lib/ospf/whatif';
@@ -23,6 +23,68 @@ function* everyDrawing() {
 		}
 	}
 }
+
+// A database of point-to-point links, each [router, router, cost, cost back], for the shapes the
+// samples do not have.
+type Link = [number, number, number, number];
+function linksDatabase(links: Link[]) {
+	const ids = [...new Set(links.flatMap(([a, b]) => [a, b]))].sort((a, b) => a - b);
+	const lsa = (id: number) => {
+		const ends = links.flatMap(([a, b, there, back], i) => (a === id ? [{ to: b, cost: there, i, host: 1 }] : b === id ? [{ to: a, cost: back, i, host: 2 }] : []));
+		return [
+			'  LS age: 5',
+			'  Options: (No TOS-capability, DC)',
+			'  LS Type: Router Links',
+			`  Link State ID: 192.0.2.${id}`,
+			`  Advertising Router: 192.0.2.${id}`,
+			'  LS Seq Number: 80000002',
+			`  Number of Links: ${ends.length}`,
+			...ends.flatMap(({ to, cost, i, host }) => [
+				'',
+				'    Link connected to: another Router (point-to-point)',
+				`     (Link ID) Neighboring Router ID: 192.0.2.${to}`,
+				`     (Link Data) Router Interface address: 172.16.${i}.${host}`,
+				'      Number of MTID metrics: 0',
+				`       TOS 0 Metrics: ${cost}`,
+			]),
+		].join('\n');
+	};
+	return `R1#show ip ospf database router\n\n            OSPF Router with ID (192.0.2.1) (Process ID 1)\n\n                Router Link States (Area 0)\n\n${ids.map(lsa).join('\n\n')}\n`;
+}
+const drawn = (links: Link[]) => explain(parseDatabase(linksDatabase(links))).graph!;
+const MOST = 65535;
+const spokes = (hub: number, first: number, count: number, cost = MOST) => Array.from({ length: count }, (_, i): Link => [hub, first + i, cost, cost]);
+const SHAPES: Record<string, Link[]> = {
+	'long links from one router': [[1, 2, 10, MOST], [2, 3, 10, MOST], [3, 4, 10, MOST], [4, 5, 10, MOST], [1, 3, MOST, MOST], [1, 4, MOST, MOST], [1, 5, MOST, MOST], [2, 4, MOST, MOST], [2, 5, MOST, MOST]],
+	'long links to two routers in one column': [[1, 2, 10, MOST], [2, 3, 10, MOST], [2, 4, 10, MOST], [1, 3, MOST, MOST], [1, 4, MOST, MOST]],
+	'a hub with 60 neighbors': spokes(1, 2, 60),
+	'a hub with 60 neighbors, from one of them': [[1, 2, 10, 10], ...spokes(2, 3, 60)],
+	'two hubs with the same 20 neighbors': [...spokes(1, 2, 20, 10), ...spokes(30, 2, 20)],
+	'20 leaves with four spines, from a leaf': [30, 31, 32, 33].flatMap((spine) => spokes(spine, 1, 20)),
+};
+
+// Each cost as drawn: 12px mono, 7.2px a character, centred on its point.
+const costsOf = (g: GraphLayout) => g.edges.flatMap((e) => e.labels.flatMap((l, k) => (l ? [{ ...l, half: (String(e.costs[k]).length * NODE.char) / 2 }] : [])));
+function touching(g: GraphLayout) {
+	const costs = costsOf(g);
+	return costs.flatMap((p, i) => costs.slice(i + 1).filter((q) => Math.abs(p.x - q.x) < p.half + q.half + 2 && Math.abs(p.y - q.y) < 12).map((q) => JSON.stringify([p, q])));
+}
+const underBox = (g: GraphLayout) => costsOf(g).filter((p) => g.nodes.some((n) => p.x + p.half > n.x && p.x - p.half < n.x + g.nodeWidth && p.y + 5 > n.y && p.y - 5 < n.y + NODE.height));
+// The links that run through a box other than their own two.
+const throughBox = (g: GraphLayout) =>
+	g.edges.filter((e) => {
+		for (let s = 0; s + 3 < e.curve.length; s += 3) {
+			const [p0, c1, c2, p3] = e.curve.slice(s, s + 4);
+			for (let i = 1; i < 40; i++) {
+				const t = i / 40;
+				const u = 1 - t;
+				const x = u ** 3 * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t ** 3 * p3.x;
+				const y = u ** 3 * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t ** 3 * p3.y;
+				if (g.nodes.some((n) => n.key !== e.from && n.key !== e.to && x > n.x && x < n.x + g.nodeWidth && y > n.y && y < n.y + NODE.height)) return true;
+			}
+		}
+		return false;
+	});
 
 const hops = (v: ReturnType<typeof explain>, prefix: string) =>
 	v.routes.find((r) => r.prefix === prefix)!.hops.map((h) => [h.nextHop, h.router, h.out].join(' '));
@@ -235,49 +297,78 @@ describe('explain: problems and areas', () => {
 
 describe('explain: the drawing', () => {
 	it('draws no link through a box other than its own two, from every router of both samples, with and without each failure', () => {
-		for (const { name, g } of everyDrawing()) {
-			for (const e of g.edges) {
-				const [p0, c1, c2, p3] = e.curve;
-				for (let i = 1; i < 40; i++) {
-					const t = i / 40;
-					const u = 1 - t;
-					const x = u ** 3 * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t ** 3 * p3.x;
-					const y = u ** 3 * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t ** 3 * p3.y;
-					const inside = g.nodes.find((n) => n.key !== e.from && n.key !== e.to && x > n.x && x < n.x + g.nodeWidth && y > n.y && y < n.y + NODE.height);
-					expect(inside?.key, `${name}: ${e.from} to ${e.to}`).toBeUndefined();
-				}
-			}
-		}
+		for (const { name, g } of everyDrawing()) expect(throughBox(g).map((e) => `${e.from} to ${e.to}`), name).toEqual([]);
 	});
 
 	it('arches a link that skips a column above the boxes', () => {
 		const g = explain(parseDatabase(SIMPLE_DATABASE)).graph!;
 		const backup = g.edges.find((e) => e.from === 'r:192.0.2.1' && e.to === 'r:192.0.2.4')!;
-		expect(backup.curve[1].y).toBe(NODE.margin);
-		expect(Math.min(...g.nodes.map((n) => n.y))).toBe(NODE.margin + LANE);
-		expect(backup.labels.every((l) => l && l.y < NODE.margin + LANE)).toBe(true);
+		const boxes = Math.min(...g.nodes.map((n) => n.y));
+		expect(boxes).toBeGreaterThanOrEqual(NODE.margin + LANE);
+		expect(Math.min(...backup.curve.map((p) => p.y))).toBeLessThan(boxes);
+		expect(backup.labels.every((l) => l && l.y < boxes - 6)).toBe(true);
+	});
+
+	it.each(Object.entries(SHAPES))('keeps lines out of other boxes, and costs clear of boxes and each other: %s', (_, links) => {
+		const g = drawn(links);
+		expect(throughBox(g)).toEqual([]);
+		expect(underBox(g)).toEqual([]);
+		expect(touching(g)).toEqual([]);
+	});
+
+	it('gives long links from one router a lane each', () => {
+		const g = drawn(SHAPES['long links from one router']);
+		const long = g.edges.filter((e) => e.labels[0]!.y < Math.min(...g.nodes.map((n) => n.y)));
+		expect(long).toHaveLength(5);
+		expect(new Set(long.map((e) => e.labels[0]!.y)).size).toBe(5);
+	});
+
+	it('draws a hub past FAN neighbors as one line with branches, each with both costs on its neighbor’s row', () => {
+		const starts = (count: number) => new Set(drawn(spokes(1, 2, count)).edges.map((e) => e.curve[0].y)).size;
+		expect(starts(FAN)).toBe(FAN);
+		expect(starts(FAN + 1)).toBe(1);
+		const g = drawn(spokes(1, 2, 60));
+		for (const e of g.edges) {
+			const box = g.nodes.find((n) => n.key === e.to)!;
+			for (const l of e.labels) expect(l!.y > box.y && l!.y < box.y + NODE.height).toBe(true);
+		}
+	});
+
+	it('keeps lines and costs out of boxes in 300 random areas', () => {
+		let seed = 7;
+		const below = (n: number) => {
+			seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+			return (seed >>> 16) % n;
+		};
+		const cost = () => [1, 10, 100, 1000, MOST][below(5)];
+		let long = 0;
+		for (let n = 0; n < 300; n++) {
+			const count = 4 + below(11);
+			const links: Link[] = [];
+			for (let i = 2; i <= count; i++) links.push([1 + below(i - 1), i, cost(), cost()]);
+			for (let i = below(count); i > 0; i--) {
+				const [a, b] = [1 + below(count), 1 + below(count)];
+				if (a < b && !links.some(([p, q]) => p === a && q === b)) links.push([a, b, cost(), cost()]);
+			}
+			const g = drawn(links);
+			long += g.edges.filter((e) => e.labels[0]!.y < Math.min(...g.nodes.map((box) => box.y))).length;
+			expect(throughBox(g), JSON.stringify(links)).toEqual([]);
+			expect(underBox(g), JSON.stringify(links)).toEqual([]);
+		}
+		expect(long).toBeGreaterThan(50);
 	});
 });
 
 describe('explain: cost labels', () => {
 	it('keeps every pair of costs apart, from every router of both samples, with and without each failure', () => {
-		for (const { name, g } of everyDrawing()) {
-			// Each label as drawn: 11px mono, about 6.6px a character, centred on its point.
-			const labels = g.edges.flatMap((e) => e.labels.flatMap((l, k) => (l ? [{ ...l, width: String(e.costs[k]).length * 6.6 }] : [])));
-			for (let i = 0; i < labels.length; i++)
-				for (let j = i + 1; j < labels.length; j++) {
-					const [p, q] = [labels[i], labels[j]];
-					const touch = Math.abs(p.x - q.x) < (p.width + q.width) / 2 + 2 && Math.abs(p.y - q.y) < 12;
-					expect(touch, `${name}: ${JSON.stringify([p, q])}`).toBe(false);
-				}
-		}
+		for (const { name, g } of everyDrawing()) expect(touching(g), name).toEqual([]);
 	});
 
 	it('keeps the two costs of a link apart when both are 65535', () => {
 		const g = explain(parseDatabase(COMPLEX_DATABASE.replace(/(TOS 0 Metrics: )\d+/g, '$165535'))).graph!;
 		const pairs = g.edges.filter((e) => e.labels[0] && e.labels[1] && g.nodes.find((n) => n.key === e.from)!.x !== g.nodes.find((n) => n.key === e.to)!.x);
 		expect(pairs.length).toBeGreaterThan(0);
-		for (const { labels: [p, q] } of pairs) expect(Math.abs(p!.x - q!.x) >= 5 * 6.6 + 2 || Math.abs(p!.y - q!.y) >= 12).toBe(true);
+		for (const { labels: [p, q] } of pairs) expect(Math.abs(p!.x - q!.x) >= 5 * NODE.char + 2 || Math.abs(p!.y - q!.y) >= 12).toBe(true);
 	});
 });
 

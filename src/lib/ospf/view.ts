@@ -128,10 +128,11 @@ export interface Point {
 export interface GraphEdge {
 	from: string;
 	to: string;
-	// A cubic curve: start, two control points, end. Between neighboring columns it runs from the
-	// right of one box to the left of the next; within a column it bulges to the right; past a
-	// column it arches through the band above the boxes, so it crosses none.
-	curve: [Point, Point, Point, Point];
+	// Cubic curves end to end: a start, then two control points and an end for each. Between
+	// neighboring columns it runs from the right of one box to the left of the next; within a
+	// column it bulges to the right; past a column it runs in a lane of its own above the boxes,
+	// and up or down to a box between the columns, so it crosses none.
+	curve: Point[];
 	// Each end's cost toward the other (null where that end has no link, or a network's 0).
 	costs: [number | null, number | null];
 	// Where each cost is drawn: on the curve, near the end it belongs to.
@@ -182,8 +183,18 @@ export interface OspfView {
 
 // width is the narrowest box; char is one character of the 12px mono name, pad its room each side.
 export const NODE = { width: 120, height: 42, columnGap: 84, rowGap: 22, margin: 10, char: 7.2, pad: 8 } as const;
-// The band above the boxes that links skipping a column arch through.
-export const LANE = 36;
+// The height of a lane above the boxes, for links that skip a column: room for a 12px cost.
+export const LANE = 16;
+// The room between the lowest lane's band and the boxes.
+const LANE_CLEAR = 8;
+// The step between the lines that run up or down between two columns, beside the boxes.
+const TRACK = 8;
+// Past this many links on one side of a box, their curves would merge at it and no cost could be
+// told from the next, so they leave as one line that branches at each neighbor's row.
+export const FAN = 8;
+// The most links a neighbor may have on that side for it, such as a leaf's to its spines: every
+// other one's costs then stand clear of the next's.
+const BRANCHES = 5;
 // Paths written out for a chosen route; equal-cost paths can multiply.
 export const MAX_PATHS = 8;
 
@@ -624,6 +635,28 @@ function pathsTo(ends: string[], last: (end: string, cost: number) => string | n
 	return { paths: all.slice(0, MAX_PATHS).map(sentence), more: Math.max(0, all.length - MAX_PATHS), onPath };
 }
 
+// The radius of a bend in a line that turns.
+const BEND = 8;
+
+// A line through points, each turn rounded, as cubic curves end to end.
+function bend(points: Point[]): Point[] {
+	const line = points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+	const toward = (from: Point, to: Point, distance: number): Point => {
+		const length = Math.hypot(to.x - from.x, to.y - from.y);
+		return { x: from.x + ((to.x - from.x) * distance) / length, y: from.y + ((to.y - from.y) * distance) / length };
+	};
+	const out = [line[0]];
+	const straight = (to: Point) => out.push(out.at(-1)!, to, to);
+	for (let i = 1; i < line.length - 1; i++) {
+		const [before, corner, after] = [line[i - 1], line[i], line[i + 1]];
+		const r = Math.min(BEND, Math.hypot(corner.x - before.x, corner.y - before.y) / 2, Math.hypot(after.x - corner.x, after.y - corner.y) / 2);
+		straight(toward(corner, before, r));
+		out.push(toward(corner, before, r * 0.45), toward(corner, after, r * 0.45), toward(corner, after, r));
+	}
+	straight(line.at(-1)!);
+	return out;
+}
+
 // Columns by the number of links from the root in the tree, rows ordered by their parents' rows;
 // what the tree does not reach goes in a last column. The boxes stay where the area as pasted puts
 // them (`placed`), so nothing moves when the what-if takes something away; what is drawn on them,
@@ -664,14 +697,14 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 	// The columns move apart for long costs, such as a stub router's 65535, so the two on a link stay
 	// clear of each other: at 0.3 and 0.7 along it they are 0.316 of the gap apart.
 	const digits = Math.max(1, ...[db, afterDb].flatMap((d) => adapter.links(d).map((l) => String(l.metric).length)));
-	const columnGap = Math.max(NODE.columnGap, Math.ceil((digits * NODE.char + 4) / 0.316));
-	const x = (k: string) => NODE.margin + depth.get(k)! * (w + columnGap);
+	const gap = Math.max(NODE.columnGap, Math.ceil((digits * NODE.char + 4) / 0.316));
 	const nodes: GraphNode[] = [...depth.keys()].map((k) => ({
 		key: k,
 		kind: k.startsWith('r:') ? 'router' : 'network',
 		label: label(k),
 		sub: k === result.root ? 'root' : reached.has(k) ? `cost ${reached.get(k)!.cost}` : away.includes(k) ? 'taken away' : 'not reached',
-		x: x(k),
+		// Set below, once the links say how far apart the columns stand.
+		x: 0,
 		y: y(row.get(k)!),
 		root: k === result.root,
 		reached: reached.has(k),
@@ -710,22 +743,16 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 	};
 	const pairs = pairsOf(db);
 	const now = afterDb === db ? pairs : pairsOf(afterDb);
-	// A link past a column arches above the boxes, which move down to leave it room.
-	const long = [...pairs.values()].some(({ a, b }) => Math.abs(depth.get(a)! - depth.get(b)!) > 1);
-	const lane = long ? LANE : 0;
-	for (const n of nodes) n.y += lane;
 	const nodeOf = new Map(nodes.map((n) => [n.key, n]));
-	const at = ([p0, c1, c2, p3]: GraphEdge['curve'], t: number): Point => {
+	const at = ([p0, c1, c2, p3]: Point[], t: number): Point => {
 		const u = 1 - t;
 		const f = (k: 'x' | 'y') => u * u * u * p0[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t * t * t * p3[k];
 		return { x: Math.round(f('x')), y: Math.round(f('y')) };
 	};
 	let bulge = false;
-	// Each link's two ends, then where on each box it attaches: a box spreads the lines on one
-	// side along its height, ordered by where they go, so neither they nor their costs meet.
 	const links = [...pairs.values()].map(({ key, a, b, slot, costs, back }) => {
 		const [left, right, swap] = depth.get(a)! <= depth.get(b)! ? [a, b, false] : [b, a, true];
-		return { key, a, b, slot, left, right, swap, costs, back, span: depth.get(right)! - depth.get(left)! };
+		return { key, a, b, slot, left, right, swap, costs, back, from: depth.get(left)!, to: depth.get(right)! };
 	});
 	// Of parallel links, only those at the lowest cost from the parent's end carry the tree.
 	const cheapest = new Map<string, number>();
@@ -737,54 +764,154 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 			if (c !== null && p.back[0] && p.back[1]) cheapest.set(k, Math.min(cheapest.get(k) ?? Infinity, c));
 		}
 	}
-	const sides = new Map<string, { link: number; end: 0 | 1; toward: number }[]>();
-	const attach = (key: string, side: 'left' | 'right', link: number, end: 0 | 1, toward: number) => {
-		const k = `${key} ${side}`;
-		sides.set(k, [...(sides.get(k) ?? []), { link, end, toward }]);
-	};
-	links.forEach((l, i) => {
-		const ly = nodeOf.get(l.left)!.y;
-		const ry = nodeOf.get(l.right)!.y;
-		if (l.span === 0) {
-			attach(l.left, 'right', i, 0, ry);
-			attach(l.right, 'right', i, 1, ly);
-		} else if (l.span === 1) {
-			attach(l.left, 'right', i, 0, ry);
-			attach(l.right, 'left', i, 1, ly);
-		}
-	});
-	const portY = new Map<string, number>();
-	for (const [k, list] of sides) {
-		const node = nodeOf.get(k.slice(0, k.lastIndexOf(' ')))!;
-		list.sort((p, q) => p.toward - q.toward || p.link - q.link);
-		list.forEach((p, i) => portY.set(`${p.link} ${p.end}`, Math.round(node.y + (NODE.height * (i + 1)) / (list.length + 1))));
+
+	// Each link past a column takes the lowest lane (1) above every shorter one it runs over, so
+	// one arch stands inside another; of equally long ones, those to lower rows run lower.
+	const rows = (l: (typeof links)[number]) => row.get(l.left)! + row.get(l.right)!;
+	const lanes = new Map<number, number>();
+	const long = links.map((l, i) => ({ l, i })).filter(({ l }) => l.to - l.from > 1);
+	long.sort((p, q) => p.l.to - p.l.from - (q.l.to - q.l.from) || rows(q.l) - rows(p.l) || p.i - q.i);
+	for (const { l, i } of long) {
+		const under = [...lanes].filter(([j]) => links[j].from < l.to && l.from < links[j].to).map(([, lane]) => lane);
+		lanes.set(i, Math.max(0, ...under) + 1);
 	}
-	const edges: GraphEdge[] = links.map(({ key, a, b, slot, left, right, swap, costs: was, back: wasBack, span }, i) => {
+	const laneCount = Math.max(0, ...lanes.values());
+	const band = laneCount ? laneCount * LANE + LANE_CLEAR : 0;
+	const laneY = (i: number) => NODE.margin + LANE * (laneCount - lanes.get(i)!) + 6;
+	for (const n of nodes) n.y += band;
+
+	// A box at the top of its column is left upward; any other by its side, then up between the
+	// columns, as the boxes above it are in the way.
+	const top = columns.map((keys) => Math.min(...(keys ?? []).map((k) => row.get(k)!)));
+	const isTop = (key: string) => row.get(key) === top[depth.get(key)!];
+
+	// The links on each side of each box.
+	type Side = 'left' | 'right';
+	const beside = new Map<string, number[]>();
+	const add = (key: string, side: Side, link: number) => beside.set(`${key} ${side}`, [...(beside.get(`${key} ${side}`) ?? []), link]);
+	links.forEach((l, i) => {
+		const past = l.to - l.from > 1;
+		if (!past || !isTop(l.left)) add(l.left, 'right', i);
+		if (!past || !isTop(l.right)) add(l.right, l.from === l.to ? 'right' : 'left', i);
+	});
+	// The hub's end of each link drawn as a branch of one line. A neighbor with more than
+	// `BRANCHES` links on that side has no room for costs beside it, so there every link keeps its
+	// curve. With more than two, the costs of every other one stand farther along (`apart`), and
+	// the columns move apart for them.
+	const hubEnd = new Map<number, 0 | 1>();
+	const apart = new Set<number>();
+	for (const [k, list] of beside) {
+		const side: Side = k.endsWith(' right') ? 'right' : 'left';
+		const next = list.filter((i) => links[i].to - links[i].from === 1 && !hubEnd.has(i));
+		const other = (i: number) => (side === 'right' ? `${links[i].right} left` : `${links[i].left} right`);
+		if (next.length > FAN && next.every((i) => beside.get(other(i))!.length <= BRANCHES))
+			for (const i of next) {
+				hubEnd.set(i, side === 'right' ? 0 : 1);
+				if (beside.get(other(i))!.length > 2) apart.add(links[i].from);
+			}
+	}
+
+	// The lines that run up or down beside the boxes, each on a track of its own: from the boxes
+	// outward, the links to the lanes, highest first, then one for each hub. The columns move
+	// apart to leave the room between them to the costs.
+	const tracks = new Map<string, number>();
+	const used = new Map<string, number>();
+	const track = (key: string, side: Side, line: string) => {
+		const k = `${key} ${side} ${line}`;
+		const beside = `${depth.get(key)} ${side}`;
+		if (tracks.has(k)) return;
+		used.set(beside, (used.get(beside) ?? 0) + 1);
+		tracks.set(k, used.get(beside)!);
+	};
+	for (const [i] of [...lanes].sort(([i, p], [j, q]) => q - p || i - j)) {
+		if (!isTop(links[i].left)) track(links[i].left, 'right', `${i}`);
+		if (!isTop(links[i].right)) track(links[i].right, 'left', `${i}`);
+	}
+	for (const [i, end] of hubEnd) track(end === 0 ? links[i].left : links[i].right, end === 0 ? 'right' : 'left', 'hub');
+	const columnsUsed = Math.max(...depth.values()) + 1;
+	const columnX: number[] = [NODE.margin];
+	for (let c = 1; c < columnsUsed; c++) columnX.push(columnX[c - 1] + w + gap * (apart.has(c - 1) ? 2 : 1) + TRACK * ((used.get(`${c - 1} right`) ?? 0) + (used.get(`${c} left`) ?? 0)));
+	for (const n of nodes) n.x = columnX[depth.get(n.key)!];
+	const trackX = (key: string, side: Side, line: string) => {
+		const n = tracks.get(`${key} ${side} ${line}`)! * TRACK;
+		return side === 'right' ? nodeOf.get(key)!.x + w + n : nodeOf.get(key)!.x - n;
+	};
+
+	// Where each link meets its box: a box spreads the lines on one side along its height, those
+	// to the lanes first, then by where they go, so neither they nor their costs meet.
+	const portY = new Map<string, number>();
+	const portNth = new Map<string, number>();
+	for (const [k, list] of beside) {
+		const key = k.slice(0, k.lastIndexOf(' '));
+		const node = nodeOf.get(key)!;
+		const towardOf = (i: number) => (lanes.has(i) ? -lanes.get(i)! : nodeOf.get(links[i].left === key ? links[i].right : links[i].left)!.y);
+		const isHub = (i: number) => hubEnd.has(i) && (hubEnd.get(i) === 0 ? links[i].left : links[i].right) === key;
+		const hub = list.filter(isHub);
+		const ports = list.filter((i) => !isHub(i)).map((i) => ({ of: [i], toward: towardOf(i) }));
+		if (hub.length) ports.push({ of: hub, toward: hub.reduce((sum, i) => sum + towardOf(i), 0) / hub.length });
+		ports.sort((p, q) => p.toward - q.toward || p.of[0] - q.of[0]);
+		ports.forEach((p, n) =>
+			p.of.forEach((i) => {
+				portY.set(`${i} ${key}`, Math.round(node.y + (NODE.height * (n + 1)) / (ports.length + 1)));
+				portNth.set(`${i} ${key}`, n);
+			}),
+		);
+	}
+	// On top of a box, the links that end there come before those that start there, the higher
+	// lanes outside.
+	const portX = new Map<string, number>();
+	for (const n of nodes.filter((n) => isTop(n.key))) {
+		const above = [...lanes].filter(([i]) => links[i].left === n.key || links[i].right === n.key);
+		const place = ([i, lane]: [number, number]) => (links[i].right === n.key ? lane - laneCount - 1 : laneCount + 1 - lane);
+		above.sort((p, q) => place(p) - place(q) || p[0] - q[0]);
+		above.forEach(([i], k) => portX.set(`${i} ${n.key}`, Math.round(n.x + (w * (k + 1)) / (above.length + 1))));
+	}
+	const edges: GraphEdge[] = links.map(({ key, a, b, slot, left, right, swap, costs: was, back: wasBack, from, to }, i) => {
 		const current = now.get(key);
 		const removed = !current || !(current.back[0] || current.back[1]);
 		const costs = removed ? was : current.costs;
 		const back = removed ? wasBack : current.back;
 		const l = nodeOf.get(left)!;
 		const r = nodeOf.get(right)!;
-		let curve: GraphEdge['curve'];
-		if (span === 0) {
-			bulge = true;
-			const p0 = { x: l.x + w, y: portY.get(`${i} 0`)! };
-			const p3 = { x: r.x + w, y: portY.get(`${i} 1`)! };
-			curve = [p0, { x: p0.x + NODE.columnGap / 2, y: p0.y }, { x: p3.x + NODE.columnGap / 2, y: p3.y }, p3];
-		} else if (span === 1) {
-			const p0 = { x: l.x + w, y: portY.get(`${i} 0`)! };
-			const p3 = { x: r.x, y: portY.get(`${i} 1`)! };
-			const half = (p3.x - p0.x) / 2;
-			curve = [p0, { x: p0.x + half, y: p0.y }, { x: p3.x - half, y: p3.y }, p3];
-		} else {
-			const p0 = { x: l.x + w / 2, y: l.y };
-			const p3 = { x: r.x + w / 2, y: r.y };
-			curve = [p0, { x: p0.x, y: NODE.margin }, { x: p3.x, y: NODE.margin }, p3];
-		}
 		// Every other parallel link carries its costs nearer its ends, so they do not meet.
 		const nth = slot === null ? 0 : links.slice(0, i).filter((o) => o.slot !== null && o.a === a && o.b === b).length;
-		const ends = span > 1 ? [0.2, 0.8] : nth % 2 ? [0.12, 0.88] : [0.3, 0.7];
+		const ends = nth % 2 ? [0.12, 0.88] : [0.3, 0.7];
+		const leftY = portY.get(`${i} ${left}`)!;
+		const rightY = portY.get(`${i} ${right}`)!;
+		let curve: Point[];
+		let spots: [Point, Point];
+		if (lanes.has(i)) {
+			const y = laneY(i);
+			const start = portX.get(`${i} ${left}`) ?? trackX(left, 'right', `${i}`);
+			const end = portX.get(`${i} ${right}`) ?? trackX(right, 'left', `${i}`);
+			curve = bend([
+				...(portX.has(`${i} ${left}`) ? [{ x: start, y: l.y }] : [{ x: l.x + w, y: leftY }, { x: start, y: leftY }]),
+				{ x: start, y },
+				{ x: end, y },
+				...(portX.has(`${i} ${right}`) ? [{ x: end, y: r.y }] : [{ x: end, y: rightY }, { x: r.x, y: rightY }]),
+			]);
+			// Just past the bend at each end.
+			const room = (c: number | null) => BEND + 4 + Math.ceil((String(c ?? '').length * NODE.char) / 2);
+			spots = [{ x: start + room(swap ? costs[1] : costs[0]), y }, { x: end - room(swap ? costs[0] : costs[1]), y }];
+		} else if (from === to) {
+			bulge = true;
+			const x = l.x + w;
+			curve = [{ x, y: leftY }, { x: x + NODE.columnGap / 2, y: leftY }, { x: x + NODE.columnGap / 2, y: rightY }, { x, y: rightY }];
+			spots = [at(curve, ends[0]), at(curve, ends[1])];
+		} else if (hubEnd.has(i)) {
+			const x = hubEnd.get(i) === 0 ? trackX(left, 'right', 'hub') : trackX(right, 'left', 'hub');
+			curve = bend([{ x: l.x + w, y: leftY }, { x, y: leftY }, { x, y: rightY }, { x: r.x, y: rightY }]);
+			// Both costs on the neighbor's own row, between the tracks on either side.
+			const y = hubEnd.get(i) === 0 ? rightY : leftY;
+			const free = [l.x + w + TRACK * (used.get(`${from} right`) ?? 0), r.x - TRACK * (used.get(`${to} left`) ?? 0)];
+			const nthRow = portNth.get(`${i} ${hubEnd.get(i) === 0 ? right : left}`)!;
+			const [near, far] = !apart.has(from) ? [0.3, 0.7] : nthRow % 2 ? [0.37, 0.87] : [0.13, 0.63];
+			spots = [{ x: Math.round(free[0] + (free[1] - free[0]) * near), y }, { x: Math.round(free[0] + (free[1] - free[0]) * far), y }];
+		} else {
+			const half = (r.x - l.x - w) / 2;
+			curve = [{ x: l.x + w, y: leftY }, { x: l.x + w + half, y: leftY }, { x: r.x - half, y: rightY }, { x: r.x, y: rightY }];
+			spots = [at(curve, ends[0]), at(curve, ends[1])];
+		}
 		const ordered: [number | null, number | null] = swap ? [costs[1], costs[0]] : costs;
 		const before: [number | null, number | null] = swap ? [was[1], was[0]] : was;
 		const lowest = (from: string, to: string, side: 0 | 1) => slot === null || (costs[side] !== null && costs[side] === cheapest.get(`${from} ${to}`) && back[0] && back[1]);
@@ -794,7 +921,7 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 			to: right,
 			curve,
 			costs: ordered,
-			labels: [ordered[0] === null ? null : at(curve, ends[0]), ordered[1] === null ? null : at(curve, ends[1])],
+			labels: [ordered[0] === null ? null : spots[0], ordered[1] === null ? null : spots[1]],
 			tree,
 			onPath: onPath.has(`${a} ${b}`) || onPath.has(`${b} ${a}`),
 			oneWay: !removed && !(back[0] && back[1]),
@@ -803,10 +930,35 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 		};
 	});
 
-	const columnsUsed = Math.max(...nodes.map((n) => depth.get(n.key)!)) + 1;
+	// A cost on a curve that would touch another moves along its own half of the curve to the
+	// nearest free place; those on straight lines have theirs already. Links within a column go
+	// first, as their short curves have the fewest places.
+	type Cost = Point & { half: number };
+	const costAt = (p: Point, cost: number | null): Cost => ({ ...p, half: (String(cost).length * NODE.char) / 2 });
+	const touches = (p: Cost, q: Cost) => Math.abs(p.x - q.x) < p.half + q.half + 2 && Math.abs(p.y - q.y) < 12;
+	const curved = (i: number) => !lanes.has(i) && !hubEnd.has(i);
+	const taken = edges.flatMap((e, i) => (curved(i) ? [] : e.labels.flatMap((p, k) => (p ? [costAt(p, e.costs[k])] : []))));
+	const within = (i: number) => links[i].from === links[i].to;
+	const order = edges.map((_, i) => i).filter(curved).sort((i, j) => Number(within(j)) - Number(within(i)) || i - j);
+	for (const i of order) {
+		const e = edges[i];
+		const from = nodeOf.get(e.from)!.x + w;
+		const to = within(i) ? Infinity : nodeOf.get(e.to)!.x;
+		for (const k of [0, 1] as const) {
+			const spot = e.labels[k];
+			if (!spot) continue;
+			const places = Array.from({ length: 41 }, (_, n) => at(e.curve, k === 0 ? 0.08 + n * 0.01 : 0.92 - n * 0.01))
+				.sort((p, q) => Math.hypot(p.x - spot.x, p.y - spot.y) - Math.hypot(q.x - spot.x, q.y - spot.y))
+				.map((p) => costAt(p, e.costs[k]))
+				.filter((p) => p.x - p.half > from && p.x + p.half < to);
+			const free = [costAt(spot, e.costs[k]), ...places].find((p) => !taken.some((q) => touches(p, q)));
+			if (free) e.labels[k] = { x: free.x, y: free.y };
+			taken.push(free ?? costAt(spot, e.costs[k]));
+		}
+	}
 	return {
-		width: NODE.margin * 2 + columnsUsed * w + (columnsUsed - 1) * columnGap + (bulge ? NODE.columnGap / 2 : 0),
-		height: lane + NODE.margin * 2 + tallest * NODE.height + (tallest - 1) * NODE.rowGap,
+		width: columnX[columnsUsed - 1] + w + NODE.margin + (bulge ? NODE.columnGap / 2 : 0),
+		height: band + NODE.margin * 2 + tallest * NODE.height + (tallest - 1) * NODE.rowGap,
 		nodeWidth: w,
 		nodes,
 		edges,
