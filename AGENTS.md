@@ -999,9 +999,15 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   the address bar. The drawing (`layout` in `view.ts`) puts each router and LAN in a column by
   links from the root, the tree solid in the text colour, unused links in `--field-edge`, one-way
   links dashed in `--mark-warn`, and the chosen route's paths in the accent (the one green). A
-  link that skips a column arches through a band above the boxes, never through one, and a box
-  spreads the lines on one side along its height, so costs never meet; tests check both from
-  every router of both samples. Each cost sits on its line near the end it belongs to. The table
+  link that skips a column runs in a lane of its own above the boxes, never through one, going up
+  or down between the columns where another box is in the way (2026-12-26, issue 30: the arches
+  shared one band, so two from one router printed their costs over each other, and one to a lower
+  row went behind the boxes above it). A box spreads the lines on one side along its height; past
+  eight neighbors on a side (`FAN`) they leave as one line that branches at each neighbor's row,
+  as 60 curves merged into a blot, unless a neighbor has more than five links there. A cost that
+  would still touch another slides along its curve; in a dense area with many links inside one
+  column a pair can still touch (4 of 1,500 random areas). Tests check this from every router of
+  the samples, on hubs, spines and leaves, and on random areas. Each cost sits on its line near the end it belongs to. The table
   is the way in for screen readers; the drawing is hidden from them. Screenshots were taken with
   headless Chrome (`--headless=new --screenshot`) against `astro dev --host 127.0.0.1`: Chrome
   refused `[::1]`, and it will not go narrower than about 500px, so phone widths were taken

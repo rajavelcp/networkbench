@@ -7,10 +7,12 @@ import { svg } from '../../lib/svg';
 const classes = (...names: (string | false)[]) => names.filter(Boolean).join(' ');
 
 export function drawGraph(g: GraphLayout): HTMLElement {
-	const edges = g.edges.map((e) => {
-		const [p0, c1, c2, p3] = e.curve;
+	// The tree over the links it does not use, and the chosen path over both, as branches share a line.
+	const rank = (e: GraphLayout['edges'][number]) => (e.onPath ? 2 : e.tree ? 1 : 0);
+	const edges = [...g.edges].sort((a, b) => rank(a) - rank(b)).map((e) => {
+		const [start, ...rest] = e.curve.map((p) => `${p.x},${p.y}`);
 		return svg('path', {
-			d: `M${p0.x},${p0.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${p3.x},${p3.y}`,
+			d: `M${start} C${rest.join(' ')}`,
 			class: classes('edge', e.tree && 'tree', e.onPath && 'on-path', e.oneWay && 'one-way', e.removed && 'removed'),
 		});
 	});
