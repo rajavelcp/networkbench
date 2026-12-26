@@ -129,7 +129,7 @@ the automation playground's work and the time zone converter's sites.
 ## Repository map
 
 ```text
-.github/workflows/  Check (every push), Check outside hosts (weekly), Update MAC vendor list (monthly),
+.github/workflows/  Check (every push), Check outside hosts (weekly), Check vendor CVEs (every four hours), Update MAC vendor list (monthly),
                     Update cloud ranges (daily)
 public/             Served as they are: _headers, robots.txt, icons, data/ (MAC vendors, cloud ranges)
 scripts/            update-oui.mjs, which rebuilds public/data/oui.txt from the IEEE lists; update-cloud-ranges.mjs,
@@ -403,8 +403,9 @@ privacy check in AGENTS.md).
 
 `https://data.networkbench.net/cve/latest.json` is a public file of at most ten recent CVEs from
 network vendors, newest first: those in CISA's KEV catalog or with CVSS 9.0 or higher. Rajavel's
-Lantern app writes it to an R2 bucket every 15 minutes, with a new `generated_at` even when nothing
-changed; this repository only reads it. The bucket's CORS rules let only networkbench.net read it,
+Lantern app writes it to an R2 bucket every 15 minutes. `generated_at` is how far Lantern has read
+NVD (since 2026-12-26; before, when the file was written, so an old list could pass for a current
+one): a quiet week moves it, an NVD outage does not. The same content is in `cve/latest.txt`. This repository only reads it. The bucket's CORS rules let only networkbench.net read it,
 so a local or preview build shows the plain link and the list's failure message.
 
 - `src/lib/cve-feed.ts` fetches the file and checks every field (tests in `tests/cve-feed.test.ts`):
@@ -418,7 +419,7 @@ so a local or preview build shows the plain link and the list's failure message.
   (one row, two on a phone, more on the narrowest and with large text), so nothing below it moves.
 - `src/pages/advisories.astro` lists every entry, with the sources, NVD's notice and the note that
   the list is not complete in the page itself. A stale file is listed under "Not updated since".
-- The weekly host check fails when the file is stale, unreadable or closed to browsers.
+- The "Check vendor CVEs" workflow fails when the list is stale or unreadable.
 
 ## Outside services
 
@@ -2087,18 +2088,21 @@ The tests fall into four kinds:
   (the colour tokens keep their contrast in both themes),
   `worker-client.test.ts`, `service.test.ts` and `dns-relay.test.ts`.
 - **Vendor CVEs**: `cve-feed.test.ts` (the file's checks, and which pages may fetch it).
-- **Live check**: `tests/hosts-live.test.ts`, skipped by `npm test` because it needs the
-  network. `npm run test:live` runs it.
+- **Live checks**: `tests/hosts-live.test.ts` (`npm run test:live`) and `tests/cve-live.test.ts`
+  (`npm run test:cves`), skipped by `npm test` because they need the network.
 
 Scheduled workflows:
 
 - **Check outside hosts** (`.github/workflows/check-hosts.yml`), Mondays at 05:23 UTC: asks
   every outside service a real question and fails if an answer comes from, or redirects to, a
   host the tool's page does not allow, or if IANA's lists name a server IP WHOIS cannot reach. It
-  also fails if the live `security.txt` is missing or has fewer than 90 days left. Two checks are
-  skipped, with the reason in the log, instead of failing: crt.sh when it says it is too busy, and
-  the vendor CVE file when Cloudflare's Bot fight mode stops GitHub's machine, as it does today.
+  also fails if the live `security.txt` is missing or has fewer than 90 days left. The
+  crt.sh check is skipped, with the reason in the log, when crt.sh says it is too busy.
   A failure is retried after ten minutes; a second failure fails the run and GitHub emails it.
+- **Check vendor CVEs** (`.github/workflows/check-cves.yml`), every four hours: fails if the vendor
+  CVE list is unreadable or more than six hours behind, which is when the pages hide it. It reads
+  `latest.txt`, a copy of the file that Bot fight mode lets GitHub's machines fetch; the check of
+  `latest.json` itself is skipped there. Retried and emailed the same way.
 - **Update MAC vendor list** (`.github/workflows/update-oui.yml`), on the 1st of each month:
   rebuilds `public/data/oui.txt` with `scripts/update-oui.mjs` and commits it if it changed,
   which deploys the site.
@@ -2132,6 +2136,12 @@ and host failed. If a service now answers from or redirects to a new host, add t
 tool's `connect` in `src/data/tools.ts`, update the sample in `tests/hosts-live.test.ts` if
 needed, and run `npm run test:live`. If the service was only down, run the workflow again by
 hand from the Actions tab.
+
+**The vendor CVE check failed.** The pages are showing the plain link instead of a CVE. Open
+Lantern's Security view: it says when NVD last answered and what went wrong. If NVD is down, wait;
+Lantern tries again on its own and catches up. If Lantern itself has stopped, look at its Worker's
+logs in Cloudflare. If the message says Cloudflare's bot protection stopped the machine, the list
+may be fine, and the check needs another way in.
 
 **A visitor reports a blocked request.** The notice names the host. Same fix as above: add it to
 `connect` if the service really moved there.

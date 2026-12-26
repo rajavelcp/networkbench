@@ -483,6 +483,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   headline until 2026-12-23, where it read as the headline's subtitle, had no label, and its red
   "Exploited" drew the eye first; Rajavel chose this place from two drawn options. "Exploited" is
   bold, not red. Lantern owns the file's contract; a breaking change there bumps `version`.
+- The list must be kept updated or it is not worth having (Rajavel, 2026-12-26). So the file is dated
+  by how far NVD has been read, and "Check vendor CVEs" emails when it falls six hours behind.
 - When the file fails, is empty or is more than six hours old, the line is a plain link, "Network
   vendor advisories", the same as without JavaScript (Rajavel's choice over an empty line): an old
   CVE must never pass for current, and nothing on the page moves.

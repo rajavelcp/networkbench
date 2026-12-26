@@ -157,6 +157,7 @@ Needs Node.js 22.23.4 or later.
 | `npm run check`         | Type-check the Astro and TypeScript files                       |
 | `npm test`              | Run the unit tests                                              |
 | `npm run test:live`     | Check that the outside services still answer                    |
+| `npm run test:cves`     | Check that the vendor CVE list is current                       |
 | `npm run icons`         | Render the icons from `public/favicon.svg`                      |
 | `npm run update:oui`    | Refresh the MAC vendor list in `public/data/oui.txt`            |
 | `npm run update:clouds` | Refresh the cloud lists in `public/data/`                       |
