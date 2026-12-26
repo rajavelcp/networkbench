@@ -8,7 +8,6 @@ import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { findTool } from '../src/data/tools';
 import { allows } from '../src/lib/csp';
-import { CVE_FEED_URL, readFeed } from '../src/lib/cve-feed';
 import { parseAddress } from '../src/lib/ip';
 import { UNLISTED_DOMAIN_RDAP, asnServer, bootstrap, ipServer } from '../src/lib/rdap';
 import { MIN_DAYS_LEFT, SECURITY_TXT_URL, daysLeft } from '../src/lib/security-txt';
@@ -165,21 +164,6 @@ describe.runIf(import.meta.env.MODE === 'live')('outside services', { timeout: 1
 			}
 			expect(await follow('/tools/myip/', url)).toBe(200);
 		});
-	});
-
-	// The file behind the line under the intro and /advisories/, which Lantern writes every 15
-	// minutes. Without the Origin header the bucket sends no CORS headers. Cloudflare's Bot fight mode
-	// asks GitHub's machines to prove they are a browser, which a script cannot, so there this is
-	// skipped: only a run from another machine checks the file. The pages never show an old one.
-	it('the network vendor CVEs are current, and a browser may read them', async (context) => {
-		const response = await fetch(CVE_FEED_URL, { headers: { origin: 'https://networkbench.net' }, redirect: 'manual', signal: AbortSignal.timeout(20000) });
-		if (response.headers.get('cf-mitigated') === 'challenge') context.skip("Cloudflare's bot protection stopped this machine");
-		expect(response.status).toBe(200);
-		expect(response.headers.get('access-control-allow-origin')).toMatch(/^(\*|https:\/\/networkbench\.net)$/);
-		const feed = readFeed(await response.json());
-		expect(feed, 'the file is not one the pages can read').not.toBeNull();
-		expect(feed!.unusable, 'entries the pages leave out').toBe(0);
-		expect(feed!.stale, `the file was last written ${feed!.generated.toISOString()}`).toBe(false);
 	});
 });
 
