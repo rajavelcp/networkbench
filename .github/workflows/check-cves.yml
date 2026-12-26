@@ -1,13 +1,15 @@
-# Checks every four hours that the vendor CVE list is still being updated (tests/cve-live.test.ts).
+# Checks every hour that the vendor CVE list is still being updated (tests/cve-live.test.ts).
 # My Lantern app writes the list, and the pages hide it once it is more than six hours behind; without
 # this check nobody would know. GitHub emails a failed scheduled run to whoever last changed the
-# schedule below, and again every four hours until it is fixed. Run it by hand from the Actions tab
+# schedule below, and again after each failed run until it is fixed. GitHub starts
+# scheduled runs hours late or skips them (with a four-hourly schedule, two of four ran on
+# 2026-12-26), so expect a run every few hours, not every hour. Run it by hand from the Actions tab
 # too. A failed check is run once more ten minutes later, and only a second failure fails the run.
 name: Check vendor CVEs
 
 on:
   schedule:
-    - cron: '41 */4 * * *' # every four hours, at 41 minutes past
+    - cron: '41 * * * *' # every hour, at 41 minutes past
   workflow_dispatch:
 
 permissions:

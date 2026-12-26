@@ -129,7 +129,7 @@ the automation playground's work and the time zone converter's sites.
 ## Repository map
 
 ```text
-.github/workflows/  Check (every push), Check outside hosts (weekly), Check vendor CVEs (every four hours), Update MAC vendor list (monthly),
+.github/workflows/  Check (every push), Check outside hosts (weekly), Check vendor CVEs (hourly), Update MAC vendor list (monthly),
                     Update cloud ranges (daily)
 public/             Served as they are: _headers, robots.txt, icons, data/ (MAC vendors, cloud ranges)
 scripts/            update-oui.mjs, which rebuilds public/data/oui.txt from the IEEE lists; update-cloud-ranges.mjs,
@@ -2099,7 +2099,8 @@ Scheduled workflows:
   also fails if the live `security.txt` is missing or has fewer than 90 days left. The
   crt.sh check is skipped, with the reason in the log, when crt.sh says it is too busy.
   A failure is retried after ten minutes; a second failure fails the run and GitHub emails it.
-- **Check vendor CVEs** (`.github/workflows/check-cves.yml`), every four hours: fails if the vendor
+- **Check vendor CVEs** (`.github/workflows/check-cves.yml`), hourly, though GitHub starts
+  scheduled runs hours late or skips some: fails if the vendor
   CVE list is unreadable or more than six hours behind, which is when the pages hide it. It reads
   `latest.txt`, a copy of the file that Bot fight mode lets GitHub's machines fetch; the check of
   `latest.json` itself is skipped there. Retried and emailed the same way.
