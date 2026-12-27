@@ -1,0 +1,200 @@
+// What would keep a Markdown text from showing as meant, by NetBox's reading of it (render.ts), with a
+// fix where there is one that cannot be wrong. Where GitHub reads the same line in another way, the
+// message says so; that was compared with GitHub's own parser, cmark-gfm.
+import { pluralCount } from '../format';
+import { endBorder, readMarks, separatorAligns, splitRow } from './cells';
+import { isTableStart, type Rendered } from './render';
+import { type Block, findTables, type Table, textBlocks } from './table';
+
+export interface Check {
+	// Counted from 1.
+	line: number;
+	message: string;
+	// "note": it shows as meant in NetBox, but not elsewhere.
+	kind: 'warn' | 'note';
+	fix?: { label: string; apply: (text: string) => string };
+}
+
+const ITEM = /^ {0,3}(?:\d+\.|[*+-]) +\S/;
+const NESTED = /^( {1,3})(?:\d+\.|[*+-]) +\S/;
+
+const editLines = (change: (lines: string[]) => void) => (text: string) => {
+	const lines = text.split('\n');
+	change(lines);
+	return lines.join('\n');
+};
+// `at` counts from 0: the blank line goes before it.
+const blankLine = (at: number): Check['fix'] => ({ label: 'Add a blank line', apply: editLines((lines) => lines.splice(at, 0, '')) });
+
+const hasPipe = (line: string) => readMarks(line).pipes.length > 0;
+const looksLikeSeparator = (line: string) => /^[\s|:\-\u2010-\u2015\u2212\u00a0]+$/.test(line) && /[-\u2010-\u2015\u2212]/.test(line) && line.includes('|');
+const cellsOf = (line: string, header: string) => splitRow(line.trim(), header.trim().startsWith('|') || endBorder(header.trim()));
+
+export function checkText(text: string, rendered: Rendered): Check[] {
+	const tables = findTables(text);
+	const checks = textBlocks(text).flatMap((block) => {
+		const table = tables.find((t) => t.from >= block.from && t.from < block.from + block.lines.length);
+		return [...(table ? tableChecks(block, table) : brokenTable(block)), ...listChecks(block, table)];
+	});
+	checks.push(...tagChecks(text, rendered.removed));
+	return checks.sort((a, b) => a.line - b.line);
+}
+
+function tableChecks({ from, lines }: Block, table: Table): Check[] {
+	const checks: Check[] = [];
+	const start = table.from - from;
+	const above = lines[start - 1];
+	// A heading or a rule ends before the table by itself.
+	if (above !== undefined && !/^#|^ {0,3}(?:([-*_]) *)(?:\1 *){2,}$|^(?:=+|-+) *$/.test(above)) {
+		checks.push({ line: table.from + 1, kind: 'warn', message: 'The table has text right above it, so NetBox shows it as plain text. It needs a blank line before it. GitHub does not need one.', fix: blankLine(table.from) });
+	}
+	const header = lines[start];
+	const columns = table.aligns.length;
+	const rows = lines.slice(start + 2);
+	const at = (i: number) => table.from + 2 + i;
+	const second = rows.findIndex((_, i) => i > 0 && looksLikeSeparator(rows[i]) && isTableStart(rows.slice(i - 1)));
+	// From here on the lines are no longer rows of this table, though they are shown as such.
+	let end = rows.length;
+	if (second > 0) {
+		end = second - 1;
+		checks.push({ line: at(end) + 1, kind: 'warn', message: 'Another table starts here, with no blank line before it, so its lines become rows of the table above.', fix: blankLine(at(end)) });
+	}
+	const loose = rows.findIndex((row, i) => i < end && columns > 1 && !hasPipe(row));
+	if (loose >= 0) {
+		const all = rows.slice(loose).every((row) => !hasPipe(row));
+		checks.push({ line: at(loose) + 1, kind: 'warn', message: 'This line has no | but follows a table with no blank line between, so it becomes a row of it.', fix: all ? blankLine(at(loose)) : undefined });
+		if (all) end = loose;
+	}
+	rows.slice(0, end).forEach((row, i) => {
+		const line = at(i) + 1;
+		const cells = cellsOf(row, header);
+		const { inCode } = readMarks(row.trim());
+		const extra = cells.slice(columns).filter((cell) => cell.trim()).length;
+		if (extra) checks.push({ line, kind: 'warn', message: `This row has ${pluralCount(cells.length, 'cell')} and the heading ${columns}, so the last ${extra === 1 ? 'one is' : `${extra} are`} not shown. If a | belongs to the text, write it as \\|.` });
+		else if (cells.length < columns && inCode.some((p) => !p.escaped)) checks.push({ line, kind: 'warn', message: 'Two backticks on this line pair up across a |, so cells run together. Write a backtick that is only text as \\`.' });
+	});
+	[header, ...rows.slice(0, end)].forEach((row, i) => {
+		const { inCode } = readMarks(row);
+		const line = i ? at(i - 1) + 1 : table.from + 1;
+		if (inCode.some((p) => p.escaped)) {
+			checks.push({
+				line,
+				kind: 'warn',
+				message: 'NetBox shows the backslash of a \\| that stands inside `code`, where a | needs none. GitHub does need it there.',
+				fix: {
+					label: 'Remove the backslash',
+					apply: editLines((all) => {
+						const { inCode: found } = readMarks(all[line - 1]);
+						for (const { at: place, escaped } of found.sort((a, b) => b.at - a.at)) if (escaped) all[line - 1] = all[line - 1].slice(0, place) + all[line - 1].slice(place + 1);
+					}),
+				},
+			});
+		} else if (inCode.length && cellsOf(row, header).length === columns) checks.push({ line, kind: 'note', message: 'This row has a | inside `code`. NetBox shows it as written, but GitHub ends the cell there unless it is written as \\|.' });
+	});
+	return checks;
+}
+
+// Lines meant as a table that NetBox does not take for one.
+function brokenTable({ from, lines }: Block): Check[] {
+	if (/^ {4}/.test(lines[0])) return [];
+	const separator = lines.findIndex((line, i) => i > 0 && looksLikeSeparator(line) && hasPipe(lines[i - 1]));
+	if (separator > 0) {
+		const header = lines[separator - 1];
+		const line = from + separator + 1;
+		const written = lines[separator].replace(/[\u2010-\u2015\u2212]+/g, '---').replace(/\u00a0/g, ' ');
+		const columns = cellsOf(header, header).length;
+		const cells = cellsOf(written, header);
+		const aligns = separatorAligns(cells);
+		const fixed = `|${Array.from({ length: columns }, (_, i) => ({ '': '---', left: ':---', center: ':---:', right: '---:' })[aligns[i] ?? '']).join('|')}|`;
+		const fix = { label: 'Write it again', apply: editLines((all) => (all[line - 1] = fixed)) };
+		if (written !== lines[separator]) return [{ line, kind: 'warn', message: 'The line under the heading has dashes or spaces of another kind, as Word and Outlook write them, so this shows as plain text and not as a table.', fix }];
+		if (cells.length !== columns) return [{ line, kind: 'warn', message: `The heading has ${pluralCount(columns, 'cell')} and the line under it ${cells.length}, so this shows as plain text and not as a table.`, fix }];
+		return [];
+	}
+	const edged = (line: string | undefined) => line !== undefined && /^\s*\|.*\|\s*$/.test(line);
+	const first = lines.findIndex((line, i) => edged(line) && edged(lines[i + 1]));
+	if (first < 0) return [];
+	const columns = cellsOf(lines[first], lines[first]).length;
+	return [
+		{
+			line: from + first + 1,
+			kind: 'warn',
+			message: 'This looks like a table, but the line of dashes under its heading is missing, so it shows as plain text.',
+			fix: { label: 'Add the line', apply: editLines((all) => all.splice(from + first + 1, 0, `|${'---|'.repeat(columns)}`)) },
+		},
+	];
+}
+
+function listChecks({ from, lines }: Block, table?: Table): Check[] {
+	const checks: Check[] = [];
+	const text = table ? lines.slice(0, table.from - from) : lines;
+	// A heading ends on its own line, so what follows it starts afresh.
+	const start = text.findLastIndex((line) => line.startsWith('#')) + 1;
+	const first = text[start];
+	if (first === undefined || /^(?: {4}| *>| *:)/.test(first)) return checks;
+	const item = text.findIndex((line, i) => i > start && ITEM.test(line));
+	if (!ITEM.test(first)) {
+		if (item > 0) checks.push({ line: from + item + 1, kind: 'warn', message: 'The list has text right above it, so NetBox runs its items together in one paragraph. It needs a blank line before it. GitHub does not need one.', fix: blankLine(from + item) });
+		return checks;
+	}
+	const margin = /^ */.exec(first)![0].length;
+	const nested = text.findIndex((line, i) => i > start && (NESTED.exec(line)?.[1].length ?? 0) > margin);
+	if (nested < 0) return checks;
+	const unit = NESTED.exec(text[nested])![1].length - margin;
+	checks.push({
+		line: from + nested + 1,
+		kind: 'warn',
+		message: `This item is indented by ${pluralCount(unit, 'space')}. NetBox needs four for a list inside a list, so it shows at the level above.`,
+		fix: {
+			label: 'Indent by four',
+			apply: editLines((all) => {
+				for (let i = from + start; i < from + text.length; i++) {
+					const indent = /^ */.exec(all[i])![0].length;
+					if (indent > margin) all[i] = ' '.repeat(margin + Math.round((indent - margin) / unit) * 4) + all[i].trimStart();
+				}
+			}),
+		},
+	});
+	return checks;
+}
+
+// <vlan-id> and the like, which a browser would take for a tag: NetBox and GitHub leave them out.
+function tagChecks(text: string, removed: string[]): Check[] {
+	const lines = text.split('\n');
+	const outside = (line: string, tag: string) => {
+		const { code } = readMarks(line);
+		const found: number[] = [];
+		for (let at = line.indexOf(tag); at >= 0; at = line.indexOf(tag, at + 1)) if (!code.some(([start, end]) => start <= at && at <= end)) found.push(at);
+		return found;
+	};
+	return [...new Set(removed)].flatMap((tag): Check[] => {
+		const line = lines.findIndex((l) => outside(l, tag).length);
+		if (line < 0) return [];
+		return [
+			{
+				line: line + 1,
+				kind: 'warn',
+				message: `${tag} is read as an HTML tag, so it disappears, in NetBox and on GitHub.`,
+				fix: {
+					label: 'Write it as text',
+					apply: editLines((all) => {
+						all.forEach((l, i) => {
+							for (const at of outside(l, tag).reverse()) all[i] = `${all[i].slice(0, at)}&lt;${all[i].slice(at + 1)}`;
+						});
+					}),
+				},
+			},
+		];
+	});
+}
+
+export const fixAll = (text: string, check: (text: string) => Check[]): string => {
+	// One at a time, as each fix can move the lines of the next.
+	for (let i = 0; i < 500; i++) {
+		const next = check(text).find((c) => c.fix);
+		const fixed = next?.fix?.apply(text);
+		if (fixed === undefined || fixed === text) break;
+		text = fixed;
+	}
+	return text;
+};

@@ -250,4 +250,11 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'wireshark-filter(4)', href: 'https://www.wireshark.org/docs/man-pages/wireshark-filter.html', use: 'the display filter' },
 	],
 	'/tools/time/': [],
+	'/tools/markdown-table/': [
+		{ name: 'NetBox: Markdown', href: 'https://netboxlabs.com/docs/netbox/reference/markdown/' },
+		{ name: 'NetBox source: render_markdown', href: 'https://github.com/netbox-community/netbox/blob/main/netbox/utilities/templatetags/builtins/filters.py', use: 'the library, its extensions and the tags NetBox keeps' },
+		{ name: 'Python-Markdown: tables', href: 'https://python-markdown.github.io/extensions/tables/' },
+		{ name: 'Python-Markdown source', href: 'https://github.com/Python-Markdown/markdown', use: 'the rules of the preview, under its BSD license' },
+		{ name: 'GitHub Flavored Markdown Spec', href: 'https://github.github.com/gfm/', use: 'where GitHub reads a line in another way' },
+	],
 };

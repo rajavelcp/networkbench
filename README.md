@@ -73,6 +73,7 @@ only in your browser.
 | [Packet capture builder](https://networkbench.net/tools/capture/) | Capture commands for Cisco and tcpdump |
 | [Packet decoder](https://networkbench.net/tools/packet/) | A pcap file or hex dump, header by header |
 | [Time zone converter](https://networkbench.net/tools/time/) | Log timestamps and change windows |
+| [Markdown table editor](https://networkbench.net/tools/markdown-table/) | Tables as a grid, with NetBox’s preview |
 
 The config tools read Cisco IOS-XE and NX-OS. [What changed](https://networkbench.net/changes/) lists new
 tools, notable changes and the wrong answers I have corrected.

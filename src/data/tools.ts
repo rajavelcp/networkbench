@@ -404,6 +404,16 @@ export const toolGroups: ToolGroup[] = [
 				source: 'Works from the IANA time zone database, as your browser carries it.',
 				keywords: 'timezone utc epoch unix time iso 8601 syslog log correlation change window maintenance meeting planner world clock dst daylight saving cet ist est convert',
 			},
+			{
+				href: '/tools/markdown-table/',
+				icon: 'markdown',
+				title: 'Markdown table editor',
+				text: 'Edit the tables in a Markdown text as a grid, paste cells from Excel, and see what NetBox will show, with the lines it would show wrongly.',
+				short: 'Tables as a grid, with NetBox’s preview',
+				takes: 'Markdown, or cells from Excel',
+				source: 'Follows NetBox 4.7 and the Python-Markdown library it uses, and compares with GitHub’s parser.',
+				keywords: 'markdown md table tables editor reader viewer preview render netbox comments comment documentation docs ipam excel spreadsheet csv tsv cells grid github gitlab readme wiki format pipe align columns generator convert ip plan',
+			},
 		],
 	},
 ];
