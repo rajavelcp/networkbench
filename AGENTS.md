@@ -359,7 +359,7 @@ keep that file, and strike items through with the date when done.
   every row: with 28 tools they were nearly half the list's lines. The search still matches
   `takes`. Rows stand further apart than the lines inside them, group headings are `--text` at
   weight 500, and the detail lines are 0.82rem. The fourth group starts the right column (14
-  tools on each side), so check that split when a tool or group is added. One column below 46rem.
+  tools on the left, 15 on the right since 2026-12-27), so check that split when a tool or group is added. One column below 46rem.
   The lead no longer links `/changes/` (the footer and About do), and the vendor CVE line is
   under the list. "Show all tools" shows only while searching, as the "All" chip does the same
   for a category. A search for vendor CVEs that finds no tool links to `/advisories/`
@@ -1826,6 +1826,26 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Weekends by country (Fri–Sat and others) were considered and dropped (2026-12-05): they need
   a zone-to-country table and CLDR week data, and a zone shared by countries with different
   weekends could not be marked without guessing. Weekends are Saturday and Sunday.
+
+## Markdown table editor
+
+- `/tools/markdown-table/` (2026-12-27, Rajavel's ask, after a NetBox comment took several saves to get right and
+  public table editors were ruled out for privacy), in "Operations"; logic in `src/lib/markdown/`, drawing in
+  `src/ui/markdown/`, tests in `tests/markdown.test.ts`.
+- It is a general Markdown table editor, not a NetBox tool. Only the preview and the checks follow NetBox, and the
+  page says so. It is not to become a general Markdown editor: VS Code does that.
+- What the preview does is read from Python-Markdown's and NetBox's source, never from memory or from how GitHub
+  shows it. `scripts/markdown-fixture.py` runs NetBox's settings on named and random texts and writes
+  `tests/fixtures/markdown-netbox.json`; run it with NetBox's new versions when they change, and correct the versions
+  named on the page. Known to differ: runs of four or more `*`.
+- `render.ts` carries Python-Markdown's BSD license, which has to stay in the file.
+- What the text says about GitHub was compared with cmark-gfm, its own parser. Compare again before adding more.
+- The preview is built as elements from a tree. Never build it from a string of HTML. Images are named, not loaded.
+- The text in the box is the only state: the grid is read from it, and an edit rewrites the lines of that one table.
+  Cells beyond the heading are kept, though NetBox does not show them.
+- A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
+- Left out for now: turning `show` output into a table, which Rajavel may ask for later.
+- Real NetBox comments are never used in samples, tests or screenshots.
 
 ## Cloud service (IP WHOIS)
 

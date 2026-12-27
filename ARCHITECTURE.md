@@ -2070,6 +2070,38 @@ later", `formatGap`), with a link to the other packet in the open row.
 **How it is tested.** `tests/time.test.ts` covers parsing and daylight saving edges;
 `tests/time-plan.test.ts` covers the zone list, the link, the window and the strip.
 
+#### Markdown table editor
+
+- **Page:** `/tools/markdown-table/` (`src/pages/tools/markdown-table.astro`)
+- **Runs:** in the browser
+- **Logic:** `src/lib/markdown/`; tests in `tests/markdown.test.ts`. The grid, the preview and the checks are drawn in
+  `src/ui/markdown/`
+- **What it does:** edits the tables of a Markdown text as a grid, shows the text as NetBox would, and names the lines that
+  would not show as meant.
+
+**How it works.**
+
+1. **Input.** Any Markdown text, or cells copied from a spreadsheet, which become a table where they are pasted
+   (`clipboardTable` and `insertBlock` in `table.ts`). Examples (`?example=simple`, `?example=complex`) are in `examples.ts`.
+2. **Tables** (`table.ts`, `cells.ts`). `findTables` gives each table with its lines in the text. A line splits at each `|`
+   that is not escaped and not in code, as in Python-Markdown. The edits (`addRow`, `moveColumn` and so on) return a new
+   table, and `replaceTable` puts it in place of its own lines. `writeCell` escapes a `|` and a lone backtick, so that a
+   cell stays one cell. "Line up the columns" pads the cells.
+3. **Preview** (`render.ts`). Follows NetBox: Python-Markdown with tables, fenced code, definition lists and `~~`, then
+   NetBox's lists of allowed tags and link schemes. It gives a tree, which `preview.ts` turns into elements one by one.
+   HTML tags other than `<br>` are shown as written, and images are named and not loaded.
+4. **Checks** (`checks.ts`). Text right above or below a table, a line of dashes that is missing or does not fit, cells past
+   the heading, lists with no blank line above or too small an indent, backticks and backslashes that change the cells,
+   and names in `<>` that disappear. Most have a fix; "Fix all" applies them one after the other.
+5. **Undo** covers the box and the grid together, in the page's memory only.
+
+**How it is tested.** `scripts/markdown-fixture.py` ran NetBox's own code on about 300 texts, most of them random, and the
+preview has to give the same structure (`tests/fixtures/markdown-netbox.json`). Random cells have to come back the same after
+they were written and read, and a fix may never turn a table that shows into one that does not.
+
+**Not covered.** Runs of four or more asterisks may show in another way. HTML is not applied, tables in quotes cannot be
+opened in the grid, and texts over 200,000 characters are not read.
+
 ## Testing and automation
 
 Run before every commit: `npm run check` (type-check), `npm test` (unit tests) and

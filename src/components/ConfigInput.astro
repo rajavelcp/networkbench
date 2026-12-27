@@ -16,6 +16,8 @@ interface Props {
 	// The sample buttons, by the ids config-box.ts finds them under; the simple and complex ones
 	// unless a tool has more (the OSPF explainer's areas sample).
 	samples?: { id: string; label: string }[];
+	// The kinds of file the picker offers, where they are not configurations.
+	accept?: string;
 }
 
 const {
@@ -26,6 +28,7 @@ const {
 		{ id: 'simple', label: 'Simple example' },
 		{ id: 'complex', label: 'Complex example' },
 	],
+	accept = '.txt,.cfg,.conf,.log,text/*',
 } = Astro.props;
 ---
 
@@ -45,7 +48,7 @@ const {
 			</span>
 		</span>
 		<textarea id="config" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={placeholder}></textarea>
-		<input type="file" id="file" hidden accept=".txt,.cfg,.conf,.log,text/*" />
+		<input type="file" id="file" hidden accept={accept} />
 	</div>
 	<div class="fields">
 		{platform && <PlatformField />}

@@ -1,0 +1,533 @@
+---
+import ConfigInput from '../../components/ConfigInput.astro';
+import Tool from '../../layouts/Tool.astro';
+---
+
+<Tool
+	title="Markdown table editor"
+	description="Edit Markdown tables as a grid, paste cells from Excel, and see what NetBox will show before you save. The text stays in your browser."
+>
+	<p class="lead">
+		Paste a comment, a README or cells copied from Excel. Edit its tables as a grid, and copy the whole text back
+		when it is done. The tables work on GitHub and wherever else Markdown tables do. The preview and the checks follow NetBox, which
+		is stricter than most.
+	</p>
+
+	<div class="panes breakout">
+		<ConfigInput label="Markdown" placeholder="Paste Markdown or cells from Excel, or drop a file here" platform={false} accept=".md,.markdown,.txt,text/*">
+			<div class="finish">
+				<span id="copy"></span>
+				<label class="check"><input type="checkbox" id="line-up" /> Line up the columns in the text</label>
+			</div>
+		</ConfigInput>
+		<section class="preview" aria-labelledby="preview-title">
+			<h2 id="preview-title">Preview, as NetBox reads it</h2>
+			<div id="preview"></div>
+			<p class="hint" id="preview-note"></p>
+		</section>
+	</div>
+
+	<div class="results breakout" id="results"></div>
+
+	<details class="reference">
+		<summary>How the preview works, and where NetBox and GitHub differ</summary>
+		<div class="ref-body">
+			<h2>What the preview follows</h2>
+			<p>
+				NetBox turns comments into HTML with the Python-Markdown library and a few settings of its own. The preview follows the
+				rules of both, as they are in NetBox 4.7 with Python-Markdown 3.11. I compared it with the output of that code on some
+				300 texts, most of them random. It shows the same structure, not NetBox’s colors and fonts. Runs of four or more
+				asterisks may show in another way.
+			</p>
+			<p>
+				HTML tags are the exception. <code>&lt;br&gt;</code> makes a new line, and the other tags NetBox allows are shown as
+				they are written. Images are not loaded. Links use the list of schemes NetBox has by default, which an administrator can change.
+			</p>
+			<h2>Where NetBox and GitHub differ</h2>
+			<ul>
+				<li>A table or a list right under a line of text needs a blank line between them in NetBox. GitHub does not need one.</li>
+				<li>A list inside a list needs four spaces in NetBox. Two are enough on GitHub.</li>
+				<li>
+					A <code>|</code> inside <code>`code`</code> stays as it is in NetBox. GitHub needs <code>\|</code> there, and NetBox then
+					shows the backslash.
+				</li>
+				<li>GitHub makes a link of an address such as <code>https://example.com</code>. NetBox does so only inside <code>&lt;</code> and <code>&gt;</code>.</li>
+				<li>Check boxes, <code>- [ ]</code>, are a GitHub feature. NetBox shows the brackets.</li>
+			</ul>
+			<h2>In the grid</h2>
+			<p>
+				Tab goes to the next cell and Enter to the one below, adding a row after the last. Shift and Enter puts a line break,
+				<code>&lt;br&gt;</code>, in the cell. Cells copied from a spreadsheet fill the grid from the cell you paste them in. A
+				<code>|</code> you type gets the backslash it needs. Only the lines of the table you edit change.
+			</p>
+		</div>
+	</details>
+
+	<p class="source">
+		The text is read and changed in your browser. It is not sent anywhere, kept on this device or put in the address bar, so
+		copy it before you close the page.
+	</p>
+</Tool>
+
+<script>
+	import { configBox } from '../../lib/config-box';
+	import { debounce } from '../../lib/debounce';
+	import { $, chipSwitch, copyButton, make, makeButton, scrollRegion } from '../../lib/dom';
+	import { pluralCount } from '../../lib/format';
+	import { checkText, fixAll } from '../../lib/markdown/checks';
+	import { MARKDOWN_SAMPLES } from '../../lib/markdown/examples';
+	import { render } from '../../lib/markdown/render';
+	import { clipboardTable, findTables, insertBlock, lineUpAll, newTable, replaceTable, type Table, tableLines } from '../../lib/markdown/table';
+	import { checkList } from '../../ui/markdown/checks';
+	import { tableGrid } from '../../ui/markdown/grid';
+	import { previewNodes } from '../../ui/markdown/preview';
+
+	// Longer than any comment; past it each key press would wait.
+	const MAX_TEXT = 200_000;
+	const MAX_UNDO = 200;
+	// Changes in one place within this time undo as one.
+	const TOGETHER_MS = 1500;
+
+	const results = $('#results');
+	const preview = scrollRegion($('#preview'), 'Preview');
+	const previewNote = $('#preview-note');
+	const lineUp = $<HTMLInputElement>('#line-up');
+	const { box, outcome, openLinked } = configBox({
+		samples: MARKDOWN_SAMPLES,
+		result: '#results',
+		replaced: () => {
+			record('');
+			chosen = 0;
+			update();
+		},
+		typed: () => {
+			if (own) return;
+			record('typed');
+			updateLater();
+		},
+		refused: (message) => outcome.say(message),
+	});
+	const updateLater = debounce(update, 200);
+
+	let tables: Table[] = [];
+	// The text that `tables` was read from.
+	let read = '';
+	let chosen = 0;
+
+	// ---- Undo, over the box and the grid together ----
+
+	let now = '';
+	let undone: string[] = [];
+	const done: string[] = [];
+	let latest = { key: '', at: 0 };
+	// Call after the text changed.
+	function record(key: string) {
+		if (box.value === now) return;
+		if (!key || key !== latest.key || Date.now() - latest.at > TOGETHER_MS) done.push(now);
+		if (done.length > MAX_UNDO) done.shift();
+		latest = { key, at: Date.now() };
+		undone = [];
+		now = box.value;
+		showUndo();
+	}
+	const step = (from: string[], to: string[]) => {
+		const text = from.pop();
+		if (text === undefined) return;
+		to.push(now);
+		now = text;
+		latest = { key: '', at: 0 };
+		write(text);
+		update();
+		showUndo();
+	};
+	const undo = makeButton('btn-quiet', 'Undo', () => step(done, undone));
+	const redo = makeButton('btn-quiet', 'Redo', () => step(undone, done));
+	function showUndo() {
+		undo.setAttribute('aria-disabled', String(!done.length));
+		redo.setAttribute('aria-disabled', String(!undone.length));
+	}
+
+	// Puts a text in the box from the page itself, and tells configBox() that it was edited.
+	let own = false;
+	function write(text: string) {
+		const { scrollTop, scrollLeft } = box;
+		box.value = text;
+		[box.scrollTop, box.scrollLeft] = [scrollTop, scrollLeft];
+		own = true;
+		box.dispatchEvent(new Event('input'));
+		own = false;
+	}
+	function edit(text: string, key = '') {
+		updateLater.cancel();
+		write(text);
+		record(key);
+	}
+
+	// ---- The result ----
+
+	const grid = tableGrid((change, key) => {
+		// The box may have changed since the grid was drawn, with its update still waiting.
+		if (box.value !== read) tables = findTables(box.value);
+		const table = change(tables[chosen]);
+		edit(replaceTable(box.value, table, lineUp.checked), key && `${chosen} ${key}`);
+		tables = findTables((read = box.value));
+		showText();
+		// As it was typed: written and read again, a cell with one backtick would look different.
+		return { ...tables[chosen], rows: table.rows };
+	});
+	const checksArea = make('div');
+	const chips = make('div', 'chips-row');
+	const gridArea = make('div', 'grid-area', chips, grid.element);
+	const add = makeButton('btn-quiet', 'Add a table', () => {
+		const text = box.value;
+		const end = text.trimEnd().length;
+		edit(insertBlock(text, end, text.length, `${tableLines(newTable(), lineUp.checked).join('\n')}\n`).text);
+		chosen = findTables(box.value).length - 1;
+		update();
+		grid.focus(0, 0);
+	});
+	results.append(
+		checksArea,
+		make('section', 'block', make('div', 'head-row', make('h2', '', 'Edit the table'), make('span', 'buttons', add, undo, redo)), gridArea),
+	);
+	$('#copy').append(copyButton(() => box.value, 'Copy all'));
+	$('#copy button').className = 'btn';
+
+	// The preview, the checks and the outcome, which follow each key press in the grid too.
+	function showText() {
+		const text = box.value;
+		if (!text.trim() || text.length > MAX_TEXT) {
+			preview.replaceChildren(make('p', 'muted', text.trim() ? 'This text is too long to preview.' : 'What you paste shows here.'));
+			checksArea.replaceChildren();
+			previewNote.textContent = '';
+			outcome.say(text.trim() ? `This text is over ${MAX_TEXT.toLocaleString('en')} characters, which is more than this tool reads.` : '');
+			return;
+		}
+		const rendered = render(text);
+		preview.replaceChildren(...previewNodes(rendered));
+		previewNote.textContent = rendered.html ? 'NetBox applies the HTML tags in this text. The preview only shows them.' : '';
+		const checks = checkText(text, rendered);
+		checksArea.replaceChildren(
+			checks.length
+				? checkList(checks, { goTo, fix: (check) => repair(check.fix!.apply(text)), fixAll: () => repair(fixAll(text, (t) => checkText(t, render(t)))) })
+				: make('p', 'note ok', 'No line found that NetBox would show in another way than it is meant.'),
+		);
+		outcome.say(`${pluralCount(tables.length, 'table')}. ${checks.length ? `${pluralCount(checks.length, 'line')} to check.` : 'Nothing to check.'}`);
+	}
+
+	function update() {
+		const text = (read = box.value);
+		tables = text.length > MAX_TEXT ? [] : findTables(text);
+		chosen = Math.max(0, Math.min(chosen, tables.length - 1));
+		if (tables.length && lineUpAll(text, true) === text) lineUp.checked = true;
+		showText();
+		grid.element.hidden = !tables.length;
+		chips.replaceChildren();
+		if (!tables.length) return chips.append(make('p', 'hint', text.trim() ? 'There is no table in the text yet.' : 'Add a table to start from nothing, or paste one above.'));
+		if (tables.length > 1) {
+			const { row, press } = chipSwitch(
+				tables.map((table, i): [string, string] => [String(i), `${i + 1}: ${table.rows[0].filter(Boolean).join(', ') || 'no headings'}`]),
+				String(chosen),
+				(value) => {
+					chosen = Number(value);
+					press(value);
+					grid.draw(tables[chosen]);
+				},
+				{ name: 'Table to edit' },
+			);
+			chips.append(row);
+		}
+		grid.draw(tables[chosen]);
+	}
+
+	// After a fix its button is gone, so the focus goes to the next one, or to what is left.
+	function repair(text: string) {
+		edit(text);
+		update();
+		const next = checksArea.querySelector<HTMLElement>('li .btn-quiet') ?? checksArea.querySelector<HTMLElement>('h2') ?? add;
+		next.focus({ preventScroll: true });
+	}
+
+	function goTo(line: number) {
+		const lines = box.value.split('\n');
+		const start = lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+		box.focus();
+		box.setSelectionRange(start, start + lines[line - 1].length);
+		box.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(box).lineHeight));
+		box.scrollLeft = 0;
+	}
+
+	lineUp.addEventListener('change', () => {
+		edit(lineUpAll(box.value, lineUp.checked));
+		update();
+	});
+
+	// Cells from a spreadsheet become a table where they are pasted; the browser's own undo takes it back.
+	box.addEventListener('paste', (event) => {
+		const rows = clipboardTable(event.clipboardData?.getData('text/plain') ?? '');
+		if (!rows) return;
+		event.preventDefault();
+		const lines = tableLines({ indent: '', aligns: rows[0].map(() => ''), rows }, lineUp.checked).join('\n');
+		const { inserted } = insertBlock(box.value, box.selectionStart, box.selectionEnd, lines);
+		if (!document.execCommand('insertText', false, inserted)) {
+			box.setRangeText(inserted, box.selectionStart, box.selectionEnd, 'end');
+			box.dispatchEvent(new Event('input'));
+		}
+	});
+
+	showUndo();
+	if (!openLinked()) update();
+</script>
+
+<style>
+	.panes {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.5rem 2rem;
+		margin-top: 2.5rem;
+	}
+	.panes :global(.form) {
+		align-content: start;
+		width: auto;
+		margin: 0;
+	}
+	.panes :global(#config) {
+		height: 21rem;
+	}
+	.finish {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1.25rem;
+	}
+	.preview h2 {
+		margin: 0 0 0.35rem;
+		padding: 0.2rem 0;
+		font-size: 0.88rem;
+		font-weight: 500;
+		line-height: 1.6;
+	}
+	#preview {
+		max-height: 30rem;
+		overflow: auto;
+		padding: 0.7rem 0.9rem;
+		border: 1px solid var(--rule);
+		border-radius: 4px;
+		font-size: 0.92rem;
+		line-height: 1.5;
+	}
+	#preview :global(:is(p, ul, ol, dl, pre, blockquote, table)) {
+		max-width: none;
+		margin: 0 0 0.8rem;
+	}
+	#preview > :global(:last-child) {
+		margin-bottom: 0;
+	}
+	#preview :global(.heading) {
+		font-size: 1rem;
+		font-weight: 600;
+	}
+	#preview :global(.heading.h1) {
+		font-size: 1.25rem;
+	}
+	#preview :global(.heading.h2) {
+		font-size: 1.12rem;
+	}
+	#preview :global(:is(ul, ol)) {
+		padding-left: 1.4rem;
+	}
+	#preview :global(li :is(ul, ol)) {
+		margin-bottom: 0;
+	}
+	#preview :global(blockquote) {
+		padding-left: 0.9rem;
+		border-left: 1px solid var(--field-edge);
+		color: var(--muted);
+	}
+	#preview :global(table) {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	#preview :global(:is(th, td)) {
+		padding: 0.4rem 0.8rem 0.4rem 0;
+		border-bottom: 1px solid var(--rule);
+		text-align: left;
+		vertical-align: top;
+	}
+	#preview :global(th) {
+		font-weight: 600;
+	}
+	#preview :global(:is(th, td).center),
+	.results :global(.grid .center textarea) {
+		text-align: center;
+	}
+	#preview :global(:is(th, td).right),
+	.results :global(.grid .right textarea) {
+		text-align: right;
+	}
+	#preview :global(:is(.html, .image)) {
+		color: var(--faint);
+		font-family: var(--font-mono);
+		font-size: 0.85em;
+	}
+	#preview :global(.link) {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+
+	.results :global(.block h2) {
+		margin: 0;
+		font-size: 1.05rem;
+	}
+	.results :global(.head-row) {
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.buttons) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+	.results :global([aria-disabled='true']) {
+		border-color: var(--rule);
+		color: var(--faint);
+		cursor: default;
+	}
+	.results :global(.checks ul) {
+		margin: 0;
+		padding: 0;
+		border-top: 1px solid var(--rule);
+		list-style: none;
+	}
+	.results :global(.checks li) {
+		display: grid;
+		grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+		align-items: baseline;
+		gap: 0.3rem 1rem;
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--rule);
+		font-size: 0.92rem;
+	}
+	.results :global(.checks .what) {
+		overflow-wrap: anywhere;
+	}
+	.results :global(.chips-row .chips) {
+		margin-bottom: 1rem;
+	}
+	.results :global(.chips-row .chip) {
+		max-width: 100%;
+		text-align: left;
+		overflow-wrap: anywhere;
+	}
+	.results :global(.grid-tools:not([hidden])) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem 2rem;
+		margin-bottom: 0.8rem;
+	}
+	.results :global(.group) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.results :global(.group .where) {
+		min-width: 4.6rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.results :global(.group [aria-pressed='true']) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.results :global(.align) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		margin-left: 0.4rem;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+	.results :global(.align select) {
+		width: auto;
+		padding: 0.2rem 0.4rem;
+		font-size: 0.82rem;
+	}
+	.results :global(.grid table) {
+		min-width: 100%;
+		border-collapse: collapse;
+	}
+	.results :global(.grid :is(th, td)) {
+		height: 1px;
+		padding: 0;
+		border: 1px solid var(--rule);
+		font-weight: 400;
+		text-align: left;
+		vertical-align: top;
+	}
+	.results :global(.grid th) {
+		background: var(--code-bg);
+	}
+	.results :global(.grid td:is(.in-row, .in-column)) {
+		background: color-mix(in srgb, var(--accent) 5%, transparent);
+	}
+	/* The cell's text, drawn unseen in the same place, gives the box its width and height. */
+	.results :global(.cell) {
+		display: grid;
+		min-width: 6rem;
+		max-width: 26rem;
+		height: 100%;
+	}
+	.results :global(.cell::after) {
+		content: attr(data-text) ' ';
+		visibility: hidden;
+		white-space: pre-wrap;
+	}
+	.results :global(.cell::after),
+	.results :global(.cell textarea) {
+		grid-area: 1 / 1;
+		min-width: 0;
+		min-height: 2.1rem;
+		padding: 0.4rem 0.6rem;
+		border: 0;
+		border-radius: 0;
+		background: none;
+		font-family: var(--font-mono);
+		font-size: 0.85rem;
+		line-height: 1.5;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		resize: none;
+	}
+	.results :global(.grid th .cell::after),
+	.results :global(.grid th textarea) {
+		font-weight: 500;
+	}
+	.results :global(.cell textarea:focus) {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+
+	@media (min-width: 64rem) {
+		.panes {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		#preview {
+			height: 21rem;
+			max-height: none;
+			box-sizing: border-box;
+		}
+	}
+	@media (max-width: 560px) {
+		.panes :global(#config) {
+			height: 13rem;
+		}
+		.results :global(.checks li) {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.results :global(.checks .what) {
+			grid-area: 2 / 1 / 3 / -1;
+		}
+	}
+</style>
