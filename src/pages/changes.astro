@@ -283,18 +283,18 @@ const months: { name: string; entries: Entry[] }[] = [
 type Correction = { tool: string; href: string; date: string; html: string; pulls?: number[] };
 const corrections: Correction[] = [
 	{
-		tool: 'Config remediation',
-		href: '/tools/config-remediation/',
-		date: '2026-12-25',
-		html: 'Some commands were wrong or in an unsafe order, and could remove settings or cut off access. Routes, BGP neighbors, VNIs, vPC, HSRP addresses and QoS or control plane policies could be lost, and EIGRP or IS-IS interfaces could turn passive. If you used it, check that device, and make any commands you have not used yet again.',
-		pulls: [23, 26, 27],
-	},
-	{
 		tool: 'Markdown table editor',
 		href: '/tools/markdown-table/',
 		date: '2026-12-28',
 		html: 'Editing a cell made a table row of a line of text right under the table, and the warning about that line went away. If you edited such a table, check that the text below it is not in its last row.',
 		pulls: [58],
+	},
+	{
+		tool: 'Config remediation',
+		href: '/tools/config-remediation/',
+		date: '2026-12-25',
+		html: 'Some commands were wrong or in an unsafe order, and could remove settings or cut off access. Routes, BGP neighbors, VNIs, vPC, HSRP addresses and QoS or control plane policies could be lost, and EIGRP or IS-IS interfaces could turn passive. If you used it, check that device, and make any commands you have not used yet again.',
+		pulls: [23, 26, 27],
 	},
 	{
 		tool: 'Config sanitizer',
