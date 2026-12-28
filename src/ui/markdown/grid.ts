@@ -77,6 +77,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 	// One for the row or the column of the chosen cell.
 	const action = (label: string, name: string, may: () => boolean, run: () => void, pressed?: () => boolean) => {
 		const button = wire(label, () => chosen && may(), run, pressed && (() => chosen && pressed()));
+		button.addEventListener('click', () => !chosen && said('Choose a cell in the table first'));
 		if (name) button.setAttribute('aria-label', name);
 		return button;
 	};
@@ -126,6 +127,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			),
 			apart(action('Delete column', '', () => columns() > 1, () => deleteColumn(column))),
 		),
+		make('p', 'first', 'Choose a cell to use these.'),
 	);
 
 	const bold = (edge: Edge) =>
@@ -162,6 +164,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		column = Math.min(column, columns() - 1);
 		where.row.textContent = !chosen ? 'Row' : row ? `Row ${row}` : 'Heading';
 		where.column.textContent = chosen ? `Column ${column + 1}` : 'Column';
+		tools.classList.toggle('has-cell', chosen);
 		showButtons();
 		for (const cell of cells()) {
 			const box = cell.closest('td, th')!;
@@ -284,6 +287,8 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		if (!isCell(target)) return;
 		row = Number(target.dataset.row);
 		column = Number(target.dataset.column);
+		// Takes away the words about choosing a cell.
+		if (!chosen) said('');
 		chosen = true;
 		if (arriving) target.select();
 		place();
