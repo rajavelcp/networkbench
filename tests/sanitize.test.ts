@@ -337,12 +337,18 @@ describe('the page’s request', () => {
 		expect(once()).toBe(once());
 	});
 
-	it('reads a long configuration in good time', () => {
-		const text = Array.from({ length: 20_000 }, (_, i) => `interface Vlan${i}\n description link ${i}\n ip address 10.${i % 200}.${i % 250}.1 255.255.255.0\n ip access-group ACL${i % 3000} in`).join('\n');
+	it('takes no more time for each line of a long configuration than of a short one', () => {
+		const text = (interfaces: number) => Array.from({ length: interfaces }, (_, i) => `interface Vlan${i}\n description link ${i}\n ip address 10.${i % 200}.${i % 250}.1 255.255.255.0\n ip access-group ACL${i % 3000} in`).join('\n');
 		// Processor time, as the other test files run at the same time and the clock counts them too.
-		const start = process.cpuUsage();
-		run(text);
-		expect(process.cpuUsage(start).user / 1000).toBeLessThan(6000);
+		const time = (interfaces: number) => {
+			const start = process.cpuUsage();
+			run(text(interfaces));
+			return process.cpuUsage(start).user;
+		};
+		// The two are compared, as a limit in seconds failed on a slow machine (2026-12-28). Eight times the
+		// lines take about eight times as long, and 64 times where each line reads all the others.
+		time(2_500);
+		expect(time(20_000) / time(2_500)).toBeLessThan(24);
 	}, 30_000);
 });
 
