@@ -117,6 +117,20 @@ describe('tables in a text', () => {
 		const [table] = t.findTables('| A | B |\n|---|---|\n| 1 | 2 | 3 |');
 		expect(t.tableLines(table)).toContain('| 1 | 2 | 3 |');
 	});
+	it('takes one out, with a blank line', () => {
+		const [first] = t.findTables(text);
+		expect(t.removeTable(text, first)).toBe(text.replace(`${T}\n\n`, ''));
+		expect(t.removeTable(T, t.findTables(T)[0])).toBe('');
+	});
+	it('finds the table and the row a change was in', () => {
+		const tables = t.findTables(text);
+		const other = t.replaceTable(text, t.setCell(1, 1, '9')(tables[1]));
+		expect(t.tableAt(other, t.findTables(other), t.changedPart(text, other))).toEqual({ index: 1, row: 1 });
+		const outside = text.replace('Intro', 'In');
+		expect(t.tableAt(outside, t.findTables(outside), t.changedPart(text, outside))).toBeNull();
+		expect(t.changedPart('aa', 'aaa')).toEqual({ start: 2, end: 3 });
+		expect(t.changedPart('aaa', 'aa')).toEqual({ start: 2, end: 2 });
+	});
 	it('lines up the columns, and takes it back', () => {
 		const lined = t.lineUpAll('| A | Name |\n|---:|:---:|\n| 10 | x |', true);
 		expect(lined).toBe('|   A | Name |\n| --: | :--: |\n|  10 |  x   |');
@@ -142,6 +156,15 @@ describe('edits', () => {
 		expect(t.columnIsCode(code, 1)).toBe(true);
 		expect(t.toggleCode(1)(code).rows).toEqual(table.rows);
 		expect(t.columnIsCode(t.setCell(1, 1, '`a` and `b`')(table), 1)).toBe(false);
+	});
+	it('says where a column can be put in code', () => {
+		expect(t.canToggleCode(table, 1)).toBe(true);
+		expect(t.canToggleCode(t.setCell(1, 1, '`a`, `b`')(table), 1)).toBe(false);
+		expect(t.canToggleCode(t.setCell(1, 1, '')(table), 1)).toBe(false);
+	});
+	it('counts the cells a paste writes over, without the one pasted into', () => {
+		expect(t.overwritten(table, 0, 0, [['x', 'y'], ['1', '']])).toBe(2);
+		expect(t.overwritten(table, 1, 1, [['x'], ['y']])).toBe(0);
 	});
 	it('fills cells and grows the table to hold them', () => {
 		expect(t.fillCells(1, 1, [['a', 'b'], ['c', 'd']])(table).rows).toEqual([['A', 'B', ''], ['1', 'a', 'b'], ['', 'c', 'd']]);

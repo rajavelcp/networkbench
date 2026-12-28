@@ -93,6 +93,33 @@ export function replaceTable(text: string, table: Table, lineUp = false): string
 	return lines.join('\n');
 }
 
+// Takes a table out, with one of the blank lines that stood round it.
+export function removeTable(text: string, table: Table): string {
+	const lines = text.split('\n');
+	lines.splice(table.from, table.to - table.from);
+	const blank = (at: number) => lines[at] === undefined || !lines[at].trim();
+	if (table.from < lines.length && blank(table.from) && blank(table.from - 1)) lines.splice(table.from, 1);
+	return lines.join('\n');
+}
+
+// Where two texts first and last differ, as a part of the second one.
+export function changedPart(before: string, after: string): { start: number; end: number } {
+	const shorter = Math.min(before.length, after.length);
+	let start = 0;
+	while (start < shorter && before[start] === after[start]) start++;
+	let same = 0;
+	while (same < shorter - start && before[before.length - 1 - same] === after[after.length - 1 - same]) same++;
+	return { start, end: after.length - same };
+}
+
+// The table that holds a whole part of a text, and the row that part starts in.
+export function tableAt(text: string, tables: Table[], { start, end }: { start: number; end: number }): { index: number; row: number } | null {
+	const lineAt = (at: number) => text.slice(0, at).split('\n').length - 1;
+	const [first, last] = [lineAt(start), lineAt(Math.max(start, end - 1))];
+	const index = tables.findIndex((t) => first >= t.from && last < t.to);
+	return index < 0 ? null : { index, row: Math.max(0, first - tables[index].from - 1) };
+}
+
 export function lineUpAll(text: string, lineUp: boolean): string {
 	// Last first, so that the lines before keep their numbers.
 	return findTables(text).reduceRight((out, table) => replaceTable(out, table, lineUp), text);
@@ -157,17 +184,22 @@ export const columnIsCode = (table: Table, column: number) => {
 	const cells = columnCells(table, column);
 	return cells.length > 0 && cells.every(isCodeCell);
 };
+// A cell with a backtick of its own is left as it is, so a column of such cells has nothing to change.
+export const canToggleCode = (table: Table, column: number) => columnIsCode(table, column) || columnCells(table, column).some((cell) => !cell.includes('`'));
 export const toggleCode = (column: number): Change => (table) => {
 	const off = columnIsCode(table, column);
 	return edit((rows) => {
 		for (const row of rows.slice(1)) {
 			const cell = row[column];
-			// A cell with a backtick of its own is left as it is.
 			if (off) row[column] = cell.replace(/^`+|`+$/g, '').trim();
 			else if (cell && !cell.includes('`')) row[column] = `\`${cell}\``;
 		}
 	})(table);
 };
+
+// How many cells a paste would write over that hold another text.
+export const overwritten = (table: Table, row: number, column: number, cells: string[][]) =>
+	cells.flatMap((line, i) => line.filter((cell, j) => (i || j) && table.rows[row + i]?.[column + j] && table.rows[row + i][column + j] !== cell)).length;
 
 // Fills cells from one on, and grows the table where they do not fit.
 export const fillCells = (row: number, column: number, cells: string[][]) =>

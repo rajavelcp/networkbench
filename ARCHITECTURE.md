@@ -2093,7 +2093,8 @@ later", `formatGap`), with a link to the other packet in the open row.
 4. **Checks** (`checks.ts`). Text right above or below a table, a line of dashes that is missing or does not fit, cells past
    the heading, lists with no blank line above or too small an indent, backticks and backslashes that change the cells,
    and names in `<>` that disappear. Most have a fix; "Fix all" applies them one after the other.
-5. **Undo** covers the box and the grid together, in the page's memory only.
+5. **Undo** covers the box and the grid together, by button and by key, in the page's memory only. It shows the table and
+   the row it changed (`changedPart` and `tableAt` in `table.ts`).
 
 **How it is tested.** `scripts/markdown-fixture.py` ran NetBox's own code on about 300 texts, most of them random, and the
 preview has to give the same structure (`tests/fixtures/markdown-netbox.json`). Random cells have to come back the same after

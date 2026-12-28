@@ -1843,6 +1843,16 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - The preview is built as elements from a tree. Never build it from a string of HTML. Images are named, not loaded.
 - The text in the box is the only state: the grid is read from it, and an edit rewrites the lines of that one table.
   Cells beyond the heading are kept, though NetBox does not show them.
+- The order on the page (2026-12-28, from a critique with 32 findings): text and preview, the grid, then the checks. An
+  example scrolls to the preview, so the grid is on the same screen. The checks stay below the grid, as a new one
+  would push the cell down while it is typed in; the preview has a fixed height for the same reason.
+- Ctrl+Z goes to the page's own undo in the text and the grid. The browser's undo forgets everything as soon as a script
+  writes in a box, so never leave one of the two to it.
+- In the grid: arriving by Tab, Enter, an arrow or a button selects the cell's text, a click does not, and a grid that is drawn
+  again keeps the caret unselected. Esc goes to the buttons and back, as Tab would choose every cell it passes. No row or
+  column is chosen before a cell is. What a button did is said beside the heading (`role="status"`).
+- A paste into the empty box, an example or a file is not work to lose; anything after it is, until Copy all
+  (`beforeunload`).
 - A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
 - Left out for now: turning `show` output into a table, which Rajavel may ask for later.
 - Real NetBox comments are never used in samples, tests or screenshots.

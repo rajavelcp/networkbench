@@ -211,12 +211,15 @@ const SAID_MS = 1500;
 
 // A button that copies text, then says so for a moment.
 // A drawn icon, if given, goes before the words and stays while they change; a label given as
-// an element (with a part a phone hides, say) comes back whole after "Copied".
-export function copyButton(getText: () => string, label: string | Node = 'Copy', done = 'Copied', icon?: Element) {
+// an element (with a part a phone hides, say) comes back whole after "Copied". `then` hears what
+// it said. With aria-disabled it does nothing, so that an empty box does not empty the clipboard.
+export function copyButton(getText: () => string, label: string | Node = 'Copy', done = 'Copied', icon?: Element, then?: (words: string) => void) {
 	const words = make('span', '', label);
 	const shown = [...words.childNodes];
 	const button = makeButton('btn-quiet', words, async () => {
+		if (button.getAttribute('aria-disabled') === 'true') return;
 		words.textContent = (await toClipboard(getText())) ? done : 'Copy failed';
+		then?.(words.textContent);
 		setTimeout(() => words.replaceChildren(...shown), SAID_MS);
 	});
 	if (icon) button.prepend(icon);
