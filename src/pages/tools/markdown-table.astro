@@ -75,12 +75,11 @@ import Tool from '../../layouts/Tool.astro';
 	import { configBox } from '../../lib/config-box';
 	import { debounce } from '../../lib/debounce';
 	import { $, chipSwitch, copyButton, make, makeButton, scrollRegion } from '../../lib/dom';
-	import { pluralCount } from '../../lib/format';
 	import { type Check, checkText, fixAll } from '../../lib/markdown/checks';
 	import { MARKDOWN_SAMPLES } from '../../lib/markdown/examples';
 	import { render } from '../../lib/markdown/render';
 	import { changedPart, clipboardTable, findTables, insertBlock, lineUpAll, newTable, removeTable, replaceTable, type Table, tableAt, tableLines } from '../../lib/markdown/table';
-	import { checkList } from '../../ui/markdown/checks';
+	import { checkCount, checkLists } from '../../ui/markdown/checks';
 	import { tableGrid } from '../../ui/markdown/grid';
 	import { previewNodes } from '../../ui/markdown/preview';
 
@@ -247,7 +246,7 @@ import Tool from '../../layouts/Tool.astro';
 		said: sayDone,
 		moved: showRow,
 	});
-	const checksArea = make('div');
+	const checksArea = make('div', 'check-lists');
 	const chips = make('div', 'chips-row');
 	const note = make('p', 'hint');
 	const add = makeButton('btn-quiet', 'Add a table at the end', () => {
@@ -319,11 +318,9 @@ import Tool from '../../layouts/Tool.astro';
 		previewNote.textContent = rendered.html ? 'NetBox applies the HTML tags in this text. The preview only shows them.' : '';
 		const checks = (lastChecks = checkText(text, rendered));
 		checksArea.replaceChildren(
-			checks.length
-				? checkList(checks, { goTo, fix: (check) => repair(check.fix!.apply(text)), fixAll: () => repair(fixAll(text, (t) => checkText(t, render(t)))) })
-				: make('p', 'note ok', 'No line found that NetBox would show in another way than it is meant.'),
+			...checkLists(checks, tables.length, { goTo, fix: (check) => repair(check.fix!.apply(text)), fixAll: () => repair(fixAll(text, (t) => checkText(t, render(t)))) }),
 		);
-		say(`${pluralCount(tables.length, 'table')}. ${checks.length ? `${pluralCount(checks.length, 'line')} to check.` : 'Nothing to check.'}`);
+		say(checkCount(checks, tables.length));
 	}
 
 	// `row`: the row to choose in the table that is shown.
@@ -366,7 +363,7 @@ import Tool from '../../layouts/Tool.astro';
 	function repair(text: string) {
 		edit(text);
 		update();
-		const next = checksArea.querySelector<HTMLElement>('li .btn-quiet') ?? checksArea.querySelector<HTMLElement>('h2') ?? add;
+		const next = checksArea.querySelector<HTMLElement>('td .btn-quiet') ?? checksArea.querySelector<HTMLElement>('h2') ?? add;
 		next.focus({ preventScroll: true });
 		sayDone('Fixed');
 	}
@@ -549,23 +546,19 @@ import Tool from '../../layouts/Tool.astro';
 		color: var(--faint);
 		cursor: default;
 	}
-	.results :global(.checks ul) {
-		margin: 0;
-		padding: 0;
-		border-top: 1px solid var(--rule);
-		list-style: none;
+	.results :global(.check-lists > * + *) {
+		margin-top: 2rem;
 	}
-	.results :global(.checks li) {
-		display: grid;
-		grid-template-columns: 4.5rem minmax(0, 1fr) auto;
-		align-items: baseline;
-		gap: 0.3rem 1rem;
-		padding: 0.5rem 0;
-		border-bottom: 1px solid var(--rule);
-		font-size: 0.92rem;
+	.results :global(.checks td) {
+		vertical-align: baseline;
 	}
-	.results :global(.checks .what) {
-		overflow-wrap: anywhere;
+	.results :global(.checks :is(th, td).num) {
+		width: 4rem;
+		color: var(--muted);
+	}
+	.results :global(.checks td.act) {
+		width: 11rem;
+		text-align: right;
 	}
 	.results :global(.chips-row) {
 		min-width: 0;
@@ -747,10 +740,34 @@ import Tool from '../../layouts/Tool.astro';
 		.results :global(.group .apart) {
 			margin-left: 0;
 		}
-		.results :global(.checks li) {
-			grid-template-columns: minmax(0, 1fr) auto;
+		/* A card for each line on a phone: its number and the fix, then the words. */
+		.results :global(.checks thead) {
+			display: none;
 		}
-		.results :global(.checks .what) {
+		.results :global(.checks tr) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			gap: 0 1rem;
+			padding: 0.5rem 0;
+			border-bottom: 1px solid var(--rule);
+		}
+		.results :global(.checks td) {
+			width: auto;
+			padding: 0;
+			border: 0;
+		}
+		.results :global(.checks td.num) {
+			width: auto;
+			text-align: left;
+		}
+		.results :global(.checks td.num)::before {
+			content: 'Line ';
+		}
+		.results :global(.checks td.act) {
+			width: auto;
+		}
+		.results :global(.checks td.what) {
 			grid-area: 2 / 1 / 3 / -1;
 		}
 	}

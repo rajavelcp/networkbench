@@ -41,7 +41,8 @@ function tidy(children: Tree[], pre = false): Tree[] {
 const treeOf = (view: View | string): Tree => (typeof view === 'string' ? view : view.tag === '#entity' ? ENTITIES[view.children[0] as string] : [view.tag, view.attrs, view.children.map(treeOf)]);
 const shown = (text: string) => tidy(render(text).blocks.map(treeOf));
 const checks = (text: string) => checkText(text, render(text));
-const messages = (text: string) => checks(text).map((c) => `${c.line} ${c.message}`);
+const plain = (message: string) => message.replace(/\{\{|\}\}/g, '');
+const messages = (text: string) => checks(text).map((c) => `${c.line} ${plain(c.message)}`);
 const T = '| A | B |\n|---|---|\n| 1 | 2 |';
 const tableCount = (text: string) => JSON.stringify(render(text).blocks).split('"table"').length - 1;
 
@@ -202,11 +203,13 @@ describe('checks', () => {
 		['a list under text', 'text\n- a\n- b', 2, 'list has text', 'text\n\n- a\n- b'],
 		['a list in a list', '- a\n  - b\n    - c\n- d', 2, 'indented by 2 spaces', '- a\n    - b\n        - c\n- d'],
 		['a name in <>', 'vlan <vlan-id> `<vlan-id>`', 1, 'HTML tag', 'vlan &lt;vlan-id> `<vlan-id>`'],
+		['a web address', '(see https://example.com/a_(b)?x=1&y=2).', 1, 'as text and not as a link', '(see <https://example.com/a_(b)?x=1&y=2>).'],
+		['two web addresses in a table', '| A | B |\n|---|---|\n| http://a.example | **https://b.example** |', 3, 'these web addresses', '| A | B |\n|---|---|\n| <http://a.example> | **<https://b.example>** |'],
 		['an escaped | in code', '| A | B |\n|---|---|\n| `a\\|b` | 2 |', 3, 'backslash', '| A | B |\n|---|---|\n| `a|b` | 2 |'],
 	])('finds and fixes %s', (_, text, line, words, fixed) => {
 		const [first] = checks(text);
 		expect(first.line).toBe(line);
-		expect(first.message).toContain(words);
+		expect(plain(first.message)).toContain(words);
 		expect(fixAll(text, checks)).toBe(fixed);
 	});
 
@@ -219,6 +222,30 @@ describe('checks', () => {
 		expect(messages(text)).toEqual([]);
 	});
 
+	it.each(['[a](https://example.com)', '<https://example.com>', '`https://example.com`', '[r]\n\n[r]: https://example.com', '[https://example.com](https://example.com)', '```\nhttps://example.com\n```', '<a href="https://example.com">a</a>', '- [link] a', 'Port\tDesc', '```\na\tb\nc\td\n```', '- a\tb\n- c\td'])('says nothing about %j either', (text) => {
+		expect(messages(text)).toEqual([]);
+	});
+	it('makes a link NetBox shows of each web address it fixes', () => {
+		for (const text of ['https://a.example/x', 'see https://a.example/b?c=1&d=2, or', '- *https://a.example*', "'https://a.example/_x_/'"]) {
+			const fixed = fixAll(text, checks);
+			if (fixed !== text) expect(JSON.stringify(render(fixed)), text).toContain('"href":"https://a.example');
+		}
+		expect(fixAll('- *https://a.example*', checks)).toBe('- *<https://a.example>*');
+	});
+	it('names check boxes once', () => {
+		expect(messages('- [ ] a\n- [x] b\n- c')).toEqual([expect.stringMatching(/^1 Only GitHub makes check boxes.*1 other item/)]);
+	});
+	it('names a code block that is not closed, and nothing after it', () => {
+		expect(messages('text\n- a\n\n```\ntext\n' + T)).toEqual([expect.stringMatching(/^2 /), expect.stringMatching(/^4 The code block/)]);
+		expect(messages('```\na\n```')).toEqual([]);
+	});
+	it('offers a table for uneven lines with tabs, outside "Fix all"', () => {
+		const text = 'Port\tDesc\nGi1\nGi2\tx\ty';
+		const [check] = checks(text);
+		expect(check).toMatchObject({ line: 1, fix: { ask: true } });
+		expect(fixAll(text, checks)).toBe(text);
+		expect(check.fix!.apply(text)).toBe('| Port | Desc |  |\n|---|---|---|\n| Gi1 |  |  |\n| Gi2 | x | y |');
+	});
 	it('agrees with the preview: what is fixed shows as a table', () => {
 		for (const text of [`text\n${T}`, `${T}\n${T}`, '| A | B |\n|---|\n| 1 | 2 |', '| A | B |\n| 1 | 2 |']) expect(tableCount(fixAll(text, checks)), text).toBe(tableCount(text) + 1);
 	});

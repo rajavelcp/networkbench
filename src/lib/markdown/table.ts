@@ -18,9 +18,8 @@ export interface Block {
 	lines: string[];
 }
 
-// The runs of lines between blank lines and fenced code.
-export function textBlocks(text: string): Block[] {
-	const lines = text.split('\n').map(expandTabs);
+// The lines of fenced code, with the fences, counted from 0.
+export function fencedLines(lines: string[]): Set<number> {
 	const spaced = `${lines.join('\n')}\n`;
 	const fenced = new Set<number>();
 	for (const match of spaced.matchAll(FENCE)) {
@@ -28,6 +27,13 @@ export function textBlocks(text: string): Block[] {
 		const count = match[0].split('\n').length;
 		for (let i = from; i < from + count; i++) fenced.add(i);
 	}
+	return fenced;
+}
+
+// The runs of lines between blank lines and fenced code.
+export function textBlocks(text: string): Block[] {
+	const lines = text.split('\n').map(expandTabs);
+	const fenced = fencedLines(lines);
 	const blocks: Block[] = [];
 	lines.forEach((line, i) => {
 		if (!line.trim() || fenced.has(i)) return;

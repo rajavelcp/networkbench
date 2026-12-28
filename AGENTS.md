@@ -1854,6 +1854,10 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - A paste into the empty box, an example or a file is not work to lose; anything after it is, until Copy all
   (`beforeunload`).
 - A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
+  One that is right only if the visitor meant it so (`ask`, tabs into a table) is left out of "Fix all".
+- What only GitHub shows in another way is a note, listed apart and never counted as something to check: a `|` in code
+  would otherwise leave a warning whichever way it is written. The all-clear names what was checked, and with no table in
+  the text there is none.
 - Left out for now: turning `show` output into a table, which Rajavel may ask for later.
 - Real NetBox comments are never used in samples, tests or screenshots.
 
