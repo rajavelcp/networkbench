@@ -1850,7 +1850,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   writes in a box, so never leave one of the two to it.
 - In the grid: arriving by Tab, Enter, an arrow or a button selects the cell's text, a click does not, and a grid that is drawn
   again keeps the caret unselected. Esc goes to the buttons and back, as Tab would choose every cell it passes. No row or
-  column is chosen before a cell is. What a button did is said beside the heading (`role="status"`).
+  column is chosen before a cell is, and the row and column buttons say so; a button that cannot act keeps its edge, as
+  without one Rajavel took them for plain words (2026-12-28). What a button did is said beside the heading (`role="status"`).
 - Each column has its alignment and a cross, and each row a cross (2026-12-28, Rajavel's ask, from a screenshot of another
   editor). The crosses are out of the tab order, or Tab would stop at one in every row; Delete row and Delete column
   do the same for the keyboard and are hidden on touch screens.
@@ -1858,6 +1859,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   is bold already), as the tables are used elsewhere. JSON, SQL, LaTeX, XML and PDF: he chose to skip them.
   What is pressed is read from the text, never remembered. Numbers are counted again after an edit of the rows
   (`keepNumbers`).
+- Check the grid in Firefox too: Rajavel uses it, and a height of 100% inside a table cell collapsed the heading row there
+  while Chromium drew it well (2026-12-28). The text box of a cell is laid over it with `position: absolute` instead.
 - A paste into the empty box, an example or a file is not work to lose; anything after it is, until Copy all
   (`beforeunload`).
 - A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
