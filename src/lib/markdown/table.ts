@@ -54,18 +54,38 @@ function isCode(blocks: Block[], index: number, line: string): boolean {
 	return !above || !LIST_ITEM.test(above);
 }
 
+export const hasPipe = (line: string) => readMarks(line).pipes.length > 0;
+// The line under a heading as it is written on purpose: a row of cells that hold one dash each is not one.
+const isRuled = (line: string) => line.includes('|') && splitRow(line.trim(), true).every((cell) => /^ *:?-{3,}:? *$/.test(cell));
+
+// Where the rows of a table stop, though NetBox reads on: at the heading of the next table, or at a line of
+// text, with no blank line before it. `rows` are the lines under the line of dashes, and both count from
+// them. `loose` is the first line without a |, also where rows of the table follow it.
+export function rowsEnd(rows: string[], columns: number): { end: number; next: number; loose: number } {
+	const ruled = rows.findIndex((row, i) => i > 0 && isRuled(row) && isTableStart(rows.slice(i - 1)));
+	const next = ruled < 0 ? -1 : ruled - 1;
+	const own = next < 0 ? rows : rows.slice(0, next);
+	const loose = columns > 1 ? own.findIndex((row) => !hasPipe(row)) : -1;
+	const end = loose >= 0 && !own.slice(loose).some(hasPipe) ? loose : own.length;
+	return { end, next, loose };
+}
+
 const trimmed = (line: string) => line.replace(/^ +| +$/g, '');
 
 export function findTables(text: string): Table[] {
 	const blocks = textBlocks(text);
 	const tables: Table[] = [];
 	blocks.forEach(({ from, lines }, index) => {
-		const start = lines.findIndex((line, i) => isTableStart(lines.slice(i)) && !isCode(blocks, index, line));
-		if (start < 0) return;
-		const [header, separator, ...rest] = lines.slice(start).map(trimmed);
-		const border = header.startsWith('|') || endBorder(header);
-		const cells = (line: string) => splitRow(line, border).map((cell) => showCell(cell.trim()));
-		tables.push({ from: from + start, to: from + lines.length, indent: indentOf(lines[start]), aligns: separatorAligns(splitRow(separator, border)), rows: [header, ...rest].map(cells) });
+		let start = lines.findIndex((line, i) => isTableStart(lines.slice(i)) && !isCode(blocks, index, line));
+		while (start >= 0) {
+			const [header, separator, ...rest] = lines.slice(start).map(trimmed);
+			const border = header.startsWith('|') || endBorder(header);
+			const cells = (line: string) => splitRow(line, border).map((cell) => showCell(cell.trim()));
+			const aligns = separatorAligns(splitRow(separator, border));
+			const { end, next } = rowsEnd(rest, aligns.length);
+			tables.push({ from: from + start, to: from + start + 2 + end, indent: indentOf(lines[start]), aligns, rows: [header, ...rest.slice(0, end)].map(cells) });
+			start = next < 0 ? -1 : start + 2 + next;
+		}
 	});
 	return tables;
 }
@@ -99,6 +119,13 @@ export function replaceTable(text: string, table: Table, lineUp = false): string
 	return lines.join('\n');
 }
 
+// Whether the | of a table stand under each other in the text, by spaces put there for it.
+export function isLinedUp(text: string, { from, to }: Table): boolean {
+	const lines = text.split('\n').slice(from, to);
+	const places = lines.map((line) => readMarks(line).pipes.map((at) => width(line.slice(0, at))));
+	return lines.some((line) => /[^\s|] {2,}\||\| {2,}[^\s|]/.test(line)) && places.every((at) => at.join() === places[0].join());
+}
+
 // Takes a table out, with one of the blank lines that stood round it.
 export function removeTable(text: string, table: Table): string {
 	const lines = text.split('\n');
@@ -130,6 +157,9 @@ export function lineUpAll(text: string, lineUp: boolean): string {
 	// Last first, so that the lines before keep their numbers.
 	return findTables(text).reduceRight((out, table) => replaceTable(out, table, lineUp), text);
 }
+
+// Whether all the tables of a text are lined up, by hand or by lineUpAll().
+export const allLinedUp = (text: string, tables = findTables(text)) => tables.length > 0 && (tables.every((table) => isLinedUp(text, table)) || lineUpAll(text, true) === text);
 
 // Puts lines into a text, with a blank line on each side where there is none.
 export function insertBlock(text: string, start: number, end: number, block: string): { text: string; inserted: string } {
@@ -165,8 +195,10 @@ export const setAlign = (column: number, align: Align) => edit((_, aligns) => (a
 
 export const addColumn = (after: number) =>
 	edit((rows, aligns) => {
+		const last = after === aligns.length - 1;
+		// Right of the last column stand the cells that had no heading: a new one there is theirs.
+		for (const row of rows) if (!last || row.length === aligns.length) row.splice(after + 1, 0, '');
 		aligns.splice(after + 1, 0, '');
-		for (const row of rows) row.splice(after + 1, 0, '');
 	});
 export const removeColumn = (column: number) =>
 	edit((rows, aligns) => {

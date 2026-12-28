@@ -1866,6 +1866,20 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   (`beforeunload`).
 - A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
   One that is right only if the visitor meant it so (`ask`, tabs into a table) is left out of "Fix all".
+- A second critique the same day (2026-12-28, 26 findings, all fixed at Rajavel's choice) set these:
+  - A line of text right under a table is not in its grid, and neither is a second table with no blank line before it
+    (`rowsEnd`). NetBox shows both as rows, but written back as rows they would stay so and lose their warning.
+  - A cell past the heading has a fix, "Add a column for it", that "Fix all" leaves out: a `|` may have been meant as text.
+  - A table that is lined up stays so after an edit, whatever the others are (`isLinedUp`).
+  - On a desktop the two boxes and the grid get lower with the screen, so that all three are on it. Keep the tools above the
+    grid to three rows: 1024 px has room for no more words in them.
+  - The place beside the row and column buttons that says what a button did is always kept, so the grid does not move.
+    What a fix did is said above the checks.
+  - Tab in the last cell adds a row, unless that row is empty: this is how Tab leaves the table.
+  - The row and column buttons are out of the tab order until a cell is chosen.
+  - The hidden copy of a cell's text is there twice: once for the width the column asks for (26rem at most) and once for the
+    height in the width it got.
+  - A pressed button is filled. Hover styles of `.btn-quiet` are only for a pointer that hovers, on every page.
 - What only GitHub shows in another way is a note, listed apart and never counted as something to check: a `|` in code
   would otherwise leave a warning whichever way it is written. The all-clear names what was checked, and with no table in
   the text there is none.

@@ -19,7 +19,9 @@ function list(title: string, checks: Check[], { goTo, fix }: CheckActions, all?:
 	const heading = make('h2', '', title);
 	heading.tabIndex = -1;
 	const rows = checks.slice(0, MAX_SHOWN).map((check) => {
-		const go = makeButton('link-btn as-link', String(check.line), () => goTo(check.line));
+		const go = makeButton('link-btn as-link', '', () => goTo(check.line));
+		// The word shows on a phone, where the heading of the column is left out.
+		go.append(make('span', 'word', 'Line '), String(check.line));
 		go.setAttribute('aria-label', `Go to line ${check.line}`);
 		const button = check.fix && makeButton('btn-quiet', check.fix.label, () => fix(check));
 		button?.setAttribute('aria-label', `${check.fix!.label}, line ${check.line}`);
@@ -43,6 +45,12 @@ export function checkLists(checks: Check[], tables: number, actions: CheckAction
 	else if (tables) parts.push(make('p', 'note ok', 'Nothing to change for NetBox in the tables, lists, code blocks, web addresses and names in ', make('code', '', '<>'), '.'));
 	if (notes.length) parts.push(list('Only for GitHub', notes, actions));
 	return parts;
+}
+
+// What a fix did to the number of lines to check.
+export function fixedWords(before: Check[], after: Check[]): string {
+	const [was, left] = [before, after].map((checks) => checks.filter((c) => c.kind === 'warn').length);
+	return `${was > left ? `${pluralCount(was - left, 'line')} fixed` : 'Fixed'}, ${left || 'nothing'} left to check`;
 }
 
 // The same in one line, for the outcome.

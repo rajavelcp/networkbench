@@ -1,6 +1,6 @@
 // The table of the Markdown table editor as cells to type in, with the buttons for the row and
 // column of the cell the visitor chose. It keeps the place; the page keeps the text.
-import { make, makeButton } from '../../lib/dom';
+import { make, makeButton, markMore } from '../../lib/dom';
 import { lineIcon } from '../../lib/svg';
 import { pluralCount } from '../../lib/format';
 import type { Align } from '../../lib/markdown/cells';
@@ -11,12 +11,16 @@ const MAX_CELLS = 3000;
 
 type Edit = (table: Table) => Table;
 
+// The width of the fade at the right edge, in pixels, as in the style sheet.
+const FADE = 32;
+
 const CROSS = 'M4.5 4.5l7 7M11.5 4.5l-7 7';
 
 export interface Grid {
 	element: HTMLElement;
-	// The buttons for the whole table.
+	// The buttons for the whole table, and those for the row and column of the chosen cell.
 	tableTools: HTMLElement;
+	cellTools: HTMLElement;
 	// `row`: the row to choose in it, where a cell is chosen already.
 	draw: (table: Table, row?: number) => void;
 	// Chooses a cell, with its text selected so that typing replaces it.
@@ -30,8 +34,8 @@ interface Hooks {
 	change: (edit: Edit, key?: string) => Table;
 	// What a button or a paste did, in a few words.
 	said: (words: string) => void;
-	// The visitor is in another row.
-	moved: (row: number) => void;
+	// The visitor is in another cell.
+	moved: (row: number, column: number) => void;
 }
 
 // Whether the caret is on the first (or last) line of a box, as the box wraps its text. The words are
@@ -74,9 +78,11 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		buttons.push({ button, may, pressed });
 		return button;
 	};
-	// One for the row or the column of the chosen cell.
+	// One for the row or the column of the chosen cell. Tab passes them by until there is one.
+	const ofCell: HTMLButtonElement[] = [];
 	const action = (label: string, name: string, may: () => boolean, run: () => void, pressed?: () => boolean) => {
 		const button = wire(label, () => chosen && may(), run, pressed && (() => chosen && pressed()));
+		ofCell.push(button);
 		button.addEventListener('click', () => !chosen && said('Choose a cell in the table first'));
 		if (name) button.setAttribute('aria-label', name);
 		return button;
@@ -85,7 +91,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		({ row, column } = to);
 		draw(change(edit));
 		reveal();
-		moved(row);
+		moved(row, column);
 		said(words);
 	};
 	const deleteRow = (at: number) => apply(keepNumbers(removeRow(at)), `Row ${at} deleted`, { row: row > at ? row - 1 : Math.min(row, rows() - 2), column });
@@ -127,7 +133,6 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			),
 			apart(action('Delete column', '', () => columns() > 1, () => deleteColumn(column))),
 		),
-		make('p', 'first', 'Choose a cell to use these.'),
 	);
 
 	const bold = (edge: Edge) =>
@@ -158,6 +163,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			button.setAttribute('aria-disabled', String(!may()));
 			if (pressed) button.setAttribute('aria-pressed', String(pressed()));
 		}
+		for (const button of ofCell) button.tabIndex = chosen ? 0 : -1;
 	};
 	const place = () => {
 		row = Math.min(row, rows() - 1);
@@ -205,9 +211,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 	};
 
 	// Fades the right edge while there are more columns past it.
-	const fade = () => frame.classList.toggle('more', frame.scrollLeft + frame.clientWidth < frame.scrollWidth - 1);
-	frame.addEventListener('scroll', fade, { passive: true });
-	new ResizeObserver(fade).observe(frame);
+	const fade = markMore(frame);
 
 	// Scrolls the frame, and never the page, so that the whole chosen cell is in it, below the headings.
 	function reveal() {
@@ -215,7 +219,9 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		if (!cell) return;
 		const [box, edge] = [cell.getBoundingClientRect(), frame.getBoundingClientRect()];
 		const top = edge.top + (row ? (frame.querySelector('thead')?.getBoundingClientRect().height ?? 0) : 0);
-		const [bottom, right] = [edge.top + frame.clientHeight, edge.left + frame.clientWidth];
+		// Past the faded edge, which is there until the last column.
+		const right = edge.left + frame.clientWidth - (column < columns() - 1 && frame.scrollWidth > frame.clientWidth ? FADE : 0);
+		const bottom = edge.top + frame.clientHeight;
 		if (box.top < top) frame.scrollTop -= top - box.top;
 		else if (box.bottom > bottom) frame.scrollTop += Math.min(box.bottom - bottom, box.top - top);
 		if (box.left < edge.left) frame.scrollLeft -= edge.left - box.left;
@@ -295,7 +301,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		// Once more after the browser's own scrolling, which leaves a cell under the headings.
 		reveal();
 		requestAnimationFrame(reveal);
-		moved(row);
+		moved(row, column);
 	});
 	frame.addEventListener('pointerdown', () => (tabbedFrom = null));
 	frame.addEventListener('input', ({ target }) => {
@@ -334,7 +340,13 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			if (below === rows()) apply(keepNumbers(addRow(row)), `Row ${below} added`, { row: below, column: under });
 			focus(below, under);
 		} else if (key === 'Tab') {
-			if (!event.shiftKey) tabbedFrom ??= column;
+			if (event.shiftKey) return;
+			tabbedFrom ??= column;
+			// On from the last cell in a new row, as in Word; out of the table once that row stays empty.
+			if (row < rows() - 1 || column < columns() - 1 || !row || table.rows[row].every((cell, i) => !cell || (!i && isNumbered(table)))) return;
+			event.preventDefault();
+			apply(keepNumbers(addRow(row)), `Row ${row + 1} added`, { row: row + 1, column: 0 });
+			focus(row, 0);
 		} else if (key === 'Escape') {
 			event.preventDefault();
 			tools.querySelector('button')!.focus();
@@ -365,14 +377,15 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 	});
 
 	// Past the cells for the keyboard, each of which is a stop for Tab.
-	const keys = make('span', 'keys', 'Tab, Enter and the arrow keys move between cells. Shift+Enter breaks a line. Esc goes to the row and column buttons and back. ');
+	const keys = make('span', 'keys', 'Tab, Enter and the arrow keys move between cells, and Tab in the last one adds a row. Shift+Enter breaks a line. Esc goes to the row and column buttons and back. ');
 	const hint = make('p', 'hint grid-hint', keys, 'Cells copied from Excel fill the table from the cell you paste them in.');
 	hint.tabIndex = -1;
 	const skip = makeButton('btn-quiet skip', 'Skip the table', () => hint.focus());
 
 	return {
-		element: make('div', '', tools, skip, frame, hint),
+		element: make('div', '', skip, frame, hint),
 		tableTools,
+		cellTools: tools,
 		draw,
 		focus,
 		leave: () => {
