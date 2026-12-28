@@ -158,6 +158,51 @@ describe('edits', () => {
 		expect(t.toggleCode(1)(code).rows).toEqual(table.rows);
 		expect(t.columnIsCode(t.setCell(1, 1, '`a` and `b`')(table), 1)).toBe(false);
 	});
+	it('swaps rows and columns, and back', () => {
+		const wide = t.fillCells(0, 0, [['A', 'B', 'C'], ['1', '2', '3']])(table);
+		expect(t.transpose(wide).rows).toEqual([['A', '1'], ['B', '2'], ['C', '3']]);
+		expect(t.transpose(t.transpose(wide)).rows).toEqual(wide.rows);
+		// A cell past the heading, which NetBox does not show, is not lost.
+		const [extra] = t.findTables('| A | B |\n|---|---|\n| 1 | 2 | 3 |');
+		expect(lines(t.transpose, extra)).toBe('| A | 1 |\n|---|---|\n| B | 2 |\n|  | 3 |');
+	});
+	it('puts the first row or column in bold and takes it out again', () => {
+		const row = t.toggleBold('row')(table);
+		expect(row.rows).toEqual([['**A**', '**B**'], ['1', '2']]);
+		expect([t.isBold(row, 'row'), t.isBold(row, 'column')]).toEqual([true, false]);
+		expect(t.toggleBold('row')(row).rows).toEqual(table.rows);
+		expect(t.toggleBold('column')(table).rows).toEqual([['**A**', 'B'], ['**1**', '2']]);
+		// One that would not come out bold is left as it is.
+		const odd = t.setCell(0, 0, 'a*b')(table);
+		expect(t.toggleBold('row')(odd).rows[0]).toEqual(['a*b', '**B**']);
+		expect(t.canToggleBold(t.toggleBold('row')(odd), 'row')).toBe(false);
+	});
+	it('shows as bold what it made bold', () => {
+		for (const cell of ['a', 'a b', '`a|b`', '10.0.0.0/8', '(a)', 'a_b', 'a<br>b', '2001:db8::1', '"a"', '`a`, `b`', '<https://a.example>', '#']) {
+			const made = t.toggleBold('column')(t.setCell(1, 0, cell)(table));
+			expect(made.rows[1][0]).toBe(`**${cell}**`);
+			expect(JSON.stringify(render(t.tableLines(made).join('\n'))).split('"strong"').length - 1, cell).toBe(2);
+		}
+	});
+	it('keeps bold and code apart in one cell', () => {
+		const both = t.toggleCode(0)(t.toggleBold('column')(table));
+		expect(both.rows).toEqual([['**A**', 'B'], ['**`1`**', '2']]);
+		expect(t.columnIsCode(both, 0)).toBe(true);
+		expect(t.toggleCode(0)(both).rows[1][0]).toBe('**1**');
+		expect(t.toggleBold('column')(both).rows[1][0]).toBe('`1`');
+	});
+	it('numbers the rows, and keeps the count when rows change', () => {
+		const numbered = t.toggleNumbers(t.addRow(1)(table));
+		expect(numbered.rows.map((row) => row[0])).toEqual(['#', '1', '2']);
+		expect(t.toggleNumbers(numbered).rows).toEqual([['A', 'B'], ['1', '2'], ['', '']]);
+		const first = (change: (x: t.Table) => t.Table, from = numbered) => t.keepNumbers(change)(from).rows.map((row) => row[0]);
+		expect(first(t.addRow(0))).toEqual(['#', '1', '2', '3']);
+		expect(first(t.removeRow(1))).toEqual(['#', '1']);
+		expect(first(t.moveRow(1, 2))).toEqual(['#', '1', '2']);
+		expect(first(t.addRow(0), t.toggleBold('column')(numbered))).toEqual(['**#**', '**1**', '**2**', '**3**']);
+		// Not numbers of ours: left alone.
+		expect(first(t.removeRow(1), t.setCell(1, 0, '9')(numbered))).toEqual(['#', '2']);
+	});
 	it('says where a column can be put in code', () => {
 		expect(t.canToggleCode(table, 1)).toBe(true);
 		expect(t.canToggleCode(t.setCell(1, 1, '`a`, `b`')(table), 1)).toBe(false);

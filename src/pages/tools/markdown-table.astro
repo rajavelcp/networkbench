@@ -58,7 +58,8 @@ import Tool from '../../layouts/Tool.astro';
 			<p>
 				Tab goes to the next cell and Enter to the one below, under the cell where you began to tab, adding a row after the last. The
 				arrow keys leave a cell from the start or the end of its text. Shift and Enter puts a line break, <code>&lt;br&gt;</code>, in the cell.
-				Cells copied from a spreadsheet fill the grid from the cell you paste them in, and lines of text the cells below it. A
+				The buttons above the grid also swap its rows and columns, set the first row or column in bold, and number the rows, which are
+				counted again when one is added, moved or deleted. A heading already shows in bold in NetBox and on GitHub. Cells copied from a spreadsheet fill the grid from the cell you paste them in, and lines of text the cells below it. A
 				<code>|</code> you type gets the backslash it needs. Only the lines of the table you edit change. Ctrl+Z, or Cmd+Z on a
 				Mac, takes back any change, in the grid and in the text.
 			</p>
@@ -78,7 +79,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { type Check, checkText, fixAll } from '../../lib/markdown/checks';
 	import { MARKDOWN_SAMPLES } from '../../lib/markdown/examples';
 	import { render } from '../../lib/markdown/render';
-	import { changedPart, clipboardTable, findTables, insertBlock, lineUpAll, newTable, removeTable, replaceTable, type Table, tableAt, tableLines } from '../../lib/markdown/table';
+	import { changedPart, clipboardTable, findTables, insertBlock, lineUpAll, newTable, plainCell, removeTable, replaceTable, type Table, tableAt, tableLines } from '../../lib/markdown/table';
 	import { checkCount, checkLists } from '../../ui/markdown/checks';
 	import { tableGrid } from '../../ui/markdown/grid';
 	import { previewNodes } from '../../ui/markdown/preview';
@@ -271,7 +272,9 @@ import Tool from '../../layouts/Tool.astro';
 			'section',
 			'block',
 			make('div', 'head-row', make('h2', '', 'Edit the table'), doneLine, make('span', 'buttons', undo, redo, copies[1])),
-			make('div', 'tables', chips, make('span', 'buttons', add, remove)),
+			make('div', 'tables', chips, grid.tableTools,
+				// Adding stays under the pointer once there is a table, and deleting does not take its place.
+				make('span', 'buttons', remove, add)),
 			note,
 			grid.element,
 		),
@@ -333,15 +336,17 @@ import Tool from '../../layouts/Tool.astro';
 		showText();
 		const none = !tables.length;
 		grid.element.hidden = none;
+		if (none) grid.tableTools.hidden = true;
 		remove.hidden = none;
 		add.hidden = long;
 		chips.replaceChildren();
+		chips.hidden = tables.length < 2;
 		note.hidden = !none;
 		note.textContent = long ? 'This text is too long to edit as a grid.' : text.trim() ? 'There is no table in the text yet.' : 'Add a table to start from nothing, or paste one above.';
 		if (none) return grid.leave();
 		if (tables.length > 1) {
 			const { row: switcher, press } = chipSwitch(
-				tables.map((table, i): [string, string] => [String(i), `${i + 1}: ${table.rows[0].filter(Boolean).join(', ') || 'no headings'}`]),
+				tables.map((table, i): [string, string] => [String(i), `${i + 1}: ${table.rows[0].map(plainCell).filter(Boolean).join(', ') || 'no headings'}`]),
 				String(chosen),
 				(value) => {
 					if (box.value !== read) update();
@@ -522,10 +527,12 @@ import Tool from '../../layouts/Tool.astro';
 		color: var(--muted);
 		font-size: 0.9rem;
 	}
+	.results :global(.tables > .buttons) {
+		margin-left: auto;
+	}
 	.results :global(.tables) {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
 		gap: 0.5rem 1rem;
 		margin-bottom: 0.8rem;
 	}
@@ -605,18 +612,54 @@ import Tool from '../../layouts/Tool.astro';
 		border-color: var(--accent);
 		color: var(--accent);
 	}
-	.results :global(.align) {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		margin-left: 0.4rem;
-		color: var(--muted);
-		font-size: 0.85rem;
+	/* The controls on each column and row. */
+	.results :global(.grid thead) {
+		position: sticky;
+		top: 0;
+		z-index: 1;
 	}
-	.results :global(.align select) {
+	.results :global(.grid :is(.controls td, .row-tools)) {
+		background: var(--bg);
+		vertical-align: middle;
+	}
+	.results :global(.grid .row-tools) {
+		width: 2rem;
+		min-width: 2rem;
+		text-align: center;
+	}
+	.results :global(.column-tools) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.2rem 0.2rem 0.2rem 0.35rem;
+	}
+	.results :global(.column-tools select) {
 		width: auto;
-		padding: 0.2rem 0.4rem;
+		padding: 0.15rem 0.2rem;
+		border-color: transparent;
+		color: var(--muted);
 		font-size: 0.82rem;
+	}
+	.results :global(.column-tools select:is(:hover, :focus)) {
+		border-color: var(--field-edge);
+	}
+	.results :global(.cross) {
+		display: inline-grid;
+		place-items: center;
+		width: 1.6rem;
+		height: 1.6rem;
+		padding: 0;
+	}
+	.results :global(.cross svg) {
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.3;
+		stroke-linecap: round;
+	}
+	.results :global(.cross:hover) {
+		color: var(--bad);
 	}
 	/* A long table scrolls here, under its headings, so that the buttons and the preview stay near. */
 	.results :global(.grid) {
@@ -644,9 +687,6 @@ import Tool from '../../layouts/Tool.astro';
 		vertical-align: top;
 	}
 	.results :global(.grid th) {
-		position: sticky;
-		top: 0;
-		z-index: 1;
 		background: var(--code-bg);
 	}
 	.results :global(.grid td:is(.in-row, .in-column)) {
@@ -704,7 +744,9 @@ import Tool from '../../layouts/Tool.astro';
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 		/* On one line at this width too, so that the two boxes start level. */
-		.panes :global(:is(.side-head, .actions, .actions > span)) {
+		.panes :global(.form .side-head),
+		.panes :global(.form .side-head .actions),
+		.panes :global(.form .side-head .actions > span) {
 			column-gap: 0.65rem;
 		}
 		#preview {
@@ -726,6 +768,14 @@ import Tool from '../../layouts/Tool.astro';
 		.finish :global(.btn) {
 			min-height: 2.75rem;
 		}
+		/* The crosses in the table do the same, and leave more of a phone to it. */
+		.results :global(.group .apart) {
+			display: none;
+		}
+		.results :global(.cross) {
+			width: 2.75rem;
+			height: 2.75rem;
+		}
 		.results :global(.keys) {
 			display: none;
 		}
@@ -734,8 +784,8 @@ import Tool from '../../layouts/Tool.astro';
 		.panes :global(#config) {
 			height: 13rem;
 		}
-		.results :global(.tables) {
-			justify-content: flex-start;
+		.results :global(.tables > .buttons) {
+			margin-left: 0;
 		}
 		.results :global(.group .apart) {
 			margin-left: 0;

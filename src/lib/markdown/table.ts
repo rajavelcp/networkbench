@@ -185,10 +185,19 @@ const isCodeCell = (cell: string) => {
 };
 const columnCells = (table: Table, column: number) => table.rows.slice(1).map((row) => row[column] ?? '').filter(Boolean);
 
+// **A bold cell** without its asterisks, or null for one that is not bold as a whole.
+const boldText = (cell: string) => /^\*\*([^*\s]|[^*\s][^*]*[^*\s\\])\*\*$/.exec(cell)?.[1] ?? null;
+// A cell as the name of its column, without the marks for bold and code.
+export const plainCell = (cell: string) => cell.replace(/\*\*|`/g, '');
+const unbold = (cell: string) => boldText(cell) ?? cell;
+// A cell with an asterisk of its own, or a backslash at its end, would not come out bold.
+const canBold = (cell: string) => boldText(`**${cell}**`) !== null;
+const inBold = (cell: string, bold: boolean) => (bold ? `**${cell}**` : cell);
+
 // Whether every filled cell under a heading is written as `code`, as addresses often are.
 export const columnIsCode = (table: Table, column: number) => {
 	const cells = columnCells(table, column);
-	return cells.length > 0 && cells.every(isCodeCell);
+	return cells.length > 0 && cells.every((cell) => isCodeCell(unbold(cell)));
 };
 // A cell with a backtick of its own is left as it is, so a column of such cells has nothing to change.
 export const canToggleCode = (table: Table, column: number) => columnIsCode(table, column) || columnCells(table, column).some((cell) => !cell.includes('`'));
@@ -197,10 +206,54 @@ export const toggleCode = (column: number): Change => (table) => {
 	return edit((rows) => {
 		for (const row of rows.slice(1)) {
 			const cell = row[column];
-			if (off) row[column] = cell.replace(/^`+|`+$/g, '').trim();
-			else if (cell && !cell.includes('`')) row[column] = `\`${cell}\``;
+			// The code goes inside the asterisks, as it would show them.
+			const [text, bold] = [unbold(cell), boldText(cell) !== null];
+			if (off) row[column] = inBold(text.replace(/^`+|`+$/g, '').trim(), bold);
+			else if (cell && !cell.includes('`')) row[column] = inBold(`\`${text}\``, bold);
 		}
 	})(table);
+};
+
+// The first row, which is the heading, or the first column with its heading.
+export type Edge = 'row' | 'column';
+const edgeCells = (table: Table, edge: Edge) => (edge === 'row' ? table.rows[0].slice(0, table.aligns.length) : table.rows.map((row) => row[0] ?? '')).filter(Boolean);
+export const isBold = (table: Table, edge: Edge) => {
+	const cells = edgeCells(table, edge);
+	return cells.length > 0 && cells.every((cell) => boldText(cell) !== null);
+};
+export const canToggleBold = (table: Table, edge: Edge) => isBold(table, edge) || edgeCells(table, edge).some(canBold);
+export const toggleBold = (edge: Edge): Change => (table) => {
+	const off = isBold(table, edge);
+	return edit((rows, aligns) => {
+		rows.forEach((row, i) =>
+			row.forEach((cell, j) => {
+				if (edge === 'row' ? i || j >= aligns.length : j) return;
+				row[j] = off ? unbold(cell) : canBold(cell) ? `**${cell}**` : cell;
+			}),
+		);
+	})(table);
+};
+
+// Rows become columns, so that the first column is the heading. The alignments belonged to the old columns.
+export const transpose: Change = (table) => {
+	const columns = Math.max(table.aligns.length, ...table.rows.map((row) => row.length));
+	return { ...table, aligns: table.rows.map(() => ''), rows: Array.from({ length: columns }, (_, i) => table.rows.map((row) => row[i] ?? '')) };
+};
+
+// A first column headed # that counts the rows from 1.
+export const isNumbered = (table: Table) => table.rows.length > 1 && table.aligns.length > 1 && table.rows.every((row, i) => unbold(row[0] ?? '') === (i ? String(i) : '#'));
+export const toggleNumbers: Change = (table) => {
+	if (isNumbered(table)) return removeColumn(0)(table);
+	return edit((rows, aligns) => {
+		aligns.unshift('right');
+		rows.forEach((row, i) => row.unshift(i ? String(i) : '#'));
+	})(table);
+};
+// An edit of the rows after which a table that was numbered still counts from 1.
+export const keepNumbers = (change: Change): Change => (table) => {
+	if (!isNumbered(table)) return change(table);
+	const bold = boldText(table.rows[1][0]) !== null;
+	return edit((rows) => rows.slice(1).forEach((row, i) => (row[0] = inBold(String(i + 1), bold))))(change(table));
 };
 
 // How many cells a paste would write over that hold another text.

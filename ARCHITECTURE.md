@@ -2086,7 +2086,8 @@ later", `formatGap`), with a link to the other packet in the open row.
 2. **Tables** (`table.ts`, `cells.ts`). `findTables` gives each table with its lines in the text. A line splits at each `|`
    that is not escaped and not in code, as in Python-Markdown. The edits (`addRow`, `moveColumn` and so on) return a new
    table, and `replaceTable` puts it in place of its own lines. `writeCell` escapes a `|` and a lone backtick, so that a
-   cell stays one cell. "Line up the columns" pads the cells.
+   cell stays one cell. "Line up the columns" pads the cells. `transpose`, `toggleBold` and `toggleNumbers` change the
+   whole table; a cell that would not come out bold is left as it is.
 3. **Preview** (`render.ts`). Follows NetBox: Python-Markdown with tables, fenced code, definition lists and `~~`, then
    NetBox's lists of allowed tags and link schemes. It gives a tree, which `preview.ts` turns into elements one by one.
    HTML tags other than `<br>` are shown as written, and images are named and not loaded.

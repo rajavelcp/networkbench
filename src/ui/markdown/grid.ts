@@ -1,17 +1,22 @@
 // The table of the Markdown table editor as cells to type in, with the buttons for the row and
 // column of the cell the visitor chose. It keeps the place; the page keeps the text.
 import { make, makeButton } from '../../lib/dom';
+import { lineIcon } from '../../lib/svg';
 import { pluralCount } from '../../lib/format';
 import type { Align } from '../../lib/markdown/cells';
-import { addColumn, addRow, canToggleCode, columnIsCode, fillCells, findTables, moveColumn, moveRow, overwritten, readClipboard, removeColumn, removeRow, setAlign, setCell, type Table, toggleCode } from '../../lib/markdown/table';
+import { addColumn, addRow, canToggleBold, canToggleCode, columnIsCode, type Edge, fillCells, findTables, isBold, isNumbered, keepNumbers, moveColumn, moveRow, overwritten, plainCell, readClipboard, removeColumn, removeRow, setAlign, setCell, type Table, toggleBold, toggleCode, toggleNumbers, transpose } from '../../lib/markdown/table';
 
 // Beyond this a page of text boxes is slow; the text itself can still be edited.
 const MAX_CELLS = 3000;
 
 type Edit = (table: Table) => Table;
 
+const CROSS = 'M4.5 4.5l7 7M11.5 4.5l-7 7';
+
 export interface Grid {
 	element: HTMLElement;
+	// The buttons for the whole table.
+	tableTools: HTMLElement;
 	// `row`: the row to choose in it, where a cell is chosen already.
 	draw: (table: Table, row?: number) => void;
 	// Chooses a cell, with its text selected so that typing replaces it.
@@ -62,12 +67,17 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 	const rows = () => table.rows.length;
 	const columns = () => table.aligns.length;
 
-	const buttons: { button: HTMLButtonElement; may: () => boolean }[] = [];
-	const action = (label: string, name: string, may: () => boolean, run: () => void) => {
+	const buttons: { button: HTMLButtonElement; may: () => boolean; pressed?: () => boolean }[] = [];
+	const wire = (label: string, may: () => boolean, run: () => void, pressed?: () => boolean) => {
 		// Kept in the tab order while it cannot act, so the focus is not lost under the pointer.
-		const button = makeButton('btn-quiet', label, () => chosen && may() && run());
+		const button = makeButton('btn-quiet', label, () => may() && run());
+		buttons.push({ button, may, pressed });
+		return button;
+	};
+	// One for the row or the column of the chosen cell.
+	const action = (label: string, name: string, may: () => boolean, run: () => void, pressed?: () => boolean) => {
+		const button = wire(label, () => chosen && may(), run, pressed && (() => chosen && pressed()));
 		if (name) button.setAttribute('aria-label', name);
-		buttons.push({ button, may });
 		return button;
 	};
 	const apply = (edit: Edit, words: string, to = { row, column }) => {
@@ -77,10 +87,8 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		moved(row);
 		said(words);
 	};
-	const align = make('select');
-	align.append(...(['', 'left', 'center', 'right'] as Align[]).map((value) => new Option(value ? value[0].toUpperCase() + value.slice(1) : 'Not set', value)));
-	align.addEventListener('change', () => apply(setAlign(column, align.value as Align), `Column ${column + 1}: ${align.value ? `aligned ${align.value}` : 'no alignment'}`));
-	const code = action('Code', 'Show the column as code', () => canToggleCode(table, column), () => apply(toggleCode(column), `Column ${column + 1} ${columnIsCode(table, column) ? 'no longer' : 'shown'} as code`));
+	const deleteRow = (at: number) => apply(keepNumbers(removeRow(at)), `Row ${at} deleted`, { row: row > at ? row - 1 : Math.min(row, rows() - 2), column });
+	const deleteColumn = (at: number) => apply(removeColumn(at), `Column ${at + 1} deleted`, { row, column: column > at ? column - 1 : Math.min(column, columns() - 2) });
 
 	const group = (name: string, ...parts: Node[]) => {
 		const el = make('div', 'group', ...parts);
@@ -98,10 +106,10 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		group(
 			'Row',
 			where.row,
-			action('Add below', 'Add below this row', () => true, () => apply(addRow(row), `Row ${row + 1} added`, { row: row + 1, column })),
-			action('Up', 'Move the row up', () => row > 1, () => apply(moveRow(row, row - 1), `Row ${row} moved up`, { row: row - 1, column })),
-			action('Down', 'Move the row down', () => row > 0 && row < rows() - 1, () => apply(moveRow(row, row + 1), `Row ${row} moved down`, { row: row + 1, column })),
-			apart(action('Delete row', '', () => row > 0, () => apply(removeRow(row), `Row ${row} deleted`, { row: Math.min(row, rows() - 2), column }))),
+			action('Add below', 'Add below this row', () => true, () => apply(keepNumbers(addRow(row)), `Row ${row + 1} added`, { row: row + 1, column })),
+			action('Up', 'Move the row up', () => row > 1, () => apply(keepNumbers(moveRow(row, row - 1)), `Row ${row} moved up`, { row: row - 1, column })),
+			action('Down', 'Move the row down', () => row > 0 && row < rows() - 1, () => apply(keepNumbers(moveRow(row, row + 1)), `Row ${row} moved down`, { row: row + 1, column })),
+			apart(action('Delete row', '', () => row > 0, () => deleteRow(row))),
 		),
 		group(
 			'Column',
@@ -109,21 +117,52 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			action('Add right', 'Add right of this column', () => true, () => apply(addColumn(column), `Column ${column + 2} added`, { row, column: column + 1 })),
 			action('Left', 'Move the column left', () => column > 0, () => apply(moveColumn(column, column - 1), `Column ${column + 1} moved left`, { row, column: column - 1 })),
 			action('Right', 'Move the column right', () => column < columns() - 1, () => apply(moveColumn(column, column + 1), `Column ${column + 1} moved right`, { row, column: column + 1 })),
-			code,
-			make('label', 'align', 'Align ', align),
-			apart(action('Delete column', '', () => columns() > 1, () => apply(removeColumn(column), `Column ${column + 1} deleted`, { row, column: Math.min(column, columns() - 2) }))),
+			action(
+				'Code',
+				'Show the column as code',
+				() => canToggleCode(table, column),
+				() => apply(toggleCode(column), `Column ${column + 1} ${columnIsCode(table, column) ? 'no longer' : 'shown'} as code`),
+				() => columnIsCode(table, column),
+			),
+			apart(action('Delete column', '', () => columns() > 1, () => deleteColumn(column))),
 		),
 	);
 
+	const bold = (edge: Edge) =>
+		wire(
+			`Bold first ${edge}`,
+			() => canToggleBold(table, edge),
+			() => apply(toggleBold(edge), `First ${edge} ${isBold(table, edge) ? 'no longer' : 'now'} bold`),
+			() => isBold(table, edge),
+		);
+	const tableTools = group(
+		'Whole table',
+		wire('Transpose', () => true, () => apply(transpose, 'Rows and columns swapped', { row: column, column: row })),
+		bold('row'),
+		bold('column'),
+		wire(
+			'Line numbers',
+			() => rows() > 1,
+			() => {
+				const off = isNumbered(table);
+				apply(toggleNumbers, off ? 'Line numbers removed' : 'Line numbers added', { row, column: Math.max(0, column + (off ? -1 : 1)) });
+			},
+			() => isNumbered(table),
+		),
+	);
+
+	const showButtons = () => {
+		for (const { button, may, pressed } of buttons) {
+			button.setAttribute('aria-disabled', String(!may()));
+			if (pressed) button.setAttribute('aria-pressed', String(pressed()));
+		}
+	};
 	const place = () => {
 		row = Math.min(row, rows() - 1);
 		column = Math.min(column, columns() - 1);
 		where.row.textContent = !chosen ? 'Row' : row ? `Row ${row}` : 'Heading';
 		where.column.textContent = chosen ? `Column ${column + 1}` : 'Column';
-		for (const { button, may } of buttons) button.setAttribute('aria-disabled', String(!chosen || !may()));
-		align.disabled = !chosen;
-		align.value = chosen ? table.aligns[column] : '';
-		code.setAttribute('aria-pressed', String(chosen && columnIsCode(table, column)));
+		showButtons();
 		for (const cell of cells()) {
 			const box = cell.closest('td, th')!;
 			const [inRow, inColumn] = [chosen && Number(cell.dataset.row) === row, chosen && Number(cell.dataset.column) === column];
@@ -132,9 +171,34 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			box.classList.toggle('chosen', inRow && inColumn);
 		}
 	};
-	const name = (cell: HTMLTextAreaElement) => {
-		const [r, c] = [Number(cell.dataset.row), Number(cell.dataset.column)];
-		cell.setAttribute('aria-label', r ? `Row ${r}, ${table.rows[0][c] || `column ${c + 1}`}` : `Heading of column ${c + 1}`);
+	const nameCells = () => {
+		const names = table.rows[0].map(plainCell);
+		const heading = (c: number) => `column ${c + 1}${names[c] ? `, ${names[c]}` : ''}`;
+		for (const cell of cells()) {
+			const [r, c] = [Number(cell.dataset.row), Number(cell.dataset.column)];
+			cell.setAttribute('aria-label', r ? `Row ${r}, ${names[c] || `column ${c + 1}`}` : `Heading of column ${c + 1}`);
+		}
+		frame.querySelectorAll('.controls select').forEach((select, c) => select.setAttribute('aria-label', `Alignment of ${heading(c)}`));
+		frame.querySelectorAll('.controls .cross').forEach((button, c) => button.setAttribute('aria-label', `Delete ${heading(c)}`));
+	};
+
+	// The controls on each column and row. The crosses are for a pointer: Tab passes them by, as the same
+	// is done by Delete row and Delete column. `key` finds the control again after the table is drawn anew.
+	const cross = (key: string, name: string, run: () => void) => {
+		const button = makeButton('link-btn cross', lineIcon(CROSS), run);
+		button.tabIndex = -1;
+		button.dataset.key = key;
+		button.title = name;
+		button.setAttribute('aria-label', name);
+		return button;
+	};
+	const columnControls = (c: number) => {
+		const align = make('select');
+		align.append(...(['', 'left', 'center', 'right'] as Align[]).map((value) => new Option(value ? value[0].toUpperCase() + value.slice(1) : 'Align', value)));
+		align.value = table.aligns[c];
+		align.dataset.key = `align ${c}`;
+		align.addEventListener('change', () => apply(setAlign(c, align.value as Align), `Column ${c + 1}: ${align.value ? `aligned ${align.value}` : 'no alignment'}`));
+		return make('td', '', make('div', 'column-tools', align, columns() > 1 && cross(`column ${c}`, 'Delete the column', () => deleteColumn(c))));
 	};
 
 	// Fades the right edge while there are more columns past it.
@@ -159,12 +223,13 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		table = next;
 		row = to;
 		const many = rows() * columns() > MAX_CELLS;
-		tools.hidden = many;
+		tools.hidden = tableTools.hidden = hint.hidden = many;
 		if (many) return frame.replaceChildren(make('p', 'note', 'This table is too large to edit here. Change it in the text.'));
 		const line = (cellsOf: string[], r: number) =>
 			make(
 				'tr',
 				'',
+				make('td', 'row-tools', r > 0 && cross(`row ${r}`, `Delete row ${r}`, () => deleteRow(r))),
 				...table.aligns.map((a, c) => {
 					const box = make('textarea');
 					box.rows = 1;
@@ -173,7 +238,6 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 					box.value = cellsOf[c] ?? '';
 					box.dataset.row = String(r);
 					box.dataset.column = String(c);
-					name(box);
 					// The style sheet draws this text behind the box, which gives the box its size.
 					const sizer = make('div', 'cell', box);
 					sizer.dataset.text = box.value;
@@ -182,13 +246,20 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			);
 		const [head, ...body] = table.rows;
 		const { scrollLeft, scrollTop } = frame;
-		const focused = frame.contains(document.activeElement);
-		frame.replaceChildren(make('table', '', make('thead', '', line(head, 0)), make('tbody', '', ...body.map((cellsOf, i) => line(cellsOf, i + 1)))));
+		const active = document.activeElement;
+		const [focused, key] = [frame.contains(active), (active as HTMLElement | null)?.dataset.key];
+		const controls = make('tr', 'controls', make('td', 'row-tools'), ...table.aligns.map((_, c) => columnControls(c)));
+		frame.replaceChildren(make('table', '', make('thead', '', controls, line(head, 0)), make('tbody', '', ...body.map((cellsOf, i) => line(cellsOf, i + 1)))));
 		[frame.scrollLeft, frame.scrollTop] = [scrollLeft, scrollTop];
+		nameCells();
 		place();
 		fade();
+		if (!focused) return;
+		// A control gets the focus back, or the one before it once the last is gone.
+		const [kind, at] = (key ?? '').split(' ');
+		const again = key && (frame.querySelector<HTMLElement>(`[data-key="${key}"]`) ?? frame.querySelector<HTMLElement>(`[data-key="${kind} ${Number(at) - 1}"]`));
 		// Not selected: the visitor may be in the middle of its text.
-		if (focused) cellAt(row, column)?.focus({ preventScroll: true });
+		(again || cellAt(row, column))?.focus({ preventScroll: true });
 	}
 
 	// Set while the keyboard or a button brings the focus. A click keeps its caret, and so does a cell
@@ -226,9 +297,8 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		if (!isCell(target)) return;
 		target.parentElement!.dataset.text = target.value;
 		table = change(setCell(row, column, target.value), `${row} ${column}`);
-		code.setAttribute('aria-pressed', String(columnIsCode(table, column)));
-		code.setAttribute('aria-disabled', String(!canToggleCode(table, column)));
-		if (row === 0) for (const cell of cells()) name(cell);
+		showButtons();
+		if (row === 0) nameCells();
 	});
 
 	// The cell an arrow key goes to: only from the edge of the text, or while all of it is selected.
@@ -256,7 +326,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 			if (event.shiftKey) return void document.execCommand('insertText', false, '<br>');
 			const [below, under] = [row + 1, tabbedFrom ?? column];
 			tabbedFrom = null;
-			if (below === rows()) apply(addRow(row), `Row ${below} added`, { row: below, column: under });
+			if (below === rows()) apply(keepNumbers(addRow(row)), `Row ${below} added`, { row: below, column: under });
 			focus(below, under);
 		} else if (key === 'Tab') {
 			if (!event.shiftKey) tabbedFrom ??= column;
@@ -285,7 +355,8 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 		const pasted = readClipboard(clip) ?? first?.rows ?? clip.split('\n').map((line) => [line.trim()]);
 		const lost = overwritten(table, row, column, pasted);
 		const count = pluralCount(pasted.flat().length, 'cell');
-		apply(fillCells(row, column, pasted), lost ? `${count} filled, over ${lost} that held other text` : `${count} filled`);
+		const fill = fillCells(row, column, pasted);
+		apply(column ? keepNumbers(fill) : fill, lost ? `${count} filled, over ${lost} that held other text` : `${count} filled`);
 	});
 
 	// Past the cells for the keyboard, each of which is a stop for Tab.
@@ -296,6 +367,7 @@ export function tableGrid({ change, said, moved }: Hooks): Grid {
 
 	return {
 		element: make('div', '', tools, skip, frame, hint),
+		tableTools,
 		draw,
 		focus,
 		leave: () => {
