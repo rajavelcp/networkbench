@@ -627,7 +627,7 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.grid thead) {
 		position: sticky;
 		top: 0;
-		z-index: 1;
+		z-index: 2;
 	}
 	.results :global(.grid :is(.controls td, .row-tools)) {
 		background: var(--bg);
@@ -675,6 +675,8 @@ import Tool from '../../layouts/Tool.astro';
 	/* A long table scrolls here, under its headings, so that the buttons and the preview stay near. */
 	.results :global(.grid) {
 		max-height: min(32rem, 70vh);
+		/* Room for the last line, which could be cut off for the same reason as the lines below. */
+		padding-bottom: 1px;
 		overflow: auto;
 	}
 	.results :global(.grid.more) {
@@ -683,19 +685,42 @@ import Tool from '../../layouts/Tool.astro';
 	/* Borders of their own, as shared ones would scroll away from under headings that stay. */
 	.results :global(.grid table) {
 		min-width: 100%;
-		border-top: 1px solid var(--rule);
-		border-left: 1px solid var(--rule);
 		border-collapse: separate;
 		border-spacing: 0;
 	}
 	.results :global(.grid :is(th, td)) {
 		position: relative;
 		padding: 0;
-		border-right: 1px solid var(--rule);
-		border-bottom: 1px solid var(--rule);
+		border: 0 solid transparent;
+		border-width: 0 1px 1px 0;
 		font-weight: 400;
 		text-align: left;
 		vertical-align: top;
+	}
+	.results :global(.grid .controls td) {
+		border-top-width: 1px;
+	}
+	.results :global(.grid .row-tools) {
+		border-left-width: 1px;
+	}
+	/* The lines, drawn over every cell in the room their borders keep. As plain borders, Firefox lets the fill of
+	   the next cell cover them where the page is scrolled by part of a pixel. */
+	.results :global(.grid :is(th, td)::after) {
+		content: '';
+		position: absolute;
+		inset: 0 -1px -1px 0;
+		z-index: 1;
+		border: 0 solid var(--rule);
+		border-width: 0 1px 1px 0;
+		pointer-events: none;
+	}
+	.results :global(.grid .controls td::after) {
+		top: -1px;
+		border-top-width: 1px;
+	}
+	.results :global(.grid .row-tools::after) {
+		left: -1px;
+		border-left-width: 1px;
 	}
 	.results :global(.grid th) {
 		background: var(--code-bg);

@@ -1861,6 +1861,7 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   (`keepNumbers`).
 - Check the grid in Firefox too: Rajavel uses it, and a height of 100% inside a table cell collapsed the heading row there
   while Chromium drew it well (2026-12-28). The text box of a cell is laid over it with `position: absolute` instead.
+  The grid's lines are drawn over the cells for the same browser, which let the next cell's fill cover a plain border.
 - A paste into the empty box, an example or a file is not work to lose; anything after it is, until Copy all
   (`beforeunload`).
 - A fix button is offered only where the fix cannot be wrong; a row with a cell too many has none.
