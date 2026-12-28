@@ -202,9 +202,12 @@ main:has(> .tool) {
 	font-size: 0.82rem;
 	cursor: pointer;
 }
-.tool .btn-quiet:hover:not(:disabled) {
-	border-color: var(--accent);
-	color: var(--accent);
+/* Only for a pointer that hovers: a tap would leave the button looking pressed. */
+@media (hover: hover) {
+	.tool .btn-quiet:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
 }
 .tool .btn-quiet:disabled {
 	opacity: 0.4;

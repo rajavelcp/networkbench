@@ -84,6 +84,15 @@ export function scrollRegion<T extends HTMLElement>(box: T, name: string): T {
 	return box;
 }
 
+// Marks a box that scrolls sideways with `more` while there is more past its right edge, for a style
+// sheet to fade it there. Call what it returns when the content changed.
+export function markMore(box: HTMLElement): () => void {
+	const mark = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+	box.addEventListener('scroll', mark, { passive: true });
+	new ResizeObserver(mark).observe(box);
+	return mark;
+}
+
 // The same frame for a wide table, as a scroll region whose headings say they head a column.
 export function focusableTable(name: string, className: string, head: (string | HTMLElement)[], rows: Iterable<Node>) {
 	const frame = scrollRegion(tableFrame(className, head, rows), name);
@@ -218,9 +227,15 @@ export function copyButton(getText: () => string, label: string | Node = 'Copy',
 	const shown = [...words.childNodes];
 	const button = makeButton('btn-quiet', words, async () => {
 		if (button.getAttribute('aria-disabled') === 'true') return;
-		words.textContent = (await toClipboard(getText())) ? done : 'Copy failed';
+		const copied = await toClipboard(getText());
+		// As wide as before, so that what stands beside it does not move.
+		button.style.minWidth = `${button.getBoundingClientRect().width}px`;
+		words.textContent = copied ? done : 'Copy failed';
 		then?.(words.textContent);
-		setTimeout(() => words.replaceChildren(...shown), SAID_MS);
+		setTimeout(() => {
+			words.replaceChildren(...shown);
+			button.style.minWidth = '';
+		}, SAID_MS);
 	});
 	if (icon) button.prepend(icon);
 	return button;

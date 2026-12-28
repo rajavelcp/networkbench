@@ -17,7 +17,6 @@ import Tool from '../../layouts/Tool.astro';
 		<ConfigInput label="Markdown" placeholder="Paste Markdown or cells from Excel, or drop a file here" platform={false} accept=".md,.markdown,.txt,text/*">
 			<div class="finish">
 				<span id="copy"></span>
-				<label class="check"><input type="checkbox" id="line-up" /> Line up the columns in the text</label>
 			</div>
 		</ConfigInput>
 		<section class="preview" id="preview-area" aria-labelledby="preview-title">
@@ -56,7 +55,7 @@ import Tool from '../../layouts/Tool.astro';
 			</ul>
 			<h2>In the grid</h2>
 			<p>
-				Tab goes to the next cell and Enter to the one below, under the cell where you began to tab, adding a row after the last. The
+				Tab goes to the next cell and Enter to the one below, under the cell where you began to tab, adding a row after the last. Tab in the last cell adds one too, unless that row is still empty. The
 				arrow keys leave a cell from the start or the end of its text. Shift and Enter puts a line break, <code>&lt;br&gt;</code>, in the cell.
 				The buttons above the grid also swap its rows and columns, set the first row or column in bold, and number the rows, which are
 				counted again when one is added, moved or deleted. A heading already shows in bold in NetBox and on GitHub. Cells copied from a spreadsheet fill the grid from the cell you paste them in, and lines of text the cells below it. A
@@ -75,12 +74,12 @@ import Tool from '../../layouts/Tool.astro';
 <script>
 	import { configBox } from '../../lib/config-box';
 	import { debounce } from '../../lib/debounce';
-	import { $, chipSwitch, copyButton, make, makeButton, scrollRegion } from '../../lib/dom';
+	import { $, chipSwitch, copyButton, make, makeButton, markMore, scrollRegion } from '../../lib/dom';
 	import { type Check, checkText, fixAll } from '../../lib/markdown/checks';
 	import { MARKDOWN_SAMPLES } from '../../lib/markdown/examples';
 	import { render } from '../../lib/markdown/render';
-	import { changedPart, clipboardTable, findTables, insertBlock, lineUpAll, newTable, plainCell, removeTable, replaceTable, type Table, tableAt, tableLines } from '../../lib/markdown/table';
-	import { checkCount, checkLists } from '../../ui/markdown/checks';
+	import { allLinedUp, changedPart, clipboardTable, findTables, insertBlock, isLinedUp, lineUpAll, newTable, plainCell, removeTable, replaceTable, type Table, tableAt, tableLines } from '../../lib/markdown/table';
+	import { checkCount, checkLists, fixedWords } from '../../ui/markdown/checks';
 	import { tableGrid } from '../../ui/markdown/grid';
 	import { previewNodes } from '../../ui/markdown/preview';
 
@@ -93,7 +92,8 @@ import Tool from '../../layouts/Tool.astro';
 	const results = $('#results');
 	const preview = scrollRegion($('#preview'), 'Preview');
 	const previewNote = $('#preview-note');
-	const lineUp = $<HTMLInputElement>('#line-up');
+	const lineUp = make('input');
+	lineUp.type = 'checkbox';
 	const { box, outcome, openLinked } = configBox({
 		samples: MARKDOWN_SAMPLES,
 		// The grid comes right after the preview, so a screen that starts with the preview shows both.
@@ -105,6 +105,7 @@ import Tool from '../../layouts/Tool.astro';
 			chosen = 0;
 			grid.leave();
 			said = '';
+			lineUp.checked = false;
 			update();
 			sayDone('');
 		},
@@ -216,11 +217,20 @@ import Tool from '../../layouts/Tool.astro';
 
 	// ---- The result ----
 
-	// What the last button did, beside the heading; a screen reader hears it.
+	// What the last button did, beside the row and column buttons; a screen reader hears it.
 	const doneLine = make('span', 'done');
 	doneLine.setAttribute('role', 'status');
-	const sayDone = (words: string) => {
-		if (doneLine.textContent !== words) doneLine.textContent = words;
+	// What a fix did, above the checks, where its button was.
+	const fixedLine = make('p', 'fixed');
+	fixedLine.setAttribute('role', 'status');
+	let again: ReturnType<typeof setTimeout> | undefined;
+	const sayDone = (words: string, line = doneLine) => {
+		clearTimeout(again);
+		const same = line.textContent === words;
+		for (const each of [doneLine, fixedLine]) if (each.textContent && (each !== line || same)) each.textContent = '';
+		// The same words once more are only heard as a change of the line.
+		if (same && words) again = setTimeout(() => (line.textContent = words), 50);
+		else if (!same) line.textContent = words;
 	};
 	const copy = () => {
 		const button = copyButton(() => box.value, 'Copy all', 'Copied', undefined, (words) => {
@@ -237,10 +247,13 @@ import Tool from '../../layouts/Tool.astro';
 			// The box may have changed since the grid was drawn, with its update still waiting.
 			if (box.value !== read) tables = findTables(box.value);
 			const table = change(tables[chosen]);
-			edit(replaceTable(box.value, table, lineUp.checked), key && `${chosen} ${key}`);
+			// A table that is lined up stays so, whatever the other tables of the text are.
+			const lined = lineUp.checked || isLinedUp(box.value, tables[chosen]);
+			edit(replaceTable(box.value, table, lined), key && `${chosen} ${key}`);
 			tables = findTables((read = box.value));
 			sayDone('');
-			showText();
+			if (preview.querySelectorAll('td').length > MANY_CELLS) showTextLater();
+			else showText();
 			// As it was typed: written and read again, a cell with one backtick would look different.
 			return { ...tables[chosen], rows: table.rows };
 		},
@@ -248,9 +261,13 @@ import Tool from '../../layouts/Tool.astro';
 		moved: showRow,
 	});
 	const checksArea = make('div', 'check-lists');
+	const checksPart = make('div', 'checks-part', fixedLine, checksArea);
+	checksPart.id = 'checks';
 	const chips = make('div', 'chips-row');
 	const note = make('p', 'hint');
-	const add = makeButton('btn-quiet', 'Add a table at the end', () => {
+	// Says that NetBox does not take the chosen table for one, which its grid does not show.
+	const unseen = make('div', 'note warn unseen');
+	const addTable = () => {
 		const text = box.value;
 		const end = text.trimEnd().length;
 		edit(insertBlock(text, end, text.length, `${tableLines(newTable(), lineUp.checked).join('\n')}\n`).text);
@@ -258,60 +275,85 @@ import Tool from '../../layouts/Tool.astro';
 		update();
 		grid.focus(0, 0);
 		sayDone('Table added');
-	});
+	};
+	const add = makeButton('btn-quiet', 'Add a table', addTable);
 	const remove = makeButton('btn-quiet', 'Delete this table', () => {
 		if (!tables.length) return;
 		if (box.value !== read) update();
 		edit(removeTable(box.value, tables[chosen]));
 		grid.leave();
 		update();
+		// Its button is gone with the last table, and Ctrl+Z is only heard where the focus is.
+		if (!tables.length) add.focus({ preventScroll: true });
 		sayDone('Table deleted');
 	});
+	const title = make('h2', '', 'Edit the table');
+	title.tabIndex = -1;
+	const lineUpLabel = make('label', 'check', lineUp, 'Line up the columns');
+	lineUpLabel.title = 'Puts spaces in the text, so that the | stand under each other';
+	// Adding stays under the pointer once there is a table, and deleting does not take its place.
+	const tableRow = make('div', 'tables', grid.tableTools, lineUpLabel, note, make('span', 'buttons', remove, add));
 	results.append(
 		make(
 			'section',
 			'block',
-			make('div', 'head-row', make('h2', '', 'Edit the table'), doneLine, make('span', 'buttons', undo, redo, copies[1])),
-			make('div', 'tables', chips, grid.tableTools,
-				// Adding stays under the pointer once there is a table, and deleting does not take its place.
-				make('span', 'buttons', remove, add)),
-			note,
+			make('div', 'head-row', title, chips, make('span', 'buttons', undo, redo, copies[1])),
+			tableRow,
+			make('div', 'cell-row', grid.cellTools, make('div', 'says', doneLine, make('p', 'first', 'Choose a cell to use these.'))),
+			unseen,
 			grid.element,
 		),
-		checksArea,
+		checksPart,
 	);
+	const marks = [preview, chips, tableRow].map(markMore);
 	$('#copy').append(copies[0]);
 	// Beside Copy all, as the row over the box has no room for it where the two boxes stand side by side.
 	$('.finish').append($('#undo'));
 
-	// Scrolls the preview, and never the page, to the row that is edited.
-	function showRow(row: number) {
+	const hides = (table: Table) => lastChecks.find((c) => c.hides && c.line === table.from + 1);
+
+	// Scrolls the preview and the text, and never the page, to the cell that is edited.
+	function showRow(row: number, column = 0) {
+		const at = tables[chosen];
+		if (!at) return;
+		if (document.activeElement !== box) {
+			const height = parseFloat(getComputedStyle(box).lineHeight);
+			const top = (at.from + (row ? row + 1 : 0)) * height;
+			if (top < box.scrollTop || top + 2 * height > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, top - box.clientHeight / 2);
+		}
 		const shown = [...preview.querySelectorAll('table')];
 		// A table that NetBox does not take for one is not in the preview.
-		const read = tables.length === shown.length ? tables : tables.filter((t) => !lastChecks.some((c) => c.kind === 'warn' && c.line === t.from + 1));
-		const line = read.length === shown.length ? shown[read.indexOf(tables[chosen])]?.rows[row] : undefined;
-		if (!line) return;
-		const [at, frame] = [line.getBoundingClientRect(), preview.getBoundingClientRect()];
-		if (at.top < frame.top || at.bottom > frame.bottom) preview.scrollTop += at.top - frame.top - (preview.clientHeight - at.height) / 2;
+		const read = tables.length === shown.length ? tables : tables.filter((t) => !hides(t));
+		const cell = read.length === shown.length ? shown[read.indexOf(at)]?.rows[row]?.cells[column] : undefined;
+		if (!cell) return;
+		const [place, frame] = [cell.getBoundingClientRect(), preview.getBoundingClientRect()];
+		if (place.top < frame.top || place.bottom > frame.bottom) preview.scrollTop += place.top - frame.top - (preview.clientHeight - place.height) / 2;
+		if (!column) preview.scrollLeft = 0;
+		else if (place.left < frame.left || place.right > frame.right - 32) preview.scrollLeft += place.left - frame.left - Math.max(0, (preview.clientWidth - place.width) / 2);
 	}
 
 	let lastChecks: Check[] = [];
 	let said = '';
 	// The outcome, left alone while its words stay the same: a screen reader would hear it on every key.
-	const say = (words: string) => {
-		if (words !== said || !words) outcome.say(words);
+	const say = (words: string, link?: Parameters<typeof outcome.say>[1]) => {
+		if (words !== said || !words) outcome.say(words, link);
 		said = words;
 	};
 
+	// Above this many cells in the preview it waits until typing pauses, as each key would.
+	const MANY_CELLS = 1000;
+	const showTextLater = debounce(showText, 200);
 	// The preview, the checks and the outcome, which follow each key press in the grid too.
 	function showText() {
+		showTextLater.cancel();
 		const text = box.value;
 		lastChecks = [];
 		if (!text.trim() || text.length > MAX_TEXT) {
-			preview.replaceChildren(make('p', 'muted', text.trim() ? 'This text is too long to preview.' : 'What you paste shows here.'));
+			preview.replaceChildren(text.trim() ? make('p', 'muted', 'This text is too long to preview.') : make('p', 'muted', 'What you paste shows here. To start from nothing, ', makeButton('link-btn as-link', 'add a table', addTable), '.'));
+			unseen.hidden = true;
 			checksArea.replaceChildren();
 			previewNote.textContent = '';
-			say(text.trim() ? `This text is over ${MAX_TEXT.toLocaleString('en')} characters, which is more than this tool reads.` : '');
+			say(text.trim() ? `This text is over ${MAX_TEXT.toLocaleString('en')} characters, which is more than this tool reads.` : '', null);
 			return;
 		}
 		const rendered = render(text);
@@ -321,9 +363,18 @@ import Tool from '../../layouts/Tool.astro';
 		previewNote.textContent = rendered.html ? 'NetBox applies the HTML tags in this text. The preview only shows them.' : '';
 		const checks = (lastChecks = checkText(text, rendered));
 		checksArea.replaceChildren(
-			...checkLists(checks, tables.length, { goTo, fix: (check) => repair(check.fix!.apply(text)), fixAll: () => repair(fixAll(text, (t) => checkText(t, render(t)))) }),
+			...checkLists(checks, tables.length, { goTo, fix: (check) => repair(text, check.fix!.apply), fixAll: () => repair(text, (all) => fixAll(all, (t) => checkText(t, render(t)))) }),
 		);
-		say(checkCount(checks, tables.length));
+		say(checkCount(checks, tables.length), checks.some((c) => c.kind === 'warn') ? { label: 'See the list', target: '#checks' } : tables.length ? undefined : null);
+		showUnseen();
+		for (const mark of marks) mark();
+	}
+
+	function showUnseen() {
+		const text = box.value;
+		const check = tables[chosen] && hides(tables[chosen]);
+		unseen.hidden = !check;
+		if (check) unseen.replaceChildren('NetBox does not show this as a table of its own. It needs a blank line above it.', makeButton('btn-quiet', check.fix!.label, () => repair(text, check.fix!.apply, true)));
 	}
 
 	// `row`: the row to choose in the table that is shown.
@@ -332,12 +383,12 @@ import Tool from '../../layouts/Tool.astro';
 		const long = text.length > MAX_TEXT;
 		tables = long ? [] : findTables(text);
 		chosen = Math.max(0, Math.min(chosen, tables.length - 1));
-		if (tables.length && lineUpAll(text, true) === text) lineUp.checked = true;
+		if (allLinedUp(text, tables)) lineUp.checked = true;
 		showText();
 		const none = !tables.length;
 		grid.element.hidden = none;
-		if (none) grid.tableTools.hidden = true;
-		remove.hidden = none;
+		if (none) grid.tableTools.hidden = grid.cellTools.hidden = true;
+		remove.hidden = lineUpLabel.hidden = none;
 		add.hidden = long;
 		chips.replaceChildren();
 		chips.hidden = tables.length < 2;
@@ -346,7 +397,7 @@ import Tool from '../../layouts/Tool.astro';
 		if (none) return grid.leave();
 		if (tables.length > 1) {
 			const { row: switcher, press } = chipSwitch(
-				tables.map((table, i): [string, string] => [String(i), `${i + 1}: ${table.rows[0].map(plainCell).filter(Boolean).join(', ') || 'no headings'}`]),
+				tables.map((table, i): [string, string] => [String(i), `${i + 1}: ${hides(table) ? '(not shown) ' : ''}${table.rows[0].map(plainCell).filter(Boolean).join(', ') || 'no headings'}`]),
 				String(chosen),
 				(value) => {
 					if (box.value !== read) update();
@@ -354,23 +405,36 @@ import Tool from '../../layouts/Tool.astro';
 					chosen = Math.min(Number(value), tables.length - 1);
 					press(value);
 					grid.draw(tables[chosen]);
+					showUnseen();
 					showRow(0);
 				},
 				{ name: 'Table to edit' },
 			);
+			// Long names are cut off.
+			for (const chip of switcher.children) (chip as HTMLElement).title = chip.textContent!;
 			chips.append(switcher);
 		}
 		grid.draw(tables[chosen], row);
 		if (row !== undefined) showRow(row);
+		for (const mark of marks) mark();
 	}
 
 	// After a fix its button is gone, so the focus goes to the next one, or to what is left.
-	function repair(text: string) {
-		edit(text);
+	// `from` is the text that the fix was offered for; `above`: its button stood above the grid.
+	function repair(from: string, fix: (text: string) => string, above = false) {
+		// Typed in since, so the lines may be others.
+		if (box.value !== from) return update();
+		const before = lastChecks;
+		edit(fix(from));
 		update();
+		const words = fixedWords(before, lastChecks);
+		if (above) {
+			title.focus({ preventScroll: true });
+			return sayDone(words);
+		}
 		const next = checksArea.querySelector<HTMLElement>('td .btn-quiet') ?? checksArea.querySelector<HTMLElement>('h2') ?? add;
 		next.focus({ preventScroll: true });
-		sayDone('Fixed');
+		sayDone(words, fixedLine);
 	}
 
 	function goTo(line: number) {
@@ -392,6 +456,7 @@ import Tool from '../../layouts/Tool.astro';
 		const clip = event.clipboardData?.getData('text/plain') ?? '';
 		// What is pasted into an empty box is still where it was copied from, so nothing is lost with it.
 		const first = !box.value.slice(0, box.selectionStart).trim() && !box.value.slice(box.selectionEnd).trim();
+		if (first) lineUp.checked = false;
 		const rows = clipboardTable(clip);
 		if (rows) {
 			event.preventDefault();
@@ -423,6 +488,12 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.panes :global(#config) {
 		height: 21rem;
+	}
+	.panes :global(.fields) {
+		align-items: center;
+	}
+	.panes :global(.read) {
+		align-self: center;
 	}
 	/* No platform is detected here, so its line takes no room. */
 	.panes :global(#detected) {
@@ -510,22 +581,78 @@ import Tool from '../../layouts/Tool.astro';
 		text-underline-offset: 0.2em;
 	}
 
+	#preview.more,
+	.results :global(.grid.more) {
+		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
+
 	.results {
-		margin-top: 1.5rem;
+		margin-top: 1.25rem;
 	}
 	.results :global(.block h2) {
 		margin: 0;
 		font-size: 1.05rem;
 	}
 	.results :global(.head-row) {
+		justify-content: flex-start;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 0.5rem 1rem;
-		margin-bottom: 0.8rem;
+		margin-bottom: 0.6rem;
 	}
-	.results :global(.done) {
-		flex: 1 1 12rem;
+	.results :global(.head-row > .buttons) {
+		margin-left: auto;
+	}
+	/* What a button did, or before a cell is chosen what to do: both in one place that is always kept,
+	   so that the grid does not move under the pointer. */
+	.results :global(.cell-row) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 1.5rem;
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.says) {
+		display: grid;
+		flex: 1 1 11rem;
+		align-items: center;
+		min-height: 1.6rem;
 		color: var(--muted);
-		font-size: 0.9rem;
+		font-size: 0.88rem;
+		line-height: 1.25;
+	}
+	.results :global(.says > *) {
+		grid-area: 1 / 1;
+		margin: 0;
+	}
+	.results :global(.done:not(:empty) + .first),
+	.results :global(.grid-tools:is(.has-cell, [hidden]) + .says .first) {
+		visibility: hidden;
+	}
+	.results :global(.grid-tools[hidden] + .says:has(.done:empty)) {
+		display: none;
+	}
+	.results :global(.unseen:not([hidden])) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem 1rem;
+		margin: 0 0 0.6rem;
+	}
+	/* Above the checks, and still in view for one far down a long list. */
+	.results :global(.checks-part > .fixed) {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		max-width: none;
+		margin: 0;
+		padding: 0.5rem 0;
+		background: var(--bg);
+		font-size: 0.92rem;
+	}
+	.results :global(.checks-part > .fixed:empty) {
+		padding: 0;
 	}
 	.results :global(.tables > .buttons) {
 		margin-left: auto;
@@ -533,8 +660,15 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.tables) {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 0.5rem 1rem;
-		margin-bottom: 0.8rem;
+		margin-bottom: 0.6rem;
+	}
+	.results :global(.tables .hint) {
+		margin: 0;
+	}
+	.results :global(.tables .hint:not([hidden]) + .buttons) {
+		margin-left: 0;
 	}
 	.results :global(.buttons) {
 		display: flex;
@@ -564,33 +698,31 @@ import Tool from '../../layouts/Tool.astro';
 		width: 4rem;
 		color: var(--muted);
 	}
+	.results :global(.checks .num button) {
+		min-width: 1.6rem;
+		text-align: right;
+	}
+	.results :global(.checks .num .word) {
+		display: none;
+	}
 	.results :global(.checks td.act) {
 		width: 11rem;
 		text-align: right;
 	}
 	.results :global(.chips-row) {
+		flex: 0 1 auto;
 		min-width: 0;
 	}
 	.results :global(.chips-row .chip) {
-		max-width: 100%;
-		text-align: left;
-		overflow-wrap: anywhere;
+		max-width: 15rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.results :global(.grid-tools:not([hidden])) {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.6rem 2rem;
-		margin-bottom: 0.8rem;
-	}
-	/* Keeps its place once a cell is chosen, so that the grid does not move under the pointer. */
-	.results :global(.grid-tools.has-cell .first) {
-		visibility: hidden;
-	}
-	.results :global(.grid-tools .first) {
-		align-self: center;
-		margin: 0;
-		color: var(--muted);
-		font-size: 0.9rem;
+		gap: 0.6rem 1.25rem;
 	}
 	.results :global(.group) {
 		display: flex;
@@ -619,8 +751,10 @@ import Tool from '../../layouts/Tool.astro';
 		color: var(--muted);
 		font-size: 0.85rem;
 	}
+	/* Filled, as the chosen table is: the pointer alone gives the edge and the words this color too. */
 	.results :global(.group [aria-pressed='true']) {
 		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 12%, var(--bg));
 		color: var(--accent);
 	}
 	/* The controls on each column and row. */
@@ -679,9 +813,6 @@ import Tool from '../../layouts/Tool.astro';
 		padding-bottom: 1px;
 		overflow: auto;
 	}
-	.results :global(.grid.more) {
-		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-	}
 	/* Borders of their own, as shared ones would scroll away from under headings that stay. */
 	.results :global(.grid table) {
 		min-width: 100%;
@@ -728,15 +859,27 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.grid td:is(.in-row, .in-column)) {
 		background: color-mix(in srgb, var(--accent) 8%, transparent);
 	}
-	.results :global(.grid .chosen) {
-		box-shadow: inset 0 0 0 1px var(--accent);
+	.results :global(.grid :is(th, td).chosen::after) {
+		inset: 0 -1px -1px -1px;
+		border-width: 1px;
+		border-color: var(--accent);
 	}
-	/* The cell's text, drawn unseen in the same place, gives the box its width and height.
+	/* The headings that stay may cover its first pixel, as they lie between two of the screen's. */
+	.results :global(.grid tbody tr:first-child .chosen::after) {
+		top: 1px;
+	}
+	/* The cell's text, drawn unseen in the same place, gives the box its width and height: once without a
+	   height, for the width the column asks for, and once in the width it got, which may be more.
 	   The box is laid over the whole table cell, as Firefox does not stretch a height of 100% there. */
 	.results :global(.cell) {
-		display: grid;
 		min-width: 6rem;
+	}
+	.results :global(.cell::before) {
+		content: attr(data-text) ' ';
+		display: block;
 		max-width: 26rem;
+		height: 0;
+		overflow: hidden;
 	}
 	.results :global(.cell textarea) {
 		position: absolute;
@@ -746,7 +889,15 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(.cell::after) {
 		content: attr(data-text) ' ';
+		display: block;
+		width: 0;
+		min-width: 100%;
 	}
+	.results :global(.cell .copy) {
+		position: absolute;
+		inset: 0 0 auto;
+	}
+	.results :global(.cell::before),
 	.results :global(.cell::after),
 	.results :global(.cell .copy) {
 		visibility: hidden;
@@ -755,22 +906,30 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.cell .copy),
 	.results :global(.cell::after),
 	.results :global(.cell textarea) {
-		box-sizing: border-box;
-		grid-area: 1 / 1;
-		min-width: 0;
 		min-height: 2.1rem;
-		padding: 0.4rem 0.6rem;
 		border: 0;
 		border-radius: 0;
 		background: none;
+		overflow: hidden;
+		resize: none;
+	}
+	.results :global(.cell::before),
+	.results :global(.cell .copy),
+	.results :global(.cell::after),
+	.results :global(.cell textarea) {
+		box-sizing: border-box;
+		padding: 0.4rem 0.6rem;
 		font-family: var(--font-mono);
 		font-size: 0.85rem;
 		line-height: 1.5;
-		overflow: hidden;
-		overflow-wrap: anywhere;
-		resize: none;
+		/* An address stays whole; only a word wider than the column breaks. */
+		overflow-wrap: break-word;
+	}
+	.results :global(.cell::before) {
+		padding-block: 0;
 	}
 	.results :global(.grid th .copy),
+	.results :global(.grid th .cell::before),
 	.results :global(.grid th .cell::after),
 	.results :global(.grid th textarea) {
 		font-weight: 500;
@@ -788,10 +947,18 @@ import Tool from '../../layouts/Tool.astro';
 		.panes :global(.form .side-head),
 		.panes :global(.form .side-head .actions),
 		.panes :global(.form .side-head .actions > span) {
-			column-gap: 0.65rem;
+			column-gap: 0.5rem;
+		}
+		/* Lower on a low screen, so that the text, the preview and the grid are on it together. */
+		.panes :global(#config),
+		#preview {
+			height: clamp(13rem, 100vh - 35rem, 21rem);
+			min-height: 0;
+		}
+		.results :global(.grid) {
+			max-height: clamp(18rem, 100vh - 31rem, 32rem);
 		}
 		#preview {
-			height: 21rem;
 			max-height: none;
 			box-sizing: border-box;
 		}
@@ -820,10 +987,37 @@ import Tool from '../../layouts/Tool.astro';
 		.results :global(.keys) {
 			display: none;
 		}
+		.results :global(.checks .num button) {
+			min-width: 2.75rem;
+			min-height: 2.75rem;
+		}
 	}
 	@media (max-width: 560px) {
 		.panes :global(#config) {
 			height: 13rem;
+		}
+		/* One line each, to swipe, so that the table is not a screen of buttons away. */
+		.results :global(:is(.chips-row, .tables)) {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.results :global(:is(.chips-row, .tables).more) {
+			mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+		}
+		.results :global(.chips-row) {
+			flex: 1 0 100%;
+			order: 1;
+		}
+		.results :global(:is(.chips-row .chips, .tables .group, .tables .buttons)) {
+			flex: none;
+			flex-wrap: nowrap;
+		}
+		.results :global(:is(.tables > *, .chips-row .chip)) {
+			flex: none;
+		}
+		.results :global(.tables .hint) {
+			flex: 1 1 auto;
 		}
 		.results :global(.tables > .buttons) {
 			margin-left: 0;
@@ -852,8 +1046,11 @@ import Tool from '../../layouts/Tool.astro';
 			width: auto;
 			text-align: left;
 		}
-		.results :global(.checks td.num)::before {
-			content: 'Line ';
+		.results :global(.checks .num .word) {
+			display: inline;
+		}
+		.results :global(.checks .num button) {
+			text-align: left;
 		}
 		.results :global(.checks td.act) {
 			width: auto;

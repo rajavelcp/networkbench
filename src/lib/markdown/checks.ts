@@ -3,8 +3,8 @@
 // message says so; that was compared with GitHub's own parser, cmark-gfm.
 import { pluralCount } from '../format';
 import { endBorder, readMarks, separatorAligns, splitRow } from './cells';
-import { expandTabs, isTableStart, type Rendered, type View } from './render';
-import { type Block, fencedLines, findTables, readClipboard, type Table, tableLines, textBlocks } from './table';
+import { expandTabs, type Rendered, type View } from './render';
+import { type Block, addColumn, fencedLines, findTables, hasPipe, isLinedUp, readClipboard, replaceTable, rowsEnd, type Table, tableLines, textBlocks } from './table';
 
 export interface Check {
 	// Counted from 1.
@@ -13,6 +13,8 @@ export interface Check {
 	message: string;
 	// "note": it shows as meant in NetBox, but not elsewhere.
 	kind: 'warn' | 'note';
+	// NetBox does not show the table that starts on this line as one.
+	hides?: true;
 	// `ask`: right only if the visitor meant it so, and left out of "Fix all".
 	fix?: { label: string; ask?: boolean; apply: (text: string) => string };
 }
@@ -28,7 +30,6 @@ const editLines = (change: (lines: string[]) => void) => (text: string) => {
 // `at` counts from 0: the blank line goes before it.
 const blankLine = (at: number): Check['fix'] => ({ label: 'Add a blank line', apply: editLines((lines) => lines.splice(at, 0, '')) });
 
-const hasPipe = (line: string) => readMarks(line).pipes.length > 0;
 const looksLikeSeparator = (line: string) => /^[\s|:\-\u2010-\u2015\u2212\u00a0]+$/.test(line) && /[-\u2010-\u2015\u2212]/.test(line) && line.includes('|');
 const cellsOf = (line: string, header: string) => splitRow(line.trim(), header.trim().startsWith('|') || endBorder(header.trim()));
 
@@ -53,31 +54,26 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 	const above = lines[start - 1];
 	// A heading or a rule ends before the table by itself.
 	if (above !== undefined && !/^#|^ {0,3}(?:([-*_]) *)(?:\1 *){2,}$|^(?:=+|-+) *$/.test(above)) {
-		checks.push({ line: table.from + 1, kind: 'warn', message: 'The table has text right above it, so NetBox shows it as plain text. It needs a blank line before it. GitHub does not need one.', fix: blankLine(table.from) });
+		checks.push({ line: table.from + 1, kind: 'warn', hides: true, message: 'The table has text right above it, so NetBox shows it as plain text. It needs a blank line before it. GitHub does not need one.', fix: blankLine(table.from) });
 	}
 	const header = lines[start];
 	const columns = table.aligns.length;
 	const rows = lines.slice(start + 2);
 	const at = (i: number) => table.from + 2 + i;
-	const second = rows.findIndex((_, i) => i > 0 && looksLikeSeparator(rows[i]) && isTableStart(rows.slice(i - 1)));
-	// From here on the lines are no longer rows of this table, though they are shown as such.
-	let end = rows.length;
-	if (second > 0) {
-		end = second - 1;
-		checks.push({ line: at(end) + 1, kind: 'warn', message: 'Another table starts here, with no blank line before it, so its lines become rows of the table above.', fix: blankLine(at(end)) });
+	// From `end` on the lines are no longer rows of this table, though they are shown as such.
+	const { end, next, loose } = rowsEnd(rows, columns);
+	if (next >= 0) {
+		checks.push({ line: at(next) + 1, kind: 'warn', hides: true, message: 'Another table starts here, with no blank line before it, so its lines become rows of the table above.', fix: blankLine(at(next)) });
 	}
-	const loose = rows.findIndex((row, i) => i < end && columns > 1 && !hasPipe(row));
 	if (loose >= 0) {
-		const all = rows.slice(loose).every((row) => !hasPipe(row));
-		checks.push({ line: at(loose) + 1, kind: 'warn', message: 'This line has no {{|}} but follows a table with no blank line between, so it becomes a row of it.', fix: all ? blankLine(at(loose)) : undefined });
-		if (all) end = loose;
+		checks.push({ line: at(loose) + 1, kind: 'warn', message: 'This line has no {{|}} but follows a table with no blank line between, so it becomes a row of it.', fix: loose === end ? blankLine(at(loose)) : undefined });
 	}
 	rows.slice(0, end).forEach((row, i) => {
 		const line = at(i) + 1;
 		const cells = cellsOf(row, header);
 		const { inCode } = readMarks(row.trim());
 		const extra = cells.slice(columns).filter((cell) => cell.trim()).length;
-		if (extra) checks.push({ line, kind: 'warn', message: `This row has ${pluralCount(cells.length, 'cell')} and the heading ${columns}, so the last ${extra === 1 ? 'one is' : `${extra} are`} not shown. If a {{|}} belongs to the text, write it as {{\\|}}.` });
+		if (extra) checks.push({ line, kind: 'warn', fix: columnFix(line, extra), message: `This row has ${pluralCount(cells.length, 'cell')} and the heading ${columns}, so the last ${extra === 1 ? 'one is' : `${extra} are`} not shown. If a {{|}} belongs to the text, write it as {{\\|}}.` });
 		else if (cells.length < columns && inCode.some((p) => !p.escaped)) checks.push({ line, kind: 'warn', message: 'Two backticks on this line pair up across a {{|}}, so cells run together. Write a backtick that is only text as {{\\`}}.' });
 	});
 	[header, ...rows.slice(0, end)].forEach((row, i) => {
@@ -100,6 +96,20 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 	});
 	return checks;
 }
+
+// A heading for the cells that have none. Only the visitor knows whether a | was meant as text instead.
+const columnFix = (line: number, extra: number): Check['fix'] => ({
+	label: extra === 1 ? 'Add a column for it' : 'Add columns for them',
+	ask: true,
+	apply: (text) => {
+		const table = findTables(text).find((t) => t.from < line && line <= t.to);
+		if (!table) return text;
+		let wider = table;
+		const needed = table.rows[line - table.from - 2].findLastIndex((cell) => cell) + 1;
+		while (wider.aligns.length < needed) wider = addColumn(wider.aligns.length - 1)(wider);
+		return replaceTable(text, wider, isLinedUp(text, table));
+	},
+});
 
 // Lines meant as a table that NetBox does not take for one.
 function brokenTable({ from, lines }: Block): Check[] {

@@ -10,29 +10,34 @@ export interface Outcome {
 	// The next outcome answers a button (an example, a file), so its result is brought into view.
 	// Never for typing or pasting, which would pull the box away from under the visitor.
 	expect: () => void;
-	// What came out, once the result is on the page; nothing when there is no result.
-	say: (words: string) => void;
+	// What came out, once the result is on the page; nothing when there is no result. `link` stands for
+	// "See the result" where another part answers the words better, and null leaves it out.
+	say: (words: string, link?: { label: string; target: string } | null) => void;
 }
 
 // `target` starts the result; Outcome.astro holds the line.
 export function outcomeLine(target: string): Outcome {
 	const words = $('#outcome-words');
 	const go = $<HTMLButtonElement>('#outcome-go');
+	const label = go.textContent!;
+	let goal = target;
 	let expected = false;
-	const show = () => $(target).scrollIntoView({ block: 'start', behavior: smooth() });
+	const show = (to: string) => $(to).scrollIntoView({ block: 'start', behavior: smooth() });
 	go.addEventListener('click', () => {
-		const result = $(target);
+		const result = $(goal);
 		result.tabIndex = -1;
 		result.focus({ preventScroll: true });
-		show();
+		show(goal);
 	});
 	return {
 		expect: () => (expected = true),
-		say(text) {
+		say(text, link) {
 			words.textContent = text;
-			go.hidden = !text;
+			go.hidden = !text || link === null;
+			go.textContent = link?.label ?? label;
+			goal = link?.target ?? target;
 			// Left alone when most of the screen already shows it.
-			if (expected && text && $(target).getBoundingClientRect().top > innerHeight / 3) show();
+			if (expected && text && $(target).getBoundingClientRect().top > innerHeight / 3) show(target);
 			expected = false;
 		},
 	};

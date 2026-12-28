@@ -98,7 +98,7 @@ describe('cells', () => {
 describe('tables in a text', () => {
 	const text = `Intro\n\n${T}\n\n\`\`\`\n${T}\n\`\`\`\n\n${T.replace('A', 'C')}\nend`;
 	it('finds them, and none in code', () => {
-		expect(t.findTables(text).map(({ from, to, rows }) => [from, to, rows[0][0]])).toEqual([[2, 5, 'A'], [12, 16, 'C']]);
+		expect(t.findTables(text).map(({ from, to, rows }) => [from, to, rows[0][0]])).toEqual([[2, 5, 'A'], [12, 15, 'C']]);
 		expect(t.findTables(T.replace(/^/gm, '    '))).toEqual([]);
 	});
 	it('finds one in a list item and keeps its indent', () => {
@@ -118,6 +118,29 @@ describe('tables in a text', () => {
 		const [table] = t.findTables('| A | B |\n|---|---|\n| 1 | 2 | 3 |');
 		expect(t.tableLines(table)).toContain('| 1 | 2 | 3 |');
 	});
+	it('leaves a line of text right under the table as it was', () => {
+		const under = `${T}\nPorts 4 to 8 are free.`;
+		const [table] = t.findTables(under);
+		expect(table.rows).toHaveLength(2);
+		const edited = t.replaceTable(under, t.setCell(1, 0, 'x')(table));
+		expect(edited).toBe(under.replace('| 1', '| x'));
+		expect(fixAll(edited, checks)).toBe(edited.replace('\nPorts', '\n\nPorts'));
+		// Between two rows it is one of them, as NetBox has it.
+		expect(t.findTables(`${T}\ntext\n| 3 | 4 |`)[0].rows).toHaveLength(4);
+	});
+	it('keeps two tables with no blank line between them apart', () => {
+		const text = `${T}\n${T.replace('A', 'C')}\nend`;
+		const tables = t.findTables(text);
+		expect(tables.map(({ from, to, rows }) => [from, to, rows[0][0]])).toEqual([[0, 3, 'A'], [3, 6, 'C']]);
+		expect(t.replaceTable(text, t.setCell(1, 0, 'x')(tables[1]))).toBe(text.replace(/1(?=[^1]*$)/, 'x'));
+		// A row of single dashes stands for empty cells.
+		expect(t.findTables(`${T}\n| - | - |`)).toHaveLength(1);
+	});
+	it('gives the cells past the heading the column added there', () => {
+		const [table] = t.findTables('| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 |');
+		expect(t.tableLines(t.addColumn(1)(table))).toEqual(['| A | B |  |', '|---|---|---|', '| 1 | 2 | 3 |', '| 4 | 5 |  |']);
+		expect(t.addColumn(0)(table).rows[1]).toEqual(['1', '', '2', '3']);
+	});
 	it('takes one out, with a blank line', () => {
 		const [first] = t.findTables(text);
 		expect(t.removeTable(text, first)).toBe(text.replace(`${T}\n\n`, ''));
@@ -136,6 +159,13 @@ describe('tables in a text', () => {
 		const lined = t.lineUpAll('| A | Name |\n|---:|:---:|\n| 10 | x |', true);
 		expect(lined).toBe('|   A | Name |\n| --: | :--: |\n|  10 |  x   |');
 		expect(t.lineUpAll(lined, false)).toBe('| A | Name |\n|---:|:---:|\n| 10 | x |');
+	});
+	it('sees which table is lined up', () => {
+		const lined = (text: string) => t.isLinedUp(text, t.findTables(text)[0]);
+		for (const text of ['| Port    | VLAN |\n| ------- | ---- |\n| Te1/0/1 | 10   |', '| Port    | VLAN |\n|---------|------|\n| Te1/0/1 | 10   |', 'Port    | VLAN\n------- | ----\nTe1/0/1 | 10']) expect(lined(text), text).toBe(true);
+		for (const text of [T, '| Port | VLAN |\n|---|---|\n| Te1/0/1 |  |']) expect(lined(text), text).toBe(false);
+		expect(t.allLinedUp(t.lineUpAll(`${T}\n\n${T}`, true))).toBe(true);
+		expect(t.allLinedUp('no table')).toBe(false);
 	});
 });
 
@@ -259,7 +289,14 @@ describe('checks', () => {
 	});
 
 	it('names cells that are not shown, and leaves them to the visitor', () => {
-		expect(messages('| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 1 |')).toEqual([expect.stringMatching(/^3 This row has 3 cells and the heading 2/)]);
+		const text = '| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 1 |';
+		expect(messages(text)).toEqual([expect.stringMatching(/^3 This row has 3 cells and the heading 2/)]);
+		expect(fixAll(text, checks)).toBe(text);
+		const fixed = checks(text)[0].fix!.apply(text);
+		expect(fixed).toBe('| A | B |  |\n|---|---|---|\n| 1 | 2 | 3 |\n| 1 |  |  |');
+		expect(messages(fixed)).toEqual([]);
+		const two = '| A | B |\n|---|---|\n| 1 | 2 | | 4 |  |';
+		expect(checks(checks(two)[0].fix!.apply(two))).toEqual([]);
 	});
 	it('names backticks that take a |', () => expect(messages('| A | B |\n|---|---|\n| a` | b` |')[0]).toContain('pair up'));
 	it('notes a | in code, which GitHub reads in another way', () => expect(checks('| A | B |\n|---|---|\n| `a|b` | 2 |')).toMatchObject([{ kind: 'note', line: 3 }]));

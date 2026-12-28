@@ -267,7 +267,7 @@ failure to load IANA's list of servers after IANA, and a 404 means "no such reco
   Its `label` prop names the box ("Output" in the BGP best-path explainer), and `platform={false}`
   leaves out the Platform field (the OSPF explainer). Pasted text never goes into the address bar.
 - `src/components/Outcome.astro` with `src/lib/outcome.ts`: the line under a large input box that says
-  what the tool found, with "See the result". It is also what a screen reader hears, in place of the
+  what the tool found, with "See the result" (or another link or none, `say`). It is also what a screen reader hears, in place of the
   whole result; the small tools have a hidden status line (`statusLine`) for that. After an example or
   a file the page scrolls to the result; after typing it stays where it is.
 - `src/lib/keep-text.ts`: "Undo clear" and "Back to your text" beside Clear, for the visitor's own text
@@ -2083,7 +2083,8 @@ later", `formatGap`), with a link to the other packet in the open row.
 
 1. **Input.** Any Markdown text, or cells copied from a spreadsheet, which become a table where they are pasted
    (`clipboardTable` and `insertBlock` in `table.ts`). Examples (`?example=simple`, `?example=complex`) are in `examples.ts`.
-2. **Tables** (`table.ts`, `cells.ts`). `findTables` gives each table with its lines in the text. A line splits at each `|`
+2. **Tables** (`table.ts`, `cells.ts`). `findTables` gives each table with its lines in the text, up to a line of text
+   or another table right under it (`rowsEnd`). A line splits at each `|`
    that is not escaped and not in code, as in Python-Markdown. The edits (`addRow`, `moveColumn` and so on) return a new
    table, and `replaceTable` puts it in place of its own lines. `writeCell` escapes a `|` and a lone backtick, so that a
    cell stays one cell. "Line up the columns" pads the cells. `transpose`, `toggleBold` and `toggleNumbers` change the
