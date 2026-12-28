@@ -3,16 +3,18 @@
 // message says so; that was compared with GitHub's own parser, cmark-gfm.
 import { pluralCount } from '../format';
 import { endBorder, readMarks, separatorAligns, splitRow } from './cells';
-import { isTableStart, type Rendered } from './render';
-import { type Block, findTables, type Table, textBlocks } from './table';
+import { expandTabs, isTableStart, type Rendered, type View } from './render';
+import { type Block, fencedLines, findTables, readClipboard, type Table, tableLines, textBlocks } from './table';
 
 export interface Check {
 	// Counted from 1.
 	line: number;
+	// {{ and }} stand round what is to be shown as code.
 	message: string;
 	// "note": it shows as meant in NetBox, but not elsewhere.
 	kind: 'warn' | 'note';
-	fix?: { label: string; apply: (text: string) => string };
+	// `ask`: right only if the visitor meant it so, and left out of "Fix all".
+	fix?: { label: string; ask?: boolean; apply: (text: string) => string };
 }
 
 const ITEM = /^ {0,3}(?:\d+\.|[*+-]) +\S/;
@@ -36,9 +38,14 @@ export function checkText(text: string, rendered: Rendered): Check[] {
 		const table = tables.find((t) => t.from >= block.from && t.from < block.from + block.lines.length);
 		return [...(table ? tableChecks(block, table) : brokenTable(block)), ...listChecks(block, table)];
 	});
-	checks.push(...tagChecks(text, rendered.removed));
-	return checks.sort((a, b) => a.line - b.line);
+	checks.push(...tagChecks(text, rendered.removed), ...viewChecks(text, rendered), ...tabChecks(text));
+	const open = openFence(text);
+	// What follows a fence that is not closed was meant as code, so nothing can be said about it yet.
+	const known = open ? [...checks.filter((c) => c.line < open.line), open] : checks;
+	return known.sort((a, b) => a.line - b.line);
 }
+
+export const fixable = (checks: Check[]) => checks.filter((c) => c.kind === 'warn' && c.fix && !c.fix.ask);
 
 function tableChecks({ from, lines }: Block, table: Table): Check[] {
 	const checks: Check[] = [];
@@ -62,7 +69,7 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 	const loose = rows.findIndex((row, i) => i < end && columns > 1 && !hasPipe(row));
 	if (loose >= 0) {
 		const all = rows.slice(loose).every((row) => !hasPipe(row));
-		checks.push({ line: at(loose) + 1, kind: 'warn', message: 'This line has no | but follows a table with no blank line between, so it becomes a row of it.', fix: all ? blankLine(at(loose)) : undefined });
+		checks.push({ line: at(loose) + 1, kind: 'warn', message: 'This line has no {{|}} but follows a table with no blank line between, so it becomes a row of it.', fix: all ? blankLine(at(loose)) : undefined });
 		if (all) end = loose;
 	}
 	rows.slice(0, end).forEach((row, i) => {
@@ -70,8 +77,8 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 		const cells = cellsOf(row, header);
 		const { inCode } = readMarks(row.trim());
 		const extra = cells.slice(columns).filter((cell) => cell.trim()).length;
-		if (extra) checks.push({ line, kind: 'warn', message: `This row has ${pluralCount(cells.length, 'cell')} and the heading ${columns}, so the last ${extra === 1 ? 'one is' : `${extra} are`} not shown. If a | belongs to the text, write it as \\|.` });
-		else if (cells.length < columns && inCode.some((p) => !p.escaped)) checks.push({ line, kind: 'warn', message: 'Two backticks on this line pair up across a |, so cells run together. Write a backtick that is only text as \\`.' });
+		if (extra) checks.push({ line, kind: 'warn', message: `This row has ${pluralCount(cells.length, 'cell')} and the heading ${columns}, so the last ${extra === 1 ? 'one is' : `${extra} are`} not shown. If a {{|}} belongs to the text, write it as {{\\|}}.` });
+		else if (cells.length < columns && inCode.some((p) => !p.escaped)) checks.push({ line, kind: 'warn', message: 'Two backticks on this line pair up across a {{|}}, so cells run together. Write a backtick that is only text as {{\\`}}.' });
 	});
 	[header, ...rows.slice(0, end)].forEach((row, i) => {
 		const { inCode } = readMarks(row);
@@ -80,7 +87,7 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 			checks.push({
 				line,
 				kind: 'warn',
-				message: 'NetBox shows the backslash of a \\| that stands inside `code`, where a | needs none. GitHub does need it there.',
+				message: 'NetBox shows the backslash of a {{\\|}} that stands inside {{`code`}}, where a {{|}} needs none. GitHub does need it there.',
 				fix: {
 					label: 'Remove the backslash',
 					apply: editLines((all) => {
@@ -89,7 +96,7 @@ function tableChecks({ from, lines }: Block, table: Table): Check[] {
 					}),
 				},
 			});
-		} else if (inCode.length && cellsOf(row, header).length === columns) checks.push({ line, kind: 'note', message: 'This row has a | inside `code`. NetBox shows it as written, but GitHub ends the cell there unless it is written as \\|.' });
+		} else if (inCode.length && cellsOf(row, header).length === columns) checks.push({ line, kind: 'note', message: 'This row has a {{|}} inside {{`code`}}. NetBox shows it as written, but GitHub ends the cell there unless it is written as {{\\|}}.' });
 	});
 	return checks;
 }
@@ -106,7 +113,7 @@ function brokenTable({ from, lines }: Block): Check[] {
 		const cells = cellsOf(written, header);
 		const aligns = separatorAligns(cells);
 		const fixed = `|${Array.from({ length: columns }, (_, i) => ({ '': '---', left: ':---', center: ':---:', right: '---:' })[aligns[i] ?? '']).join('|')}|`;
-		const fix = { label: 'Write it again', apply: editLines((all) => (all[line - 1] = fixed)) };
+		const fix = { label: 'Correct the line', apply: editLines((all) => (all[line - 1] = fixed)) };
 		if (written !== lines[separator]) return [{ line, kind: 'warn', message: 'The line under the heading has dashes or spaces of another kind, as Word and Outlook write them, so this shows as plain text and not as a table.', fix }];
 		if (cells.length !== columns) return [{ line, kind: 'warn', message: `The heading has ${pluralCount(columns, 'cell')} and the line under it ${cells.length}, so this shows as plain text and not as a table.`, fix }];
 		return [];
@@ -174,7 +181,7 @@ function tagChecks(text: string, removed: string[]): Check[] {
 			{
 				line: line + 1,
 				kind: 'warn',
-				message: `${tag} is read as an HTML tag, so it disappears, in NetBox and on GitHub.`,
+				message: `{{${tag}}} is read as an HTML tag, so it disappears, in NetBox and on GitHub.`,
 				fix: {
 					label: 'Write it as text',
 					apply: editLines((all) => {
@@ -188,10 +195,110 @@ function tagChecks(text: string, removed: string[]): Check[] {
 	});
 }
 
+// Every piece of text the preview shows outside links and code, and how each list item starts.
+function readView(views: (View | string)[], found = { text: '', items: [] as string[] }) {
+	for (const view of views) {
+		if (typeof view === 'string') found.text += view;
+		else if (view.tag === 'a' || view.tag === 'code' || view.tag === 'pre' || view.tag[0] === '#') found.text += '\n';
+		else {
+			if (view.tag === 'li') {
+				const [first] = view.children;
+				const start = typeof first === 'object' && first.tag === 'p' ? first.children[0] : first;
+				if (typeof start === 'string') found.items.push(start.trimStart());
+			}
+			readView(view.children, found);
+			found.text += '\n';
+		}
+	}
+	return found;
+}
+
+const CHECK_BOX = /^\[[ xX]\] /;
+
+// The web addresses of a line that stand there as plain text: not in <>, a link, an attribute or code.
+function plainAddresses(line: string): { start: number; end: number }[] {
+	const { code } = readMarks(line);
+	return [...line.matchAll(/https?:\/\/[^\s<>|"`\\[\]*]+/g)].flatMap(({ 0: found, index: start }) => {
+		if (/[<["'=]$|\]\($|\]: *$|\w$/.test(line.slice(0, start)) || code.some(([from, to]) => from <= start && start <= to)) return [];
+		let address = found;
+		for (;;) {
+			const shorter = address.replace(/[.,;:!?'_~]+$/, '');
+			const open = shorter.endsWith(')') && shorter.split('(').length < shorter.split(')').length;
+			const next = open ? shorter.slice(0, -1) : shorter;
+			if (next === address) break;
+			address = next;
+		}
+		// With a * or a bracket in it, where the address ends is a guess.
+		if (/[*[\]\\]/.test(line[start + found.length] ?? '') && !/^\*+(?:\W|$)/.test(line.slice(start + found.length))) return [];
+		return address.length > 8 ? [{ start, end: start + address.length }] : [];
+	});
+}
+
+// What GitHub does and NetBox does not: check boxes, and links of plain addresses.
+function viewChecks(text: string, { blocks }: Rendered): Check[] {
+	const checks: Check[] = [];
+	const { text: shown, items } = readView(blocks);
+	const lines = text.split('\n');
+	const fenced = fencedLines(lines.map(expandTabs));
+	const boxes = items.filter((item) => CHECK_BOX.test(item)).length;
+	const first = lines.findIndex((line, i) => !fenced.has(i) && /^\s*(?:\d+\.|[*+-]) +\[[ xX]\] /.test(line));
+	if (boxes && first >= 0) checks.push({ line: first + 1, kind: 'warn', message: `Only GitHub makes check boxes of {{[ ]}} and {{[x]}}. NetBox shows the brackets${boxes > 1 ? `, here and in ${pluralCount(boxes - 1, 'other item')}` : ''}.` });
+	if (!/https?:\/\//.test(shown)) return checks;
+	lines.forEach((line, i) => {
+		if (fenced.has(i)) return;
+		const found = plainAddresses(line).filter(({ start, end }) => shown.includes(line.slice(start, end).split('&')[0]));
+		if (!found.length) return;
+		const many = found.length > 1;
+		checks.push({
+			line: i + 1,
+			kind: 'warn',
+			message: `NetBox shows ${many ? 'these web addresses' : 'this web address'} as text and not as ${many ? 'links' : 'a link'}. GitHub makes ${many ? 'links' : 'a link'} by itself.`,
+			fix: {
+				label: many ? 'Make them links' : 'Make it a link',
+				apply: editLines((all) => {
+					for (const { start, end } of found.toReversed()) all[i] = `${all[i].slice(0, start)}<${all[i].slice(start, end)}>${all[i].slice(end)}`;
+				}),
+			},
+		});
+	});
+	return checks;
+}
+
+// A line that opens fenced code which no line closes.
+function openFence(text: string): Check | undefined {
+	const lines = text.split('\n').map(expandTabs);
+	const fenced = fencedLines(lines);
+	const at = lines.findIndex((line, i) => !fenced.has(i) && /^(?:`{3,}[^`]*|~{3,}[^~]*)$/.test(line));
+	if (at < 0) return undefined;
+	const fence = /^[`~]+/.exec(lines[at])![0];
+	return { line: at + 1, kind: 'warn', message: `The code block that starts here is not closed, so NetBox shows its lines as text. Put {{${fence}}} on a line of its own after the last one.` };
+}
+
+// Cells from a spreadsheet that were not made into a table when they were pasted, mostly because the
+// rows do not have as many cells each. show output and code hold tabs too, so it is only offered.
+function tabChecks(text: string): Check[] {
+	const lines = text.split('\n');
+	const holdsTab = (line: string) => line.trim().includes('\t');
+	return textBlocks(text).flatMap(({ from, lines: { length } }): Check[] => {
+		const raw = lines.slice(from, from + length);
+		if (length < 2 || !holdsTab(raw[0]) || raw.filter(holdsTab).length * 2 < length || raw.some((line) => /^(?:\t| {4}|#|>| {0,3}(?:\d+\.|[*+-])\s)/.test(line) || hasPipe(line))) return [];
+		const rows = readClipboard(raw.join('\n'))!;
+		const columns = Math.max(...rows.map((row) => row.length));
+		return [
+			{
+				line: from + 1,
+				kind: 'warn',
+				message: `The ${length} lines from here hold tabs, as cells copied from a spreadsheet do. As text they run together.`,
+				fix: { label: 'Make them a table', ask: true, apply: editLines((all) => all.splice(from, length, ...tableLines({ indent: '', aligns: Array.from({ length: columns }, () => ''), rows }))) },
+			},
+		];
+	});
+}
+
 export const fixAll = (text: string, check: (text: string) => Check[]): string => {
 	// One at a time, as each fix can move the lines of the next.
 	for (let i = 0; i < 500; i++) {
-		const next = check(text).find((c) => c.fix);
+		const [next] = fixable(check(text));
 		const fixed = next?.fix?.apply(text);
 		if (fixed === undefined || fixed === text) break;
 		text = fixed;

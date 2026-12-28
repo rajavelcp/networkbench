@@ -2092,7 +2092,8 @@ later", `formatGap`), with a link to the other packet in the open row.
    HTML tags other than `<br>` are shown as written, and images are named and not loaded.
 4. **Checks** (`checks.ts`). Text right above or below a table, a line of dashes that is missing or does not fit, cells past
    the heading, lists with no blank line above or too small an indent, backticks and backslashes that change the cells,
-   and names in `<>` that disappear. Most have a fix; "Fix all" applies them one after the other.
+   names in `<>` that disappear, code blocks that are not closed, plain web addresses and check boxes, which only GitHub
+   makes links and boxes of, and lines with tabs that could be a table. Most have a fix; "Fix all" applies them one after the other.
 5. **Undo** covers the box and the grid together, by button and by key, in the page's memory only. It shows the table and
    the row it changed (`changedPart` and `tableAt` in `table.ts`).
 
