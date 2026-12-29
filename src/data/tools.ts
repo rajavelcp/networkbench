@@ -430,3 +430,6 @@ export const toolCsp = (tool: Tool): string => cspFor(tool.connect ?? []);
 
 // For other pages that work entirely in the browser, such as the tools index.
 export const LOCAL_ONLY_CSP = cspFor();
+
+// The group a tool is in, for the list at the bottom of its page.
+export const groupOf = (href: string) => toolGroups.find((group) => group.tools.some((tool) => tool.href === href))!;

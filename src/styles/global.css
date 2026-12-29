@@ -305,6 +305,13 @@ hr {
 		margin-top: 3.5rem;
 	}
 }
+/* A phone zooms the page into a field whose text is under 16px, and stays zoomed after it. Not the
+   home page's bench, whose code is small on purpose so a rule fits the screen. */
+@media (hover: none) and (pointer: coarse) {
+	main :is(input, select, textarea, .cm-editor):not(#acl) {
+		font-size: max(1rem, 16px) !important;
+	}
+}
 @media (prefers-reduced-motion: reduce) {
 	html {
 		scroll-behavior: auto;

@@ -3,8 +3,9 @@ import BlockedNotice from '../components/BlockedNotice.astro';
 import ToolWhere from '../components/ToolWhere.astro';
 import { SITE_NAME } from '../consts';
 import { correctionFor, correctionId, day } from '../data/corrections';
+import { NEXT } from '../data/next';
 import { SOURCES } from '../data/sources';
-import { findTool, toolCsp, toolGroups } from '../data/tools';
+import { findTool, groupOf, toolCsp } from '../data/tools';
 import { ogAlt, ogPath } from '../lib/og';
 import { toolData } from '../lib/structured';
 import '../styles/tools.css';
@@ -32,6 +33,7 @@ if (!docs) throw new Error(`${here}: src/data/sources.ts needs an entry for ever
 // The sentence under the title leads to the page's own section on its sources, or to the list below.
 const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
 const correction = correctionFor(here);
+const group = groupOf(here);
 ---
 
 <Base
@@ -45,11 +47,13 @@ const correction = correctionFor(here);
 		<p class="crumb"><a href="/tools/">Tools</a></p>
 		<h1>{title.split(/(\S+-\S+)/).map((part) => (part.includes('-') ? <span class="whole">{part}</span> : part))}</h1>
 		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} own={tool.own} long>
-			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source>{tool.source}</a> : tool.source}
+			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source><span class="in-full">{tool.source}</span><span class="in-short">Sources</span></a> : tool.source}
 		</ToolWhere>
 		{correction?.urgent && <p class="corrected">Corrected on {day(correction.date)}: {correction.urgent}. <a href="#corrected">What to check</a></p>}
 		<slot />
 		{connect.length > 0 && <BlockedNotice connect={connect} />}
+
+		{NEXT[here] && <p class="next" set:html={NEXT[here]} />}
 
 		<section class="answers" id="sources" aria-label="Sources and corrections">
 			{
@@ -82,27 +86,18 @@ const correction = correctionFor(here);
 
 		<nav class="more-tools" aria-label="More tools">
 			<div class="section-head">
-				<h2>More tools</h2>
+				<h2>More in {group.title[0].toLowerCase() + group.title.slice(1)}</h2>
 				<a href="/tools/">All tools</a>
 			</div>
-			<div class="more-grid">
-				{
-					toolGroups.map((group) => (
-						<div>
-							<h3>{group.title}</h3>
-							<ul>
-								{group.tools.map((tool) => (
-									<li>
-										<a href={tool.href} aria-current={tool.href === here ? 'page' : undefined}>
-											{tool.title}
-										</a>
-									</li>
-								))}
-							</ul>
-						</div>
-					))
-				}
-			</div>
+			<ul>
+				{group.tools.map((tool) => (
+					<li>
+						<a href={tool.href} aria-current={tool.href === here ? 'page' : undefined}>
+							{tool.title}
+						</a>
+					</li>
+				))}
+			</ul>
 		</nav>
 	</div>
 </Base>
@@ -148,6 +143,25 @@ const correction = correctionFor(here);
 	.corrected a {
 		padding: 0.25rem 0;
 	}
+	/* On a phone the source's own words wait at the bottom, so the tool's field comes sooner. */
+	.in-short {
+		display: none;
+	}
+	@media (max-width: 34rem) {
+		.in-full {
+			display: none;
+		}
+		.in-short {
+			display: inline;
+		}
+	}
+	/* Where the work often goes on. */
+	.next {
+		margin: 3rem 0 0;
+	}
+	.next :global(a) {
+		padding: 0.2rem 0;
+	}
 	.answers .correction {
 		margin-bottom: 1rem;
 	}
@@ -185,18 +199,12 @@ const correction = correctionFor(here);
 	.more-tools {
 		margin-top: 4rem;
 	}
-	.more-grid {
+	.more-tools ul {
 		display: grid;
 		/* min() keeps one column within a narrow screen with large browser text (WCAG 1.4.10). */
-		grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
-		gap: 1.25rem 2rem;
-		margin-top: 1rem;
-	}
-	h3 {
-		margin: 0 0 0.4rem;
-		font-size: 0.85rem;
-		font-weight: 600;
-		line-height: 1.4;
+		grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+		gap: 0 2rem;
+		margin-top: 0.6rem;
 	}
 	ul {
 		margin: 0;

@@ -56,7 +56,6 @@ const listed = (href: string) => {
 				</svg>
 				<span class="sr-only">Search tools</span>
 				<input id="search" type="search" placeholder="Search, e.g. vxlan, dmarc" autocomplete="off" spellcheck="false" />
-				<kbd aria-hidden="true">/</kbd>
 			</label>
 		</div>
 
@@ -319,13 +318,11 @@ const listed = (href: string) => {
 		if (next < 0) search.focus();
 		else all[Math.min(next, all.length - 1)].focus();
 	});
-	// "/" jumps to the search box, as on many sites.
-	document.addEventListener('keydown', (event) => {
-		const target = event.target as HTMLElement;
-		if (event.key !== '/' || target.closest('input, textarea, select, [contenteditable]')) return;
-		event.preventDefault();
-		search.focus();
-	});
+	// The search link in every page's header leads here. A "/" shortcut did the same until 2026-12-29:
+	// a single-key shortcut needs a way to turn it off (WCAG 2.1.4), and the link needs none.
+	const toSearch = () => location.hash === '#search' && search.focus();
+	addEventListener('hashchange', toSearch);
+	toSearch();
 
 	const p = params();
 	search.value = p.get('q') ?? '';
@@ -363,35 +360,11 @@ const listed = (href: string) => {
 	}
 	.search input {
 		height: auto;
-		padding: 0.7rem 2.75rem 0.7rem 2.6rem;
+		padding: 0.7rem 0.8rem 0.7rem 2.6rem;
 		font-size: 1.02rem;
 	}
 	.search input::-webkit-search-cancel-button {
 		display: none;
-	}
-	kbd {
-		position: absolute;
-		right: 0.8rem;
-		padding: 0.05rem 0.45rem;
-		border: 1px solid var(--rule);
-		border-radius: 3px;
-		color: var(--faint);
-		font-family: var(--font-mono);
-		font-size: 0.78rem;
-		pointer-events: none;
-	}
-	.search:focus-within kbd,
-	.search:has(input:not(:placeholder-shown)) kbd {
-		display: none;
-	}
-	/* The "/" shortcut needs a keyboard, which a touch screen seldom has. */
-	@media (hover: none) {
-		kbd {
-			display: none;
-		}
-		.search input {
-			padding-right: 0.8rem;
-		}
 	}
 	.none,
 	.shown,

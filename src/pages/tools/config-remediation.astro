@@ -10,12 +10,8 @@ import Tool from '../../layouts/Tool.astro';
 	description="Get the commands that turn a Cisco IOS-XE or NX-OS running configuration into the intended one, in a safe order, with the commands to undo them."
 >
 	<p class="lead">
-		Paste the running configuration of a device and the configuration you want it to have. The tool
-		works out the commands that get from one to the other: each line in its section, negated the way
-		the command needs, in an order where nothing refers to an object that does not exist yet.
-	</p>
-	<p class="hint">
-		To see the differences as a line-by-line comparison instead, use the <a href="/tools/diff/">config and text compare</a> tool.
+		Paste the running configuration of a device and the one you want it to have. You get the
+		commands that lead from one to the other, in a safe order.
 	</p>
 
 	<div class="form breakout">

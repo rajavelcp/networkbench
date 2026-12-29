@@ -204,7 +204,7 @@ builds:
   sequence number was written is `seqWritten` in `words.ts`, tested in `tests/home.test.ts`);
 - the tools index (`src/pages/tools/index.astro`): groups, search, and the "queries" line on
   the tools that look things up (the rest run in the browser, said once above the list, under the category filters);
-- the "More tools" list at the bottom of every tool page;
+- the list of a tool's own group at the bottom of its page;
 - each tool page's security policy (`toolCsp`), from `connect`;
 - the structured data for search engines (`src/lib/structured.ts`);
 - each tool's preview image for shared links (`src/lib/og.ts`);
@@ -224,7 +224,7 @@ builds:
   closed reference that holds it), the blocked-request notice for lookup tools
   (`BlockedNotice.astro`), the "Sources" list with links to the exact documents
   (`src/data/sources.ts`, one entry per tool, or the build fails) with "Report a wrong answer" under
-  it, and the "More tools" list. `tabTitle` gives the tab and search results
+  it, the line on the next tool (`src/data/next.ts`), and the list of the tool's group. `tabTitle` gives the tab and search results
   a longer title than the heading (the config tools' start with "Cisco").
 
 ### Web Workers: `src/lib/worker-client.ts`

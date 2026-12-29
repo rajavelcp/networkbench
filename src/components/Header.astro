@@ -19,6 +19,10 @@ import ThemeToggle from './ThemeToggle.astro';
 		>
 		<div class="links">
 			{NAV.map((item) => <HeaderLink href={item.href}>{item.label}</HeaderLink>)}
+			<!-- A link, so it works without a script; the tools page puts the cursor in its search box. -->
+			<a class="find" href="/tools/#search" aria-label="Search tools" title="Search tools">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+			</a>
 			<ThemeToggle />
 		</div>
 	</nav>
@@ -92,6 +96,27 @@ import ThemeToggle from './ThemeToggle.astro';
 		align-items: center;
 		gap: 0.25rem 1.5rem;
 	}
+	/* As large as the theme button beside it. */
+	.find {
+		display: inline-grid;
+		place-items: center;
+		align-self: center;
+		width: 2rem;
+		height: 2rem;
+		margin: -0.4rem -1rem -0.4rem -0.4rem;
+		color: var(--muted);
+	}
+	.find:hover {
+		color: var(--text);
+	}
+	.find svg {
+		width: 1.05rem;
+		height: 1.05rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+	}
 	/* On a phone the links keep one row: "networkbench" folds to "nb". display: none takes the
 	   hidden form out of the link's name as well, so the name is always the one on screen. */
 	.short {
@@ -110,7 +135,21 @@ import ThemeToggle from './ThemeToggle.astro';
 			column-gap: 1rem;
 		}
 		.links {
-			column-gap: 1rem;
+			column-gap: 0.9rem;
+		}
+		.find {
+			margin-right: -0.7rem;
+		}
+	}
+	@media (max-width: 22rem) {
+		nav {
+			column-gap: 0.5rem;
+		}
+		.links {
+			column-gap: 0.6rem;
+		}
+		.find {
+			margin-right: -0.55rem;
 		}
 	}
 </style>

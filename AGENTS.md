@@ -2097,8 +2097,8 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   paste of the visitor's own, over two lines or 200 characters (2026-12-29, `leaveGuard` in
   `src/lib/keep-text.ts`): nothing is stored, so it cannot come back. A page that keeps the text in
   its address says `lost: () => false`. A paste the tool finds nothing in says so without a "See the
-  result" link. A form with examples takes `formOutcome`: the line shows after a press, and only a
-  screen reader hears it after typing. Buttons and labels in the tools say "example", never "sample".
+  result" link. A form with examples takes `formOutcome`: the line answers at once after a press, and
+  when typing pauses, so a screen reader does not hear every key. Buttons and labels in the tools say "example", never "sample".
 - One form for the same thing in every tool (2026-12-29, from the critique of the whole site):
   - The headings of a result are 1.05rem at weight 500, set once in `tools.css`; Sources and More
     tools are 1rem, below them. "Copy findings" sits at the right of the result's heading row
@@ -2112,6 +2112,18 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
     that line does not say.
   - A box that scrolls sideways fades at the right edge (`markMore`), so a phone shows there is more.
   - Every page's title starts at the same height (`main` in `global.css`).
+- Getting to the work (2026-12-29, from the same critique):
+  - A tool's intro is one or two sentences, what to give it and what comes out, so the first field is
+    near the top on a phone. Anything more goes in the page's fold. On a phone the line under the
+    title says "Sources" in place of the sentence that names them.
+  - `src/data/next.ts` has one line on where the work often goes on, only where the next tool takes
+    what this one gave or answers what it leaves open. The list at the bottom of a tool's page is
+    its own group and "All tools", not every tool.
+  - Every page's header has a search link to `/tools/#search`, which puts the cursor in the box. The
+    "/" shortcut on the tools index was removed: a single-key shortcut needs a way to turn it off
+    (WCAG 2.1.4).
+  - On a touch screen every field's text is at least 16px (`global.css`), or an iPhone zooms the page
+    into it. Not the home page's box, which is small on purpose so a rule fits.
 - A number field answers as you type, so its `min` and `max` alone stop nothing: check it with
   `checkNumbers` (`src/lib/number-field.ts`), which marks the field and gives its range in place of a
   result (2026-12-24: the throughput calculator had answered for 200% loss). A field that is wrong
