@@ -95,6 +95,8 @@ import Tool from '../../layouts/Tool.astro';
 	const lineUp = make('input');
 	lineUp.type = 'checkbox';
 	const { box, outcome, openLinked } = configBox({
+		// It asks by itself, about work that is not copied yet.
+		lost: () => false,
 		samples: MARKDOWN_SAMPLES,
 		// The grid comes right after the preview, so a screen that starts with the preview shows both.
 		result: '#preview-area',

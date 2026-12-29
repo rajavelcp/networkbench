@@ -43,6 +43,18 @@ export function outcomeLine(target: string): Outcome {
 	};
 }
 
+// The same line for a form that answers as it is typed in: said at once after a button, and otherwise
+// once typing pauses, so a screen reader does not hear every key.
+export function formOutcome(target: string, ms = 800) {
+	const outcome = outcomeLine(target);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	return (words: string, now = false) => {
+		clearTimeout(timer);
+		if (now) outcome.say(words);
+		else timer = setTimeout(() => outcome.say(words), ms);
+	};
+}
+
 // A hidden status line for a page whose result sits right under its fields: says what came out
 // once typing pauses.
 export function statusLine(selector = '#status', ms = 800) {

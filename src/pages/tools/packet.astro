@@ -209,6 +209,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	import { filterBox } from '../../ui/packet/filter';
 	import { showFilterCapture } from '../../ui/packet/handoff';
 	import { type PacketRow, type View, packetRow } from '../../ui/packet/row';
+	import { leaveGuard } from '../../lib/keep-text';
 	import { smooth } from '../../ui/packet/shared';
 
 	const input = $<HTMLTextAreaElement>('#input');
@@ -495,8 +496,14 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		undo.textContent = label;
 		undo.hidden = kept === null;
 		clear.hidden = !undo.hidden;
+		// Once the caller has put the new text in.
+		queueMicrotask(guard);
 	}
 	const ownText = () => (input.value.trim() && !current ? input.value : null);
+	const guard = leaveGuard(
+		() => ownText() !== null,
+		() => [input.value],
+	);
 
 	// While the page itself replaces the text, so that is not taken for the visitor's typing.
 	let replacing = false;

@@ -272,7 +272,7 @@ failure to load IANA's list of servers after IANA, and a 404 means "no such reco
   a file the page scrolls to the result; after typing it stays where it is.
 - `src/lib/keep-text.ts`: "Undo clear" and "Back to your text" beside Clear, for the visitor's own text
   that Clear, an example or a file replaced. It is kept in the page's memory until the next edit, and
-  never stored.
+  never stored. `leaveGuard` there has the browser ask before a reload loses a long text.
 - `src/components/PlatformField.astro` with `src/lib/platform.ts`: the IOS-XE, NX-OS or Detect
   choice. `readPlatform` is the only place a configuration's platform is detected, for every config
   tool: it counts the kinds of lines only one platform has, then, where those do not decide, the

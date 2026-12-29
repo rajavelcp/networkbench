@@ -1,6 +1,22 @@
 // Keeps the visitor's own text when Clear, an example or a file replaces it, and gives it back:
-// "Undo clear", or "Back to your text". Kept in the page's memory only, until the next edit.
-type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+// "Undo clear", or "Back to your text". Kept in the page's memory only, until the next edit. And since
+// nothing a visitor pastes is stored, the browser asks before a reload or a link takes a long one away.
+interface Field {
+	value: string;
+	focus: () => void;
+}
+
+// Shorter text is quicker to type again than a question is to answer.
+export const worthAsking = (texts: string[]) => texts.some((text) => text.length > 200 || text.trim().split('\n').length > 2);
+
+const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+
+// Call what it returns after each change. It listens only while there is something to lose, as a page
+// that listens is slower to go back to.
+export const leaveGuard = (mine: () => boolean, texts: () => string[]) => () => {
+	if (mine() && worthAsking(texts())) addEventListener('beforeunload', ask);
+	else removeEventListener('beforeunload', ask);
+};
 
 interface Options {
 	// Every field that is replaced together with the text.
@@ -11,10 +27,19 @@ interface Options {
 	own: () => boolean;
 	// After the text was put back.
 	restored: () => void;
+	// Whether leaving the page would lose the text; left out, it does. A page that keeps the text in its
+	// address, or asks by itself, says no.
+	lost?: () => boolean;
 }
 
-export function keepText({ fields, clear, undo, own, restored }: Options) {
+export function keepText({ fields, clear, undo, own, restored, lost = () => true }: Options) {
 	let kept: string[] | null = null;
+	const guard = leaveGuard(
+		() => own() && lost(),
+		() => fields.map((field) => field.value),
+	);
+	// Once the caller has put the new text in.
+	const afterwards = () => queueMicrotask(guard);
 	const show = (label: string) => {
 		undo.hidden = kept === null;
 		undo.textContent = label;
@@ -23,10 +48,13 @@ export function keepText({ fields, clear, undo, own, restored }: Options) {
 	};
 	undo.addEventListener('click', () => {
 		if (!kept) return;
-		fields.forEach((field, i) => (field.value = kept![i]));
+		// Let go of first: an editor reports the text put back in it as a change.
+		const texts = kept;
 		kept = null;
+		fields.forEach((field, i) => (field.value = texts[i]));
 		show('');
 		restored();
+		guard();
 		fields[0].focus();
 	});
 	return {
@@ -34,13 +62,17 @@ export function keepText({ fields, clear, undo, own, restored }: Options) {
 		save(label = REPLACED) {
 			if (own()) kept = fields.map((field) => field.value);
 			if (kept) show(label);
+			afterwards();
 		},
 		// The visitor went on with another text.
 		edited() {
+			afterwards();
 			if (!kept) return;
 			kept = null;
 			show('');
 		},
+		// The page put a text in by itself, such as one handed over by another tool.
+		guard,
 	};
 }
 

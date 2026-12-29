@@ -107,6 +107,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { pluralCount } from '../../lib/format';
 	import { sanitizeRunner } from '../../lib/sanitize/client';
 	import { SANITIZE_SAMPLES } from '../../lib/sanitize/examples';
+	import { unrecognized } from '../../lib/sanitize/recognized';
 	import type { Sanitized } from '../../lib/sanitize/sanitize';
 	import { resultOf } from '../../lib/worker-client';
 	import { checksSection, outputSection, summary } from '../../ui/sanitize/result';
@@ -169,6 +170,7 @@ import Tool from '../../layouts/Tool.astro';
 			outputSection(result),
 		);
 		results.querySelector('.sanitized')!.scrollTop = scrolled;
+		if (unrecognized(result)) return outcome.say('No Cisco configuration recognized. Check what you pasted.', null);
 		const { secrets } = result.counts;
 		outcome.say(`${pluralCount(secrets, 'secret')} removed. ${result.checks.length ? `${pluralCount(result.checks.length, 'thing')} to check.` : 'Read the output before you share it.'}`);
 	}

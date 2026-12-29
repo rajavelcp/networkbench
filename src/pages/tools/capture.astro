@@ -1,4 +1,5 @@
 ---
+import Outcome from '../../components/Outcome.astro';
 import Tool from '../../layouts/Tool.astro';
 import { DEFAULTS } from '../../lib/capture/build';
 import { EXAMPLES } from '../../lib/capture/state';
@@ -35,6 +36,7 @@ const PLATFORMS = [
 				))
 			}
 		</p>
+		<Outcome />
 
 		<fieldset class="group">
 			<legend>Traffic</legend>
@@ -65,7 +67,6 @@ const PLATFORMS = [
 		<section class="config" id="commands" aria-labelledby="commands-title">
 			<h2 id="commands-title">Commands</h2>
 			<div id="errors" aria-live="polite"></div>
-			<p class="sr-only" id="status" role="status"></p>
 			<div class="chips" role="tablist" aria-label="Platform">
 				{
 					PLATFORMS.map((p, i) => (
@@ -187,7 +188,7 @@ const PLATFORMS = [
 	import { EXAMPLES, MAX_FLOWS, decodeFlows, encodeFlows } from '../../lib/capture/state';
 	import { $, make, makeButton, newTabLink, outputBlock, params, setParams, wireTabs } from '../../lib/dom';
 	import { formState } from '../../lib/form-state';
-	import { statusLine } from '../../lib/outcome';
+	import { formOutcome } from '../../lib/outcome';
 
 	const form = $('.form');
 	const commands = $('#commands');
@@ -195,7 +196,7 @@ const PLATFORMS = [
 	const addButton = $<HTMLButtonElement>('#add');
 	const errorList = $('#errors');
 	const nxosTime = $('#nxos-time');
-	const say = statusLine();
+	const say = formOutcome('#commands');
 	// The capture settings are in the form; each platform's own settings are in its tab.
 	const inputs = formState(document.querySelectorAll<HTMLInputElement>('.form [name], #commands [name]'), { trim: true });
 	const { get, set } = inputs;
@@ -324,7 +325,8 @@ const PLATFORMS = [
 
 	const number = (text: string) => (text === '' ? null : Number(text));
 
-	function update() {
+	// `pressed`: an example was chosen above, so the outcome is said there at once.
+	function update(pressed = false) {
 		const flows = readFlows();
 		addButton.hidden = flows.length >= MAX_FLOWS;
 		const encoded = encodeFlows(flows);
@@ -360,7 +362,7 @@ const PLATFORMS = [
 			panel.querySelector('.config-body')!.replaceChildren(...(shown ? body(shown, errors.length ? '' : encoded) : []));
 		}
 		const end = (e: FlowInput['a']) => `${e.address.trim() || 'any'}${e.ports?.trim() ? ` port ${e.ports.trim()}` : ''}`;
-		say(errors.length ? '' : `Commands written for ${flows.map((f) => `${f.protocol === 'ip' ? 'any IP' : f.protocol.toUpperCase()} from ${end(f.a)} to ${end(f.b)}`).join('; ')}.`);
+		say(errors.length ? 'No commands: check the marked fields.' : `Commands written for ${flows.length > 1 ? `${flows.length} flows` : flows.map((f) => `${f.protocol === 'ip' ? 'any IP' : f.protocol.toUpperCase()} from ${end(f.a)} to ${end(f.b)}`)[0]}.`, pressed);
 		return errors;
 	}
 
@@ -410,7 +412,7 @@ const PLATFORMS = [
 		set('to', settings.iosExport);
 		set('nif', settings.nxosInterface);
 		set('lif', settings.linuxInterface);
-		update();
+		update(true);
 	}
 
 	$('#examples').addEventListener('click', (event) => {
@@ -431,8 +433,8 @@ const PLATFORMS = [
 		update();
 	});
 
-	form.addEventListener('input', update);
-	commands.addEventListener('input', update);
+	form.addEventListener('input', () => update());
+	commands.addEventListener('input', () => update());
 
 	const p = params();
 	const linked = EXAMPLES.find((e) => e.id === p.get('example'));
@@ -442,7 +444,7 @@ const PLATFORMS = [
 		const flows = decodeFlows(p.get('f') ?? '');
 		setFlows(flows.length ? flows : EXAMPLES[0].settings.flows);
 		inputs.fromParams(p);
-		showErrorTab(update());
+		showErrorTab(update(true));
 	}
 </script>
 

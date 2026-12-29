@@ -23,6 +23,7 @@ import Tool from '../../layouts/Tool.astro';
 				</select>
 			</label>
 			<button class="btn-quiet" type="button" id="clear">Clear</button>
+			<button class="btn-quiet" type="button" id="undo" hidden>Undo clear</button>
 		</div>
 
 		<div class="panes breakout">
@@ -166,6 +167,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { debounce } from '../../lib/debounce';
 	import { $, copyButton, download, make, makeButton, onDrop, onPick, params, setParams } from '../../lib/dom';
 	import { plural } from '../../lib/format';
+	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { safeFileName, zip } from '../../lib/zip';
 
 	const STORAGE_KEY = 'automation-playground';
@@ -185,6 +187,8 @@ import Tool from '../../layouts/Tool.astro';
 	const downloadAll = $<HTMLButtonElement>('#download-all');
 	const savedNote = $('#saved-note');
 
+	// Set while the page itself changes the editors.
+	let programmatic = false;
 	const renderer = new Renderer();
 	let outputs: Output[] = [];
 	let selected = '';
@@ -205,6 +209,44 @@ import Tool from '../../layouts/Tool.astro';
 	const output = createEditor($('#output'), { language: 'text', label: 'Rendered output', readOnly: true });
 	const editors: Record<string, Editor> = { template, variables };
 
+	// The visitor's own template and variables, given back after an example, a file or Clear took their place.
+	const editorField = (editor: Editor) => ({
+		get value() {
+			return editor.get();
+		},
+		set value(text: string) {
+			editor.set(text);
+		},
+		focus: () => editor.view.focus(),
+	});
+	const tickField = (box: HTMLInputElement) => ({
+		get value() {
+			return box.checked ? '1' : '';
+		},
+		set value(ticked: string) {
+			box.checked = !!ticked;
+		},
+		focus: () => box.focus(),
+	});
+	const kept = keepText({
+		fields: [editorField(template), editorField(variables), formatSelect, tickField(perDevice), deviceKey],
+		clear: $<HTMLButtonElement>('#clear'),
+		undo: $<HTMLButtonElement>('#undo'),
+		own: () => !!(template.get() + variables.get()).trim() && !EXAMPLES.some((e) => e.template === template.get() && e.variables === variables.get()),
+		restored: () => {
+			setParams({ example: '' });
+			save();
+			runLater();
+		},
+		lost: () => !remember.checked,
+	});
+	// Puts text in the editors from the page itself, which is not an edit of the visitor's.
+	function replace(put: () => void) {
+		programmatic = true;
+		put();
+		programmatic = false;
+	}
+
 	function request(): RenderRequest {
 		return {
 			template: template.get(),
@@ -216,7 +258,10 @@ import Tool from '../../layouts/Tool.astro';
 	}
 
 	function changed() {
-		if (!programmatic) setParams({ example: '' });
+		if (!programmatic) {
+			setParams({ example: '' });
+			kept.edited();
+		}
 		save();
 		runLater();
 	}
@@ -302,7 +347,10 @@ import Tool from '../../layouts/Tool.astro';
 		const box = pane.querySelector<HTMLElement>('[data-editor]')!;
 		const load = async (file: File) => {
 			if (file.size > 5_000_000) return fail(`${file.name} is over 5 MB, which is more than a template or variables file should be.`);
-			editor.set(await file.text());
+			const text = await file.text();
+			kept.save();
+			replace(() => editor.set(text));
+			setParams({ example: '' });
 			if (pane.dataset.pane === 'variables' && /\.json$/i.test(file.name)) formatSelect.value = 'auto';
 		};
 		pane.querySelector('[data-open]')!.addEventListener('click', () => picker.click());
@@ -313,7 +361,6 @@ import Tool from '../../layouts/Tool.astro';
 
 	// An example can be linked to: /tools/automation-playground/?example=ios-bgp. The address only
 	// ever names an example, never what someone typed, and the first edit takes the name away.
-	let programmatic = false;
 	function loadExample(id: string, showInAddress = true): boolean {
 		const example = EXAMPLES.find((e) => e.id === id);
 		if (!example) return false;
@@ -329,12 +376,18 @@ import Tool from '../../layouts/Tool.astro';
 	}
 
 	exampleSelect.addEventListener('change', () => {
+		if (!exampleSelect.value) return;
+		kept.save();
 		loadExample(exampleSelect.value);
 		exampleSelect.value = '';
 	});
 	$('#clear').addEventListener('click', () => {
-		template.set('');
-		variables.set('');
+		kept.save(CLEARED);
+		replace(() => {
+			template.set('');
+			variables.set('');
+		});
+		setParams({ example: '' });
 		perDevice.checked = false;
 		template.view.focus();
 	});
