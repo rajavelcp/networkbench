@@ -161,8 +161,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	</details>
 
 	<p class="source">
-		Time zone rules come from your browser's own database, so nothing is sent anywhere. Your list
-		of zones is remembered in this browser.
+		Time zone rules come from your browser’s own database. Your list of zones is remembered in this browser.
 	</p>
 </Tool>
 
@@ -945,6 +944,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	}
 	.controls select,
 	.controls :global(input) {
+		height: auto;
 		width: auto;
 		padding: 0.3rem 0.6rem;
 		font-size: 0.88rem;
@@ -1475,6 +1475,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		display: none;
 	}
 	.other input {
+		height: auto;
 		width: 5.5rem;
 		padding: 0.3rem 0.5rem;
 	}
@@ -1483,6 +1484,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		font-size: 0.8rem;
 	}
 	.combo input {
+		height: auto;
 		padding: 0.3rem 0.6rem;
 		font-size: 0.88rem;
 	}

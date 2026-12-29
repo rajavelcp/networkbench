@@ -18,7 +18,7 @@ import Tool from '../../layouts/Tool.astro';
 	<ConfigInput placeholder="Paste class-maps, policy-maps and their access lists, or a whole configuration, or drop a file here">
 		<label class="field" id="hardware-field" hidden>
 			<span>Device</span>
-			<select id="hardware" aria-describedby="hardware-hint">
+			<select id="hardware">
 				<option value="">Choose one</option>
 				<option value="router">Router (ISR, ASR)</option>
 				<option value="catalyst9300">Catalyst 9300</option>
@@ -121,10 +121,6 @@ import Tool from '../../layouts/Tool.astro';
 		</div>
 	</details>
 
-	<p class="source">
-		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
-		on this device or put in the address bar.
-	</p>
 </Tool>
 
 <script>
@@ -226,6 +222,7 @@ import Tool from '../../layouts/Tool.astro';
 		hardware.classList.toggle('needs', needed);
 		const hint = make('span', needed ? 'needs-hint' : '', HARDWARE_HINT[hardware.value] ?? '');
 		hint.id = 'hardware-hint';
+		hardware.setAttribute('aria-describedby', hint.id);
 		detected.replaceChildren(detectedText(platform.value, found, readPlatform(config.value)), ...(ios ? [' ', hint] : [` Checked against ${checkedAgainst(found, null)}.`]));
 	}
 
@@ -311,7 +308,6 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(.issues h2) {
 		margin: 0 0 0.4rem;
-		font-size: 1.05rem;
 	}
 	.results :global(.issues ul) {
 		margin: 0;
@@ -353,7 +349,6 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.list-head h2) {
 		margin: 0;
 		font-family: var(--font-mono);
-		font-size: 1.05rem;
 	}
 	.results :global(.list-head .muted) {
 		min-width: 0;
@@ -377,6 +372,8 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.entries td.class .match),
 	.results :global(.entries td.class .action) {
 		display: block;
+		/* One that scrolls takes the focus, so it is 24px tall. */
+		min-height: 24px;
 		padding-left: 1rem;
 		overflow-x: auto;
 		white-space: pre;
@@ -494,7 +491,6 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(.tester-head h2) {
 		margin: 0;
-		font-size: 1.05rem;
 	}
 	.results :global(.tester .fields) {
 		margin-bottom: 0.8rem;

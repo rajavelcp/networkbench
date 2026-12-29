@@ -83,14 +83,14 @@ export function summaryOf(analysis: QosAnalysis, checks?: CheckReport): Summary 
 	const all = [...analysis.policies.values()].flat();
 	const count = (status: ClassFinding['status']) => all.filter((f) => f.status === status).length;
 	const counts: Summary['counts'] = [
-		{ key: 'covered', label: 'Never match', n: count('covered') },
-		{ key: 'empty', label: 'Match nothing', n: count('empty') },
-		{ key: 'lines', label: 'Needless lines', n: analysis.lines.length },
+		{ key: 'covered', label: 'Never matches', n: count('covered') },
+		{ key: 'empty', label: 'Matches nothing', n: count('empty') },
+		{ key: 'lines', label: 'Changes nothing', n: analysis.lines.length },
 		{ key: 'children', label: 'Out of reach', n: analysis.children.length },
 		{ key: 'unsupported', label: 'Not supported', n: checks ? checks.checks.filter((c) => c.kind === 'finding').length : 0 },
 		{ key: 'unread', label: 'Not read', n: checks ? checks.unread.length : 0 },
 		{ key: 'problems', label: 'Problems', n: analysis.problems.length + (checks ? checks.missing.length : 0) },
-		{ key: 'complex', label: 'Too complex', n: count('too complex') },
+		{ key: 'complex', label: 'Not analyzed', n: count('too complex') },
 	];
 	return { counts: counts.filter((c) => c.n > 0), clean: counts.every((c) => c.n === 0), checksNotRun: !!checks?.notChecked };
 }

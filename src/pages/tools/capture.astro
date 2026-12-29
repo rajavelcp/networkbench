@@ -25,7 +25,7 @@ const PLATFORMS = [
 
 	<div class="form">
 		<p class="examples" id="examples">
-			<span class="muted">Try an example:</span>
+			<span>Examples</span>
 			{
 				EXAMPLES.map((e) => (
 					<>
@@ -177,9 +177,8 @@ const PLATFORMS = [
 	</section>
 
 	<p class="source">
-		The commands are written in your browser and nothing is sent anywhere. The flows and settings
-		are kept in the address bar, so that a result can be bookmarked or shared: a link you share
-		shows the addresses you typed.
+		The flows and settings are kept in the address bar, so that a result can be bookmarked or
+		shared: a link you share shows the addresses you typed.
 	</p>
 </Tool>
 
@@ -457,26 +456,18 @@ const PLATFORMS = [
 		padding: 0;
 		border: none;
 	}
-	/* The examples look like the site's links, so they are seen as something to click. */
+	/* As the example buttons over the other tools' boxes. */
 	.examples {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.2rem 1rem;
+		gap: 0 1rem;
 		align-items: baseline;
 		margin: 0;
-		color: var(--muted);
+		font-size: 0.88rem;
+		font-weight: 500;
 	}
 	.examples .link-btn {
-		color: var(--text);
-		font-size: inherit;
-		text-decoration: underline;
-		text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent);
-		text-decoration-thickness: 1px;
-		text-underline-offset: 0.2em;
-	}
-	.examples .link-btn:hover {
-		color: var(--accent);
-		text-decoration-color: currentColor;
+		font-size: 0.85rem;
 	}
 	/* Reference text, at the size of the ACL analyzer's. */
 	.about p {

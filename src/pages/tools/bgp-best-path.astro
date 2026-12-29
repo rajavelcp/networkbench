@@ -109,10 +109,6 @@ import Tool from '../../layouts/Tool.astro';
 		</div>
 	</details>
 
-	<p class="source">
-		The output and settings are read in your browser. They are not sent anywhere, kept on this
-		device or put in the address bar.
-	</p>
 </Tool>
 
 <script>
@@ -123,7 +119,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { whatIf } from '../../lib/bestpath/whatif';
 	import { configBox, tryList } from '../../lib/config-box';
 	import { debounce } from '../../lib/debounce';
-	import { $, copyButton, make, makeButton } from '../../lib/dom';
+	import { $, copyButton, make, makeButton, resultHead } from '../../lib/dom';
 	import { plural } from '../../lib/format';
 	import { type Platform, detectedText } from '../../lib/platform';
 	import { pathsTable, watchEdges } from '../../ui/bestpath/paths';
@@ -218,7 +214,7 @@ import Tool from '../../layouts/Tool.astro';
 		const paths = plural(v.columns.length, 'path');
 		headline.append(make('span', 'detail', make('span', 'context', prefix ? `${prefix}, ${paths}.` : `${paths}.`), v.headline.detail ? ` ${v.headline.detail}` : ''));
 
-		const parts: Node[] = [make('div', 'messages', headline, ...v.messages.map(note)), make('p', 'copy-findings', copyButton(() => findingsText(v, prefix), 'Copy findings')), editBar(v.changes.length > 0)];
+		const parts: Node[] = [resultHead(copyButton(() => findingsText(v, prefix), 'Copy findings')), make('div', 'messages', headline, ...v.messages.map(note)), editBar(v.changes.length > 0)];
 		if (v.changes.length) parts.push(list('changes', v.changes));
 		if (editError) parts.push(make('p', 'note bad', editError));
 		parts.push(pathsTable(v, { editing, edit, asked, ask }));
@@ -381,14 +377,17 @@ import Tool from '../../layouts/Tool.astro';
 		font-family: var(--font-mono);
 		font-size: 0.82rem;
 	}
-	.result :global(:is(h2, h3)) {
+	.result :global(h2) {
+		margin: 1.8rem 0 0.5rem;
+	}
+	.result :global(h3) {
 		margin: 1.4rem 0 0.5rem;
 		font-size: 0.92rem;
 		font-weight: 600;
 	}
 	.result :global(.paths th),
 	.result :global(.paths td) {
-		vertical-align: top;
+		vertical-align: baseline;
 		white-space: nowrap;
 	}
 	.result :global(.paths td) {
@@ -456,6 +455,7 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	/* Normal weight and colour even in the cell a path loses at: the cell's underline marks it. */
 	.result :global(.cell-input) {
+		height: auto;
 		width: 7.5rem;
 		padding: 0.15rem 0.35rem;
 		color: var(--text);
@@ -549,6 +549,7 @@ import Tool from '../../layouts/Tool.astro';
 		font-size: 0.9rem;
 	}
 	.result :global(.trace summary) {
+		padding-block: 0.15rem;
 		cursor: pointer;
 	}
 	.result :global(.trace ol) {

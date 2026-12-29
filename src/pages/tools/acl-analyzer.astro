@@ -118,10 +118,6 @@ import Tool from '../../layouts/Tool.astro';
 		</div>
 	</details>
 
-	<p class="source">
-		The configuration is read in your browser, in a separate worker. It is not sent anywhere, kept
-		on this device or put in the address bar.
-	</p>
 </Tool>
 
 <script>
@@ -261,9 +257,9 @@ import Tool from '../../layouts/Tool.astro';
 			make(
 				'div',
 				'summary',
+				make('div', 'head-row', make('h2', '', 'Findings'), copyButton(() => findingsText(parsed, reports), 'Copy findings')),
 				make('div', 'stats', ...summary.counts.map(([label, n]) => stat(label, n.toLocaleString('en')))),
 				summary.clean && make('p', 'clean', NO_FINDINGS),
-				make('p', 'copy-findings', copyButton(() => findingsText(parsed, reports), 'Copy findings')),
 				parsed.lists.length > 1 && jumpTo(parsed.lists, reports),
 			),
 			...parsed.lists.map((list, i) => listSection(list, reports[i], i, [...handedTry(list), ...tries.filter((t) => t.list === list.name)], cleanUp)),
@@ -379,7 +375,6 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.list-head h2) {
 		margin: 0;
 		font-family: var(--font-mono);
-		font-size: 1.05rem;
 	}
 	.results :global(.list-head .muted) {
 		font-size: 0.85rem;

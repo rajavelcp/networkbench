@@ -81,7 +81,7 @@ body {
 	-webkit-font-smoothing: antialiased;
 }
 main {
-	padding: 4.5rem 0 6rem;
+	padding: 2rem 0 6rem;
 }
 ::selection {
 	background: color-mix(in srgb, var(--led) 30%, transparent);
@@ -301,9 +301,6 @@ hr {
 }
 
 @media (max-width: 720px) {
-	main {
-		padding-top: 2.75rem;
-	}
 	.section {
 		margin-top: 3.5rem;
 	}

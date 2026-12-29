@@ -2099,6 +2099,19 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   its address says `lost: () => false`. A paste the tool finds nothing in says so without a "See the
   result" link. A form with examples takes `formOutcome`: the line shows after a press, and only a
   screen reader hears it after typing. Buttons and labels in the tools say "example", never "sample".
+- One form for the same thing in every tool (2026-12-29, from the critique of the whole site):
+  - The headings of a result are 1.05rem at weight 500, set once in `tools.css`; Sources and More
+    tools are 1rem, below them. "Copy findings" sits at the right of the result's heading row
+    (`resultHead` where the result is a verdict with no heading of its own).
+  - A count uses its badge's word: Never matches, Matches nothing, Shadowed, Redundant, Unneeded,
+    Changes nothing, Rejected by the router, Not analyzed, Missing, Warning. A kind of finding is
+    counted only when there is one. Do not add a second word for one of these.
+  - Example buttons are nouns at weight 500: "Simple example", "Complex example", "Example".
+  - A field and a list are one height (2.65rem); a smaller one of a page's own sets `height: auto`.
+  - Whether anything is sent is said once, under the title. The footnote (`.source`) only adds what
+    that line does not say.
+  - A box that scrolls sideways fades at the right edge (`markMore`), so a phone shows there is more.
+  - Every page's title starts at the same height (`main` in `global.css`).
 - A number field answers as you type, so its `min` and `max` alone stop nothing: check it with
   `checkNumbers` (`src/lib/number-field.ts`), which marks the field and gives its range in place of a
   result (2026-12-24: the throughput calculator had answered for 200% loss). A field that is wrong

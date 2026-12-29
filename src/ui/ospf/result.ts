@@ -1,6 +1,6 @@
 // What the OSPF tool shows of a view: the drawing with its paths, then the routes and the routers.
 
-import { copyButton, focusableTable, make, makeButton } from '../../lib/dom';
+import { copyButton, focusableTable, make, makeButton, resultHead } from '../../lib/dom';
 import { capital } from '../../lib/format';
 import { type HopRow, type OspfView, type RouteRow, findingsText } from '../../lib/ospf/view';
 import { drawGraph, graphLegend } from './graph';
@@ -23,7 +23,7 @@ export function drawResult(v: OspfView, clearSelected: () => void): Node[] {
 	if (v.headline) {
 		const headline = note(v.headline);
 		headline.classList.add('headline');
-		parts.push(make('div', 'messages', headline, ...v.messages.map(note)), make('p', 'copy-findings', copyButton(() => findingsText(v), 'Copy findings')));
+		parts.push(resultHead(copyButton(() => findingsText(v), 'Copy findings')), make('div', 'messages', headline, ...v.messages.map(note)));
 	}
 	if (v.graph) parts.push(drawGraph(v.graph), graphLegend(v.graph));
 	if (v.selected) {

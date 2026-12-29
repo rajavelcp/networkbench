@@ -169,16 +169,12 @@ import Tool from '../../layouts/Tool.astro';
 		</div>
 	</details>
 
-	<p class="source">
-		The database is read in your browser. It is not sent anywhere, kept on this device or put in
-		the address bar.
-	</p>
 </Tool>
 
 <script>
 	import { configBox, tryList } from '../../lib/config-box';
 	import { debounce } from '../../lib/debounce';
-	import { $, make } from '../../lib/dom';
+	import { $, make, markMore } from '../../lib/dom';
 	import { OSPF_SAMPLES, type OspfTry } from '../../lib/ospf/examples';
 	import { type ParsedAny, explainAny, parseAny } from '../../lib/ospf/versions';
 	import type { Change } from '../../lib/ospf/whatif';
@@ -277,6 +273,7 @@ import Tool from '../../layouts/Tool.astro';
 			}),
 		);
 		tables.replaceChildren(...drawTables(v, selected, choosePrefix));
+		for (const box of [...result.querySelectorAll<HTMLElement>('.graph-box'), ...tables.querySelectorAll<HTMLElement>('.scroll')]) markMore(box);
 		whatIf.draw(v.whatIf);
 		outcome.say(v.problems.length ? 'The database could not be read.' : (v.headline?.text ?? ''));
 	}
@@ -364,6 +361,11 @@ import Tool from '../../layouts/Tool.astro';
 		overflow-x: auto;
 		padding: 0.25rem 0;
 	}
+	/* More past the edge, on a phone (markMore). */
+	.result :global(.graph-box.more),
+	#tables :global(.scroll.more) {
+		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
 	.result :global(.graph) {
 		display: block;
 		font-family: var(--font-mono);
@@ -432,7 +434,7 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.result :global(.routes th),
 	.result :global(.routes td) {
-		vertical-align: top;
+		vertical-align: baseline;
 		text-align: left;
 	}
 	.result :global(.routes .mono),
@@ -474,6 +476,7 @@ import Tool from '../../layouts/Tool.astro';
 		font-size: 0.9rem;
 	}
 	.result :global(.routers summary) {
+		padding-block: 0.15rem;
 		cursor: pointer;
 		font-weight: 500;
 	}
@@ -507,8 +510,6 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.whatif h2 {
 		margin: 0 0 0.4rem;
-		font-size: 1.05rem;
-		font-weight: 600;
 	}
 	.whatif h3,
 	.whatif :global(h3) {
