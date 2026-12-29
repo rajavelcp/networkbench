@@ -225,6 +225,9 @@ strong {
 	color: var(--bg);
 	z-index: 20;
 }
+.skip-link:hover {
+	color: var(--bg);
+}
 .skip-link:focus {
 	top: 1rem;
 }

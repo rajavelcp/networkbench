@@ -286,12 +286,12 @@ export async function certificateChecks(
 		entries = await services.certificates(domain);
 	} catch (error) {
 		console.error('crt.sh failed', error);
-		return [{ area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: 'The Certificate Transparency search (crt.sh) did not answer. It is often busy; try again in a few minutes.' }];
+		return [{ area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: 'The Certificate Transparency search (crt.sh) did not answer. It is often busy; try again in a few minutes.', unchecked: true }];
 	}
 	const apex = await services.query(domain, 'CAA').then(
 		(reply) => answersOf(reply, 'CAA'),
 		() => null,
 	);
-	if (!apex) return [{ area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: `The CAA records of ${domain} could not be looked up.` }];
+	if (!apex) return [{ area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: `The CAA records of ${domain} could not be looked up.`, unchecked: true }];
 	return caaCrossCheck(domain, apex, parseCrtSh(entries), services.query, services.now);
 }

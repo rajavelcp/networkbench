@@ -91,7 +91,8 @@ describe('addresses', () => {
 
 	it('finds public AS numbers wherever a command holds one', () => {
 		const { text } = run('router bgp 3356\n neighbor 10.0.0.1 remote-as 65001 alternate-as 174 2914\nroute-map R permit 10\n match source-protocol bgp 3356\n set community 65000:3356 65000:99\nl2vpn vfi context V\n vpls-id 3356:100\nip community-list expanded C permit _3356:[0-9]+_\nip community-list expanded C permit _65000:(3356|3356)_\nshow ip bgp regexp _3356_\nrouter bgp 3.10\nrouter bgp 196618');
-		expect(text).not.toMatch(/\b(3356|174|2914|3\.10|196618)\b|_3356/);
+		// Without the neighbor's address: its random replacement may hold one of these numbers.
+		expect(text.replace(/neighbor \S+/, '')).not.toMatch(/\b(3356|174|2914|3\.10|196618)\b|_3356/);
 		expect(text).toContain('permit _64496:[0-9]+_');
 		expect(text).toContain('set community 65000:64496 65000:99');
 		// The same number, written in two ways.

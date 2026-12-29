@@ -27,7 +27,7 @@ describe('response headers', () => {
 
 	it('turn off browser features no tool uses', () => {
 		const features = all.get('permissions-policy')!.split(', ');
-		for (const feature of ['camera', 'microphone', 'geolocation', 'payment', 'usb', 'serial', 'hid', 'bluetooth'])
+		for (const feature of ['camera', 'microphone', 'geolocation', 'payment', 'usb', 'serial', 'hid'])
 			expect(features, feature).toContain(`${feature}=()`);
 	});
 

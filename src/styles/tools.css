@@ -430,7 +430,7 @@ main:has(> .tool) {
 	.tool .data.stack tr[hidden] {
 		display: none;
 	}
-	/* Widths pages give their columns (td.check 40%, td.num 5rem and so on) would squeeze a
+	/* Widths pages give their columns (td.method 40%, td.num 5rem and so on) would squeeze a
 	   card's value into a sliver, so a card cell always takes the card's full width. */
 	.tool .data.stack td {
 		display: grid;
