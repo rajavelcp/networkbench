@@ -9,10 +9,12 @@ interface Props {
 	lookup?: string;
 	// The DNS tools fall back to this site's relay, /api/dns, where a network blocks DoH.
 	relay?: boolean;
+	// The tool looks up the visitor's own address when it opens, before anything is asked.
+	own?: boolean;
 	long?: boolean;
 }
 
-const { lookup, relay = false, long = false } = Astro.props;
+const { lookup, relay = false, own = false, long = false } = Astro.props;
 ---
 
 <span class:list={['where', lookup ? 'remote' : 'local', { long }]}>
@@ -35,7 +37,9 @@ const { lookup, relay = false, long = false } = Astro.props;
 				? long
 					? relay
 						? `Sends only your query to ${lookup}, straight from your browser; the DNS queries go through this site’s relay if your network blocks them.`
-						: `Sends only your query to ${lookup}, straight from your browser.`
+						: own
+							? `Asks ${lookup}, straight from your browser: about your own address when it opens, then only about what you look up.`
+							: `Sends only your query to ${lookup}, straight from your browser.`
 					: `Queries ${lookup}`
 				: long
 					? 'Runs in your browser; nothing you enter is sent anywhere'

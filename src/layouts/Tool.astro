@@ -2,6 +2,7 @@
 import BlockedNotice from '../components/BlockedNotice.astro';
 import ToolWhere from '../components/ToolWhere.astro';
 import { SITE_NAME } from '../consts';
+import { correctionFor, correctionId, day } from '../data/corrections';
 import { SOURCES } from '../data/sources';
 import { findTool, toolCsp, toolGroups } from '../data/tools';
 import { ogAlt, ogPath } from '../lib/og';
@@ -30,6 +31,7 @@ const docs = SOURCES[here];
 if (!docs) throw new Error(`${here}: src/data/sources.ts needs an entry for every tool, empty when it follows no document.`);
 // The sentence under the title leads to the page's own section on its sources, or to the list below.
 const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
+const correction = correctionFor(here);
 ---
 
 <Base
@@ -42,9 +44,10 @@ const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
 	<div class="wrap tool">
 		<p class="crumb"><a href="/tools/">Tools</a></p>
 		<h1>{title.split(/(\S+-\S+)/).map((part) => (part.includes('-') ? <span class="whole">{part}</span> : part))}</h1>
-		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} long>
+		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} own={tool.own} long>
 			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source>{tool.source}</a> : tool.source}
 		</ToolWhere>
+		{correction?.urgent && <p class="corrected">Corrected on {day(correction.date)}: {correction.urgent}. <a href="#corrected">What to check</a></p>}
 		<slot />
 		{connect.length > 0 && <BlockedNotice connect={connect} />}
 
@@ -61,6 +64,14 @@ const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
 							))}
 						</ul>
 					</>
+				)
+			}
+			{
+				correction && (
+					<p class="correction" id="corrected">
+						<b>Corrected on {day(correction.date)}.</b> <Fragment set:html={correction.html} />{' '}
+						<a href={`/changes/#${correctionId(correction)}`}>Details</a>
+					</p>
 				)
 			}
 			<p>
@@ -127,6 +138,22 @@ const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
 	   evened: "IP WHOIS, ASN and prefix lookup" had left "lookup" alone on a phone. */
 	h1 {
 		text-wrap: balance;
+	}
+	/* A wrong answer this tool gave that could have done harm: said before the tool is used again. */
+	.corrected {
+		margin: -0.75rem 0 1.25rem;
+		font-size: 0.88rem;
+		line-height: 1.4;
+	}
+	.corrected a {
+		padding: 0.25rem 0;
+	}
+	.answers .correction {
+		margin-bottom: 1rem;
+	}
+	.correction b {
+		color: var(--text);
+		font-weight: 500;
 	}
 	.answers {
 		margin-top: 3rem;

@@ -10,7 +10,7 @@ const locals = tools.filter((tool) => !('lookup' in tool && tool.lookup)).map((t
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const lookupCount = NUMBERS[lookups.length] ?? String(lookups.length);
 const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-const UPDATED = '2026-12-24';
+const UPDATED = '2026-12-29';
 const updated = new Date(UPDATED).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 ---
 
@@ -35,7 +35,7 @@ const updated = new Date(UPDATED).toLocaleDateString('en-US', { year: 'numeric',
 			</li>
 			<li>
 				The {lookupCount} tools that look things up send only your query, to the services named
-				on them (<a href="#lookups">which and where</a>).
+				on them (<a href="#lookups">which and where</a>). Two of them also look up your own address when they open.
 			</li>
 			<li>
 				Some short queries you type stay in the address bar, so a result can be shared; pasted

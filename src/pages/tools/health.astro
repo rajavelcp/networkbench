@@ -45,7 +45,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { $, busyButton, filterChips, link, make, onSubmit, params, rawResponse, setParams, stat, toolHref } from '../../lib/dom';
 	import { plural } from '../../lib/format';
 	import { dnsQuery } from '../../lib/dns';
-	import { type Area, type Check, type Level, healthCheck, normalize } from '../../lib/health';
+	import { type Area, type Check, type Level, healthCheck, healthSummary, normalize } from '../../lib/health';
 	import { domainServer, rdap } from '../../lib/rdap';
 
 	const form = $<HTMLFormElement>('#form');
@@ -113,11 +113,8 @@ import Tool from '../../layouts/Tool.astro';
 
 		const fails = count('fail');
 		const warns = count('warn');
-		const summary = fails
-			? make('p', 'note bad', `${plural(fails, 'problem')} to fix${warns ? `, and ${plural(warns, 'warning')}` : ''}.`)
-			: warns
-				? make('p', 'note warn', `No failures, but ${plural(warns, 'warning')} worth a look.`)
-				: make('p', 'note ok', 'Everything checked looks healthy.');
+		const { words, level: grade } = healthSummary(checks, pending ? ['Certificates'] : []);
+		const summary = make('p', grade ? `note ${grade}` : 'note', words);
 
 		// Two filters that combine: by result, and by area. A filter whose value is gone from the
 		// new report is cleared.

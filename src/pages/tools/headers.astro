@@ -109,7 +109,7 @@ import Tool from '../../layouts/Tool.astro';
 				table(
 					['Check', 'Result', 'Details'],
 					checks.map((c) => [
-						[make('span', '', make('b', '', c.method.toUpperCase()), make('span', 'about', ABOUT[c.method] ?? '')), 'check'],
+						[make('span', '', make('b', '', c.method.toUpperCase()), make('span', 'about', ABOUT[c.method] ?? '')), 'method'],
 						resultBadge(c.result),
 						[c.props.join('\n'), 'mono wrap-any'],
 					]),
@@ -264,7 +264,7 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(td.name) {
 		width: 32%;
 	}
-	.results :global(td.check) {
+	.results :global(td.method) {
 		width: 40%;
 	}
 	.results :global(.tls) {

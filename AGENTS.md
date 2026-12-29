@@ -280,6 +280,10 @@ keep that file, and strike items through with the date when done.
   plain sentences, with links to the pull requests for the details. A new correction is worked
   into its tool's entry, not added beside it. Say it plainly when a result could cut off access,
   lose configuration or show a secret, and keep the lead's link to the section.
+  Since 2026-12-29 (from a critique of the whole site, Rajavel's choice) the entries are in
+  `src/data/corrections.ts` and show on the tool's own page too: in full above "Report a wrong
+  answer" and, for one with `urgent`, as a line right under the title. `urgent` is for an answer that
+  could cut off access, lose configuration, remove a needed line or show a secret, not for every one.
 - The footer holds only What changed, Contact, Privacy and Source code (What changed added 2026-12-21,
   Source code, the public repository, 2026-12-24, Rajavel's ask). Profile links (rajavel.me, LinkedIn, GitHub,
   Credly, Bluesky) are on the About page; the home page keeps rajavel.me, LinkedIn, GitHub and
@@ -499,7 +503,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 
 - Every tool in `src/data/tools.ts` either has a `lookup` field naming the outside services it
   queries, or runs only in the browser. `lookup` drives the label under the tool's title ("Runs in
-  your browser" or "Sends only your query to …") and the "queries" line on the tools index. A tool with a `lookup` also lists
+  your browser" or "Sends only your query to …", or with `own`, for the two tools that look up the
+  visitor's own address when they open, "Asks … about your own address") and the "queries" line on the tools index. A tool with a `lookup` also lists
   the hosts it may reach in `connect`. Every tool page gets the same Content-Security-Policy
   (`src/lib/csp.ts`): it may contact this site and its `connect` hosts only. A tool without
   `connect` gets `LOCAL_ONLY_CSP`, and so does every other page: `Base.astro` gives any page
@@ -1998,7 +2003,9 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   `certificateChecks()` in `src/lib/caa.ts`, tests in `tests/caa.test.ts`. crt.sh is asked for
   the certificates still valid for the domain and its subdomains (`%.domain`, `exclude=expired`);
   it can take a minute, so the page shows the report first and adds this section when it
-  answers, and a crt.sh failure is an info line, never a fail.
+  answers, and a crt.sh failure is an info line, never a fail. The sentence over the report
+  (`healthSummary()`) names an area no service answered for (`unchecked`) and is then not green:
+  until 2026-12-29 it said "Everything checked looks healthy" with two of five areas unchecked.
 - CAA is read as RFC 8659 says: each name's own records (a CNAME target's, from the resolver)
   before its parent's, `issuewild` for wildcards, parameters after `;` ignored, an unknown
   critical tag leaves the name unjudged. Only certificates valid now count; at most

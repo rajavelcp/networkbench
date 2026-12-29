@@ -48,7 +48,7 @@ import Tool from '../../layouts/Tool.astro';
 
 <script>
 	import chainExample from '../../data/example-chain.pem?raw';
-	import { $, copyButton, facts, link, make, onPick, table, toolHref } from '../../lib/dom';
+	import { $, copyButton, facts, link, make, onPick, scrollRegion, table, toolHref } from '../../lib/dom';
 	import { listed as andList, plural } from '../../lib/format';
 	import { CLEARED, keepText } from '../../lib/keep-text';
 	import { outcomeLine } from '../../lib/outcome';
@@ -242,7 +242,7 @@ import Tool from '../../layouts/Tool.astro';
 			'',
 			make('div', 'head-row', make('h2', '', 'Chain'), chain.inOrder ? null : copyButton(pem, 'Copy in the right order')),
 			...notes,
-			table(['', 'Certificate', 'Role', 'Issued by', 'Expires', 'Signature'], rows, ['num']),
+			scrollRegion(table(['Place', 'Certificate', 'Role', 'Issued by', 'Expires', 'Signature'], rows, ['num']), 'The certificates of the chain'),
 		);
 	}
 

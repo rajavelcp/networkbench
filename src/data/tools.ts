@@ -52,6 +52,8 @@ export interface Tool {
 	lookup?: string;
 	connect?: string[];
 	relay?: boolean;
+	// Looks up the visitor's own address when it opens, which its label says.
+	own?: boolean;
 }
 
 export interface ToolGroup {
@@ -267,6 +269,7 @@ export const toolGroups: ToolGroup[] = [
 			{
 				href: '/tools/myip/',
 				lookup: 'ipify, icanhazip, RIPEstat and Cloudflare DNS',
+				own: true,
 				connect: ['https://api.ipify.org', 'https://api6.ipify.org', 'https://ipv4.icanhazip.com', 'https://ipv6.icanhazip.com', 'https://stat.ripe.net', 'https://cloudflare-dns.com'],
 				icon: 'myip',
 				title: 'What is my IP address',
@@ -279,6 +282,7 @@ export const toolGroups: ToolGroup[] = [
 			{
 				href: '/tools/ip-whois/',
 				lookup: 'RIPEstat and the regional internet registries',
+				own: true,
 				connect: [
 					'https://stat.ripe.net',
 					'https://data.iana.org',

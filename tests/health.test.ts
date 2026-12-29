@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Reply, TYPES } from '../src/lib/dns';
-import { type Check, type Services, healthCheck, normalize, soaCheck } from '../src/lib/health';
+import { type Check, type Services, healthCheck, healthSummary, normalize, soaCheck } from '../src/lib/health';
 
 // A made-up DNS zone. Keys are "name TYPE"; values are the answers' data as DNS-over-HTTPS
 // returns it (TXT quoted). "CNAME:target" adds an alias answer to an A query. An Error makes the
@@ -400,5 +400,33 @@ describe('registration', () => {
 		expect(await registration({ records: {} })).toEqual(['fail: Not registered']);
 		expect(await registration({ rdapBase: null })).toEqual(['info: Expiry not checked']);
 		expect(await registration({ rdapError: true })).toEqual(['info: Registration not checked']);
+	});
+});
+
+describe('the sentence over the report', () => {
+	const checks = async (setup: Setup = {}) => {
+		const outcome = await healthCheck('example.com', fake(setup).services);
+		return outcome.kind === 'checks' ? outcome.checks : [];
+	};
+	const busy: Check = { area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: '', unchecked: true };
+	const valid: Check = { area: 'Certificates', level: 'pass', title: 'Valid certificates come from CAs that CAA allows', detail: '' };
+
+	it('calls a domain healthy only when every area was checked', async () => {
+		expect(healthSummary([...(await checks()), valid])).toEqual({ words: 'Everything checked looks healthy.', level: 'ok' });
+	});
+
+	it('names the areas no service answered for, and is not green', async () => {
+		expect(healthSummary([...(await checks({ rdapError: true })), busy])).toEqual({ words: 'No problems in DNS, web and email. Certificates and registration were not checked.', level: '' });
+		expect(healthSummary([...(await checks({ rdapBase: null })), valid])).toEqual({ words: 'No problems in DNS, web, email and certificates. Registration was not checked.', level: '' });
+	});
+
+	it('says that the certificates are still being searched for', async () => {
+		expect(healthSummary(await checks(), ['Certificates'])).toEqual({ words: 'No problems in DNS, web, email and registration. The search for certificates is still running.', level: '' });
+	});
+
+	it('keeps the gap beside a problem or a warning', async () => {
+		expect(healthSummary([...(await checks({ records: {} })), busy])).toEqual({ words: '1 problem to fix. Certificates were not checked.', level: 'bad' });
+		const warned: Check = { area: 'Web', level: 'warn', title: '', detail: '' };
+		expect(healthSummary([warned, busy])).toEqual({ words: 'No failures, but 1 warning worth a look. Certificates were not checked.', level: 'warn' });
 	});
 });

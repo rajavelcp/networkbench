@@ -67,7 +67,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		<p class="sr-only" id="moved" aria-live="polite"></p>
 		<p class="sr-only" id="changes-said" aria-live="polite"></p>
 		<div class="frame">
-			<div class="scroll-x" id="strip" tabindex="0" aria-label="The strip. Left and right arrow keys move the moment or window by half an hour; with Shift they change the window's length." aria-describedby="strip-title"></div>
+			<div class="scroll-x" id="strip" role="group" tabindex="0" aria-label="The strip. Left and right arrow keys move the moment or window by half an hour; with Shift they change the window's length." aria-describedby="strip-title"></div>
 			<div class="addrow">
 				<span class="combo">
 					<label class="sr-only" for="add">Add a time zone: city, zone name or abbreviation</label>
@@ -473,8 +473,8 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 	const halfHours = make(
 		'span',
 		'group halves',
-		button(minLabel('−'), '30 minutes earlier', () => stepHalfHour(at, -1), '30 minutes earlier'),
-		button(minLabel('+'), '30 minutes later', () => stepHalfHour(at, 1), '30 minutes later'),
+		button(minLabel('−'), '−30 min, half an hour earlier', () => stepHalfHour(at, -1), '30 minutes earlier'),
+		button(minLabel('+'), '+30 min, half an hour later', () => stepHalfHour(at, 1), '30 minutes later'),
 	);
 	function dayControls() {
 		date.type = 'date';
@@ -640,7 +640,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 					['Unix time', String(Math.floor(at.getTime() / 1000))],
 					['In milliseconds', String(at.getTime())],
 					['ISO 8601, UTC', isoIn(at, 'UTC')],
-					[`ISO 8601, ${inWords(places[0])}`, isoIn(at, home())],
+					...(isoIn(at, home()) === isoIn(at, 'UTC') ? [] : [[`ISO 8601, ${inWords(places[0])}`, isoIn(at, home())] as [string, string]]),
 					...(live ? [] : [['From now', relativeTo(at, new Date()), 'plain'] as [string, string, string]]),
 				]),
 			),

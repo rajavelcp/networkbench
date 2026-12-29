@@ -5,14 +5,14 @@
 # tab and hand the text over (src/lib/config-share.ts), which same-origin allows; outside links open
 # with "noopener".
 # Permissions-Policy turns off browser features no tool uses. browsing-topics was dropped on
-# 2026-12-05: Chrome no longer recognizes it and logged a warning on every page.
+# 2026-12-05: Chrome no longer recognizes it and logged a warning on every page; bluetooth on 2026-12-29 for the same reason.
 
 /*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=()
   Cross-Origin-Opener-Policy: same-origin
 
 # Astro puts a content hash in these file names, so they never change under the same URL.

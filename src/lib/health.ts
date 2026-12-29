@@ -4,7 +4,7 @@
 
 import { type Query, type Reply, answersOf, explainSpf, nestedLookups } from './dns';
 import { toolHref } from './dom';
-import { plural } from './format';
+import { listed, plural } from './format';
 import { type Entity, type RdapEvent, day, findRole, relative, vcardText } from './rdap';
 import { describeFailure } from './service';
 
@@ -17,6 +17,31 @@ export interface Check {
 	title: string;
 	detail: string;
 	href?: string;
+	// The area as a whole was not checked, as a service did not answer, so the summary cannot speak for it.
+	unchecked?: true;
+}
+
+const AREAS: Area[] = ['DNS', 'Web', 'Email', 'Certificates', 'Registration'];
+const inWords = (area: Area) => (area === 'DNS' ? area : area.toLowerCase());
+
+// The sentence over the report, and its color. It never calls healthy what was not looked at: an
+// area that a service left unchecked, or one still being searched (`pending`), is named.
+export function healthSummary(checks: Check[], pending: Area[] = []): { words: string; level: 'bad' | 'warn' | 'ok' | '' } {
+	const count = (level: Level) => checks.filter((c) => c.level === level).length;
+	const missed = AREAS.filter((area) => checks.some((c) => c.area === area && c.unchecked));
+	const were = (areas: Area[]) => {
+		const words = listed(areas.map(inWords));
+		return `${words[0].toUpperCase()}${words.slice(1)} ${areas.length > 1 || areas[0] === 'Certificates' ? 'were' : 'was'}`;
+	};
+	const gap = missed.length ? ` ${were(missed)} not checked.` : '';
+	const fails = count('fail');
+	const warns = count('warn');
+	if (fails) return { words: `${plural(fails, 'problem')} to fix${warns ? `, and ${plural(warns, 'warning')}` : ''}.${gap}`, level: 'bad' };
+	if (warns) return { words: `No failures, but ${plural(warns, 'warning')} worth a look.${gap}`, level: 'warn' };
+	if (!missed.length && !pending.length) return { words: 'Everything checked looks healthy.', level: 'ok' };
+	const looked = AREAS.filter((area) => !missed.includes(area) && !pending.includes(area) && checks.some((c) => c.area === area));
+	const still = pending.length ? ` The search for ${listed(pending.map(inWords))} is still running.` : '';
+	return { words: `No problems in ${listed(looked.map(inWords))}.${gap}${still}`, level: '' };
 }
 
 export interface Services {
@@ -240,7 +265,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		try {
 			const tld = domain.split('.').pop()!;
 			const base = await services.rdapBase(tld);
-			if (!base) return [{ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not offer RDAP.`, href }];
+			if (!base) return [{ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not offer RDAP.`, href, unchecked: true }];
 
 			// The registered domain is the longest name the registry knows.
 			const labels = domain.split('.');
@@ -277,7 +302,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 			return out;
 		} catch (error) {
 			console.error('RDAP failed', error);
-			return [{ area: 'Registration', level: 'info', title: 'Registration not checked', detail: describeFailure(error), href }];
+			return [{ area: 'Registration', level: 'info', title: 'Registration not checked', detail: describeFailure(error), href, unchecked: true }];
 		}
 	}
 
