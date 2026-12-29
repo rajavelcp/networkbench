@@ -140,10 +140,6 @@ import Tool from '../../layouts/Tool.astro';
 		</div>
 	</details>
 
-	<p class="source">
-		Both configurations are read in your browser, in a separate worker. They are not sent anywhere,
-		kept on this device or put in the address bar.
-	</p>
 </Tool>
 
 <script>
@@ -400,7 +396,6 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 	}
 	.results :global(.block h2) {
 		margin: 0;
-		font-size: 1.05rem;
 	}
 	.results :global(.block > h2) {
 		margin-bottom: 0.6rem;

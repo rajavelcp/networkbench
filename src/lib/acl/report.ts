@@ -75,7 +75,8 @@ export function summaryOf(parsed: Parsed, reports: ListReport[]): { counts: [str
 		['Redundant', count('redundant')],
 		['Unneeded', count('unneeded')],
 		['Warnings', warnings],
-		['Not analyzed', count('unknown', 'rejected')],
+		['Rejected by the router', count('rejected')],
+		['Not analyzed', count('unknown')],
 	];
 	return {
 		counts: [['Lists', parsed.lists.length], ['Lines', lines], ...findings.filter(([, n]) => n > 0)],

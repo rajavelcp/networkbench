@@ -1,10 +1,6 @@
 /* Shared pieces for the pages under /tools. These are global because most results are built
    by scripts, which scoped styles don't reach. Everything is prefixed with .tool. */
 
-/* Tools are working pages, so they start closer to the header than the reading pages do. */
-main:has(> .tool) {
-	padding-top: 2rem;
-}
 /* A long name from a paste, with no space in it, breaks rather than widen the page. In a grid, a
    flex row or a table cell it also has to be allowed to shrink: minmax(0, 1fr), or anywhere. */
 .tool {
@@ -84,6 +80,10 @@ main:has(> .tool) {
 	color: var(--text);
 	font: inherit;
 	font-size: 0.98rem;
+}
+/* One height for a field and a list side by side; a smaller one of a page's own sets it to auto. */
+.tool :where(input:not([type='checkbox']):not([type='radio']), select) {
+	height: 2.65rem;
 }
 .tool .mono-input,
 .tool textarea {
@@ -170,6 +170,7 @@ main:has(> .tool) {
 }
 .tool .side-head .link-btn {
 	font-size: 0.85rem;
+	font-weight: 500;
 }
 
 /* Buttons */
@@ -279,11 +280,15 @@ main:has(> .tool) {
 .tool .results > * + * {
 	margin-top: 2.5rem;
 }
+/* One size for the headings of a result, a step above the page's own Sources and More tools. */
+.tool :is(.results, .result, .findings, .route-section, .whatif) h2,
+.tool .block-title {
+	font-size: 1.05rem;
+	font-weight: 500;
+}
 .tool .results h2,
 .tool .block-title {
 	margin: 0 0 0.6rem;
-	font-size: 1rem;
-	font-weight: 500;
 }
 .tool .head-row {
 	display: flex;
@@ -725,10 +730,6 @@ main:has(> .tool) {
 	font-size: 0.82rem;
 }
 
-/* "Copy findings", under the counts or the verdict of a result. */
-.tool .copy-findings {
-	margin: 0.75rem 0 0;
-}
 /* "From the example, try:" and its buttons (tryList in src/lib/config-box.ts). */
 .tool .tries {
 	font-size: 0.88rem;

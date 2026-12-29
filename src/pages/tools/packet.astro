@@ -185,10 +185,6 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		</p>
 	</section>
 
-	<p class="source">
-		Everything is decoded in your browser. Nothing you paste or filter on is sent anywhere or
-		kept in the address bar.
-	</p>
 </Tool>
 
 <script>
@@ -689,6 +685,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	}
 	/* A percentage width, so the list's longest title never sets the form's least width. */
 	.pick select {
+		height: auto;
 		flex: 0 1 auto;
 		width: 100%;
 		min-width: 0;

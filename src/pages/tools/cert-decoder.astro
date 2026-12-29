@@ -18,7 +18,7 @@ import Tool from '../../layouts/Tool.astro';
 			<span class="side-head">
 				<label for="input">Certificates or CSR <small>the text that starts with -----BEGIN CERTIFICATE-----</small></label>
 				<span class="actions">
-					<button class="link-btn" type="button" id="example">Load an example</button>
+					<button class="link-btn" type="button" id="example">Example</button>
 					<span>
 						<button class="link-btn" type="button" id="open">Open a file</button>
 						<button class="link-btn" type="button" id="clear">Clear</button>
@@ -41,8 +41,7 @@ import Tool from '../../layouts/Tool.astro';
 	<div class="results" id="results"></div>
 
 	<p class="source">
-		Everything is decoded in your browser. Nothing you paste is sent anywhere or kept in the
-		address bar. Certificates and CSRs are public, but a private key is not: leave it out.
+		Certificates and CSRs are public, but a private key is not: leave it out.
 	</p>
 </Tool>
 
@@ -356,9 +355,6 @@ import Tool from '../../layouts/Tool.astro';
 	#host {
 		width: 18rem;
 		max-width: 100%;
-	}
-	.results :global(.title) {
-		font-size: 1.1rem;
 	}
 	.results :global(section > .note) {
 		margin-bottom: 0.6rem;

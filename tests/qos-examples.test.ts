@@ -54,9 +54,9 @@ describe('QoS samples', () => {
 		expect(inventory(f.config)).toBe('3 policy-maps with 12 classes');
 		expect(f.summary).toEqual({
 			counts: [
-				{ key: 'covered', label: 'Never match', n: 1 },
-				{ key: 'empty', label: 'Match nothing', n: 1 },
-				{ key: 'lines', label: 'Needless lines', n: 1 },
+				{ key: 'covered', label: 'Never matches', n: 1 },
+				{ key: 'empty', label: 'Matches nothing', n: 1 },
+				{ key: 'lines', label: 'Changes nothing', n: 1 },
 				{ key: 'children', label: 'Out of reach', n: 1 },
 				{ key: 'problems', label: 'Problems', n: 1 },
 			],
@@ -134,7 +134,7 @@ describe('QoS samples', () => {
 		expect(f.children).toEqual([]);
 		expect(f.problems).toEqual([]);
 		expect(f.notes).toEqual([21, 28]);
-		expect(f.summary.counts).toEqual([{ key: 'covered', label: 'Never match', n: 1 }]);
+		expect(f.summary.counts).toEqual([{ key: 'covered', label: 'Never matches', n: 1 }]);
 		expect(inventory(f.config)).toBe('1 policy-map with 8 classes');
 	});
 

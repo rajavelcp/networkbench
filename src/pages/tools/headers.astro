@@ -18,7 +18,7 @@ import Tool from '../../layouts/Tool.astro';
 			<span class="side-head">
 				<label for="input">Email headers <small>or the whole raw message; the body is ignored</small></label>
 				<span class="actions">
-					<button class="link-btn" type="button" id="example">Load an example</button>
+					<button class="link-btn" type="button" id="example">Example</button>
 					<span>
 						<button class="link-btn" type="button" id="clear">Clear</button>
 						<button class="link-btn" type="button" id="undo" hidden>Undo clear</button>
@@ -42,10 +42,6 @@ import Tool from '../../layouts/Tool.astro';
 
 	<div class="results" id="results"></div>
 
-	<p class="source">
-		The headers are read in your browser and are not sent anywhere or kept in the address bar, so
-		results cannot be shared by link.
-	</p>
 </Tool>
 
 <script>

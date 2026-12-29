@@ -66,8 +66,8 @@ import Tool from '../../layouts/Tool.astro';
 	</details>
 
 	<p class="source">
-		The text is read and changed in your browser. It is not sent anywhere, kept on this device or put in the address bar, so
-		copy it before you close the page. The browser asks first if you made changes and have not copied them.
+		Copy the text before you close the page, as it is not kept. The browser asks first if you made changes and
+		have not copied them.
 	</p>
 </Tool>
 
@@ -593,7 +593,6 @@ import Tool from '../../layouts/Tool.astro';
 	}
 	.results :global(.block h2) {
 		margin: 0;
-		font-size: 1.05rem;
 	}
 	.results :global(.head-row) {
 		justify-content: flex-start;
@@ -781,6 +780,7 @@ import Tool from '../../layouts/Tool.astro';
 		padding: 0.2rem 0.2rem 0.2rem 0.35rem;
 	}
 	.results :global(.column-tools select) {
+		height: auto;
 		width: auto;
 		padding: 0.15rem 0.2rem;
 		border-color: transparent;

@@ -84,6 +84,9 @@ export function scrollRegion<T extends HTMLElement>(box: T, name: string): T {
 	return box;
 }
 
+// The heading of a result that is a verdict, with its copy button at the right as every result has it.
+export const resultHead = (copy: HTMLElement) => make('div', 'head-row', make('h2', '', 'Result'), copy);
+
 // Marks a box that scrolls sideways with `more` while there is more past its right edge, for a style
 // sheet to fade it there. Call what it returns when the content changed.
 export function markMore(box: HTMLElement): () => void {
