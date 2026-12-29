@@ -2093,7 +2093,12 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   `aria-live` on a whole result, which reads all of it out on every edit; a lookup says its end with
   `lookupStatus`. Clear, an example or a
   file over the visitor's own text keeps that text, in the page's memory only, for "Undo clear" or
-  "Back to your text", until the next edit. Buttons and labels in the tools say "example", never "sample".
+  "Back to your text", until the next edit. The browser also asks before a reload or a link loses a
+  paste of the visitor's own, over two lines or 200 characters (2026-12-29, `leaveGuard` in
+  `src/lib/keep-text.ts`): nothing is stored, so it cannot come back. A page that keeps the text in
+  its address says `lost: () => false`. A paste the tool finds nothing in says so without a "See the
+  result" link. A form with examples takes `formOutcome`: the line shows after a press, and only a
+  screen reader hears it after typing. Buttons and labels in the tools say "example", never "sample".
 - A number field answers as you type, so its `min` and `max` alone stop nothing: check it with
   `checkNumbers` (`src/lib/number-field.ts`), which marks the field and gives its range in place of a
   result (2026-12-24: the throughput calculator had answered for 200% loss). A field that is wrong

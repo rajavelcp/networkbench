@@ -245,7 +245,9 @@ import Tool from '../../layouts/Tool.astro';
 			results.replaceChildren(
 				make('p', 'note', 'No access lists or prefix-lists found. The tool reads lines such as "ip access-list extended NAME", "access-list 101 permit ...", "ipv6 access-list NAME" and "ip prefix-list NAME permit ...".'),
 			);
-			outcome.say('No access lists or prefix-lists found.');
+			// The box says it all: no platform to doubt and no result to go to.
+			detected.textContent = '';
+			outcome.say('No access lists or prefix-lists found.', null);
 			return;
 		}
 		const summary = summaryOf(parsed, reports);

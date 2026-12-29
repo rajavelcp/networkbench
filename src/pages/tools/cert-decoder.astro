@@ -301,7 +301,7 @@ import Tool from '../../layouts/Tool.astro';
 		results.replaceChildren(...out.filter((node): node is Node => !!node));
 		const found = [...(certs.length ? [plural(certs.length, 'certificate')] : []), ...(requests.length ? [plural(requests.length, 'signing request')] : [])];
 		const expired = certs.filter((cert) => expiry(cert)[0] === 'Expired').length;
-		outcome.say(`${privateKey ? 'Private key ignored. ' : ''}${found.length ? `${andList(found)} decoded${expired ? `, ${expired} expired` : ''}.` : 'Nothing to decode.'}`);
+		outcome.say(`${privateKey ? 'Private key ignored. ' : ''}${found.length ? `${andList(found)} decoded${expired ? `, ${expired} expired` : ''}.` : 'Nothing to decode.'}`, found.length ? undefined : null);
 	}
 
 	const outcome = outcomeLine('#results');

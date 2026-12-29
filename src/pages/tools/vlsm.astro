@@ -207,6 +207,8 @@ WAN link 2	2`;
 		clear: $<HTMLButtonElement>('#clear'),
 		undo: $<HTMLButtonElement>('#undo'),
 		own: () => !!(needs.value + inUse.value).trim() && needs.value !== EXAMPLE,
+		// The plan is in the address.
+		lost: () => false,
 		restored: update,
 	});
 	for (const el of [needs, inUse]) el.addEventListener('input', kept.edited);

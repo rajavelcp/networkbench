@@ -314,6 +314,7 @@ const ends = [
 	receiveConfig((config) => {
 		a.config.value = config.text;
 		a.platform.value = config.platform;
+		kept.guard();
 		update();
 		b.config.focus();
 	});

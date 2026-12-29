@@ -1,4 +1,5 @@
 ---
+import Outcome from '../../components/Outcome.astro';
 import Tool from '../../layouts/Tool.astro';
 ---
 
@@ -28,6 +29,7 @@ import Tool from '../../layouts/Tool.astro';
 				<button type="button" class="chip" data-preset="ipsecpppoe">IPsec on PPPoE</button>
 				<button type="button" class="chip" data-preset="greipsecpppoe">GRE over IPsec on PPPoE</button>
 			</div>
+			<Outcome />
 		</div>
 
 		<fieldset class="group">
@@ -138,7 +140,6 @@ import Tool from '../../layouts/Tool.astro';
 		</fieldset>
 	</div>
 
-	<p class="sr-only" id="status" role="status"></p>
 	<div class="results" id="results"></div>
 </Tool>
 
@@ -146,13 +147,13 @@ import Tool from '../../layouts/Tool.astro';
 	import { $, chipSwitch, make, makeButton, outputBlock, params, setParams, stat } from '../../lib/dom';
 	import { formState } from '../../lib/form-state';
 	import { type NumberRange, checkNumbers } from '../../lib/number-field';
-	import { statusLine } from '../../lib/outcome';
+	import { formOutcome } from '../../lib/outcome';
 	import { calculate, settingsFrom } from '../../lib/mtu';
 	import { type PlatformConfig, configFor } from '../../lib/mtu-config';
 
 	const form = $('.form');
 	const results = $('#results');
-	const say = statusLine();
+	const say = formOutcome('#results');
 	const settings = formState(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]'));
 
 	const PRESETS: Record<string, Record<string, string>> = {
@@ -171,7 +172,8 @@ import Tool from '../../layouts/Tool.astro';
 	// Settings a preset leaves alone unless it names them: they describe the path, not the encapsulation.
 	const KEEP = ['mode', 'mtu', 'want', 'outer', 'inner', 'tags', 'pppoe'];
 
-	function update() {
+	// `pressed`: a setup was chosen above, so the answer is said there at once.
+	function update(pressed = false) {
 		// Show only the options that apply.
 		for (const el of form.querySelectorAll<HTMLElement>('[data-show]')) {
 			const [name, values] = el.dataset.show!.split('=');
@@ -192,7 +194,7 @@ import Tool from '../../layouts/Tool.astro';
 		);
 		if (faults.length) {
 			results.replaceChildren(...faults.map((text) => make('p', 'note bad', text)));
-			say(faults.join(' '));
+			say(faults.join(' '), pressed);
 			return;
 		}
 
@@ -202,7 +204,7 @@ import Tool from '../../layouts/Tool.astro';
 		const solveInner = path.mode === 'inner';
 		if (error) {
 			results.replaceChildren(make('p', 'note bad', error));
-			say(error);
+			say(error, pressed);
 			return;
 		}
 
@@ -233,7 +235,7 @@ import Tool from '../../layouts/Tool.astro';
 			...notes.map(([kind, text]) => make('p', `note ${kind}`, text)),
 			configSection(configFor(path, result)),
 		);
-		say(`${solveInner ? `Inner MTU ${inner}` : `Underlay MTU needed ${outer}`}, TCP MSS ${mss > 0 ? mss : 'none'}, overhead ${overhead} bytes.`);
+		say(`${solveInner ? `Inner MTU ${inner}` : `Underlay MTU needed ${outer}`}, TCP MSS ${mss > 0 ? mss : 'none'}, overhead ${overhead} bytes.`, pressed);
 	}
 
 	// The platform chosen in the config section, kept while the form changes. Until one is chosen,
@@ -287,7 +289,7 @@ import Tool from '../../layouts/Tool.astro';
 			else if (!KEEP.includes(name)) settings.reset(name);
 		}
 		for (const other of $('#presets').querySelectorAll('.chip')) other.setAttribute('aria-pressed', String(other === chip));
-		update();
+		update(true);
 	});
 
 	form.addEventListener('input', (event) => {
@@ -297,7 +299,7 @@ import Tool from '../../layouts/Tool.astro';
 	});
 
 	settings.fromParams(params());
-	update();
+	update(true);
 </script>
 
 <style>
@@ -305,6 +307,9 @@ import Tool from '../../layouts/Tool.astro';
 		margin: 0;
 		padding: 0;
 		border: none;
+	}
+	.form :global(.outcome) {
+		margin-top: 0.3rem;
 	}
 	.fields .check {
 		padding-bottom: 0.55rem;

@@ -28,6 +28,8 @@ interface Options<S extends Sample> {
 	// Where the result starts, as a selector, for the outcome line.
 	result: string;
 	// Other fields a sample fills in, to be given back with the visitor's text.
+	// Whether leaving the page would lose the text (keepText); a page with its own question says no.
+	lost?: () => boolean;
 	filled?: Iterable<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>;
 	// Old sample names that links may still use, to the sample's id.
 	aliases?: Record<string, string>;
@@ -59,7 +61,7 @@ function hiddenPlatform() {
 	return select;
 }
 
-export function configBox<S extends Sample>({ tool, samples, result, filled = [], aliases = {}, replaced, typed, refused }: Options<S>): ConfigBox {
+export function configBox<S extends Sample>({ tool, samples, result, filled = [], lost, aliases = {}, replaced, typed, refused }: Options<S>): ConfigBox {
 	const box = $<HTMLTextAreaElement>('#config');
 	// A page without the Platform field (ConfigInput's `platform={false}`) gets one that is never
 	// shown, set to "auto", so the rest reads it as every other page does.
@@ -76,6 +78,7 @@ export function configBox<S extends Sample>({ tool, samples, result, filled = []
 		clear: $<HTMLButtonElement>('#clear'),
 		undo: $<HTMLButtonElement>('#undo'),
 		own: () => !!box.value.trim() && !isSample(),
+		lost,
 		restored: () => {
 			setParams({ example: '' });
 			share();
@@ -96,6 +99,7 @@ export function configBox<S extends Sample>({ tool, samples, result, filled = []
 	};
 	const loadText = (text: string) => {
 		box.value = text;
+		kept.guard();
 		setParams({ example: '' });
 		share();
 		replaced();

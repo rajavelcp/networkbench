@@ -341,6 +341,7 @@ fix.summary.map((s) => [make('code', '', s.section.split('\n')[0]), ...[s.added,
 	receiveConfig((config) => {
 		running.value = config.text;
 		platform.value = config.platform;
+		kept.guard();
 		update();
 		intended.focus();
 	});

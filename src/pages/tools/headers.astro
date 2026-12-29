@@ -89,7 +89,7 @@ import Tool from '../../layouts/Tool.astro';
 	function analyze() {
 		const analysis = analyzeHeaders(input.value);
 		if (!analysis) {
-			outcome.say(input.value.trim() ? 'No headers found.' : '');
+			outcome.say(input.value.trim() ? 'No headers found.' : '', null);
 			results.replaceChildren(input.value.trim() ? make('p', 'note warn', 'No headers found. Paste the lines that look like “Name: value”, starting at the top of the message.') : '');
 			return;
 		}

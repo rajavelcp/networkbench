@@ -169,7 +169,9 @@ import Tool from '../../layouts/Tool.astro';
 		);
 		if (!a.objects.length) {
 			results.replaceChildren(stats, make('p', 'note', 'No named objects found. The tool reads lines such as "ip access-list extended NAME", "route-map NAME permit 10", "vrf context NAME" and "interface …".'));
-			outcome.say('No named objects found.');
+			// The box says it all: no platform to doubt and no result to go to.
+			detected.textContent = '';
+			outcome.say('No named objects found.', null);
 			return;
 		}
 		results.replaceChildren(make('div', 'summary', stats), findingsSection(a, text), removal.section(plan), objectsSection(a));
