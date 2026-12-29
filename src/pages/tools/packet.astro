@@ -14,10 +14,8 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 	description="Decode a pcap or hex dump header by header, from Ethernet and VLANs to TCP, DNS, DHCP and tunnels such as VXLAN and GRE, with explained examples."
 >
 	<p class="lead">
-		Paste the hex dump of one or more captured packets, or open a capture file, to read the
-		headers field by field with the checksums checked, or to see, sentence by sentence, how the
-		layers fit together. It is for the times a capture is on a switch or firewall and getting it into
-		Wireshark is more trouble than the question is worth.
+		Paste the hex dump of a captured packet, or open a capture file, to read its headers field by
+		field or have the layers explained.
 	</p>
 	<p class="learn">
 		New to packets? Start with <a href="?example=ping" data-example="ping">a ping</a>, <a href="?example=dns" data-example="dns">a DNS lookup</a> or <a href="?example=vxlan" data-example="vxlan">a VXLAN tunnel</a>, each explained header by header. Example lists all {PACKET_EXAMPLES.length}.
@@ -690,6 +688,8 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		width: 100%;
 		min-width: 0;
 		max-width: 24rem;
+		/* 24px in Firefox too, which draws a list lower than Chromium does. */
+		min-height: 24px;
 		padding: 0.15rem 0.4rem;
 		font-size: 0.85rem;
 	}
@@ -753,6 +753,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		display: block;
 	}
 	.after {
+		max-width: 38em;
 		margin-top: 1rem;
 		color: var(--muted);
 		font-size: 0.92rem;

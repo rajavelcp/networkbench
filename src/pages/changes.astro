@@ -7,10 +7,18 @@ import { LINKS } from '../consts';
 // sentences. Each entry is dated from the commit or the note in AGENTS.md that records it; small
 // fixes are left out. Keep entries true: one about a reading not yet checked on a device says so.
 type Entry = { date: string; html: string };
+// An entry that starts with "New" is a new tool or a new kind of answer, and is marked.
+const isNew = (entry: Entry) => /^(New( tool)?:|The first tools:)/.test(entry.html);
+const days = (entries: Entry[]) => [...new Set(entries.map((e) => e.date))].map((date) => ({ date, entries: entries.filter((e) => e.date === date) }));
+const monthId = (name: string) => name.toLowerCase().replace(' ', '-');
 const months: { name: string; entries: Entry[] }[] = [
 	{
 		name: 'December 2026',
 		entries: [
+			{
+				date: '2026-12-29',
+				html: 'The tools look and read more alike: one place for “Copy findings”, one word for each kind of finding in its count and its badge, and shorter introductions, so the box to paste into comes sooner on a phone. Every page has a search link at the top, and many tools name the tool the work often goes on in.',
+			},
 			{
 				date: '2026-12-29',
 				html: 'The browser asks before you reload or leave a tool with your own pasted text in it, as nothing you paste is stored. Loading an example in the <a href="/tools/automation-playground/">automation playground</a> no longer loses your template: “Back to your text” brings it back.',
@@ -295,15 +303,21 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 	<div class="wrap">
 		<h1>What changed</h1>
 		<p class="lead">New tools and changes to the existing ones, newest first. Wrong answers a tool gave are under <a href="#corrections">Corrections</a>, with what to check if you used it. Small fixes are left out. Until 7 December the tools were on rajavel.dev.</p>
+		<nav class="jump" aria-label="On this page">
+			{months.map((month) => <a href={`#${monthId(month.name)}`}>{month.name}</a>)}
+			<a href="#corrections">Corrections</a>
+		</nav>
 		{
 			months.map((month) => (
 				<section>
-					<h2>{month.name}</h2>
+					<h2 id={monthId(month.name)}>{month.name}</h2>
 					<ul class="changes">
-						{month.entries.map((entry) => (
+						{days(month.entries).map(({ date, entries }) => (
 							<li>
-								<time datetime={entry.date}>{day(entry.date)}</time>
-								<p set:html={entry.html} />
+								<time datetime={date}>{day(date)}</time>
+								<div>
+									{entries.map((entry) => <p class={isNew(entry) ? 'new' : undefined} set:html={entry.html} />)}
+								</div>
 							</li>
 						))}
 					</ul>
@@ -345,7 +359,17 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 		margin: 2.5rem 0 0.75rem;
 		font-size: 1.1rem;
 	}
+	.jump {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1.25rem;
+		font-size: 0.95rem;
+	}
+	.jump a {
+		padding: 0.2rem 0;
+	}
 	.note {
+		max-width: 38em;
 		margin: 0 0 1.25rem;
 	}
 	.pulls {
@@ -365,7 +389,7 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 		align-items: baseline;
 	}
 	.changes li + li {
-		margin-top: 0.9rem;
+		margin-top: 1.4rem;
 	}
 	.changes time {
 		color: var(--muted);
@@ -374,6 +398,13 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 	}
 	.changes p {
 		margin: 0;
+	}
+	.changes p + p {
+		margin-top: 0.6rem;
+	}
+	/* A new tool's name stands out from the changes around it. */
+	.changes .new :global(a:first-of-type) {
+		font-weight: 600;
 	}
 	/* 24px to tap, without moving the line. */
 	.changes :global(a),

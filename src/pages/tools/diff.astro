@@ -8,17 +8,9 @@ import Tool from '../../layouts/Tool.astro';
 	description="Compare two configurations or texts line by line, or show output before and after a change: routes, neighbors and interfaces. Runs in your browser."
 >
 	<p class="lead">
-		Paste a configuration from before and after a change, or any two texts, to see what was added
-		and what was removed. Lines that change on every save, such as timestamps and checksums, are
-		left out so only real changes show.
-	</p>
-	<p>
-		With <code>show</code> output from Cisco IOS-XE or NX-OS, it lists the routes, BGP and OSPF
-		neighbors and interfaces that were lost, added or changed. How long a route or neighbor has
-		been up does not count as a change.
-	</p>
-	<p class="hint">
-		For a Cisco IOS-XE or NX-OS configuration, <a href="/tools/config-remediation/">config remediation</a> gives the commands that turn one into the other.
+		Paste a configuration or any text from before and after a change to see what was added and
+		removed. From Cisco <code>show</code> output, it lists the routes, neighbors and interfaces
+		that changed.
 	</p>
 
 	<div class="form">

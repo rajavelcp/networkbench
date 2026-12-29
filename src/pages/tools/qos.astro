@@ -9,10 +9,9 @@ import Tool from '../../layouts/Tool.astro';
 	description="Find Cisco IOS-XE and NX-OS QoS classes that never match, check priority, bandwidth and policing against Cisco’s documents, and test a packet."
 >
 	<p class="lead">
-		Paste the class-maps and policy-maps from a Cisco IOS-XE or NX-OS configuration, with the access
-		lists they use. Each class is checked for whether any packet can reach it, and the lines under it
-		against Cisco’s documents for the platform. You can then test which class a packet falls into,
-		why, and what is done to it.
+		Paste class-maps and policy-maps from Cisco IOS-XE or NX-OS, with the access lists they use.
+		See which classes no packet reaches, which lines Cisco’s documents rule out, and where a
+		packet falls.
 	</p>
 
 	<ConfigInput placeholder="Paste class-maps, policy-maps and their access lists, or a whole configuration, or drop a file here">
