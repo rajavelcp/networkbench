@@ -7,7 +7,7 @@
 // lines do not match, and the page says so. Tests: tests/acl-compare.test.ts.
 import type { Acl, AclEntry, Action, FilterList } from './model';
 import { formatAddress } from '../ip';
-import { curly } from './words';
+import { curly } from '../quotes';
 import { PROTOCOLS } from './names';
 import { ALL_DSCP, ALL_ICMP, ALL_PORTS, type Box, type Family, type Interval, type Pattern, TooComplex, interBoxes, intersects, maskOf, overlaps, subtract } from './space';
 

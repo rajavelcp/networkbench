@@ -5,7 +5,7 @@ import Tool from '../../layouts/Tool.astro';
 
 <Tool
 	title="Network automation playground"
-	description="Render Jinja-style network config templates from YAML or JSON variables, one file per device, with Ansible's filters such as ipaddr. Runs in your browser."
+	description="Render Jinja-style network config templates from YAML or JSON variables, one file per device, with Ansible’s filters such as ipaddr. Runs in your browser."
 >
 	<p class="lead">
 		Write a Jinja-style template, give it variables in YAML or JSON, and see the configuration it
@@ -142,7 +142,7 @@ import Tool from '../../layouts/Tool.astro';
 			<h3>Not supported yet</h3>
 			<p>
 				<code>{'{% include %}'}</code>, <code>{'{% import %}'}</code> and
-				<code>{'{% extends %}'}</code>; <code>x is in list</code> (write <code>x in list</code>); a test's argument without
+				<code>{'{% extends %}'}</code>; <code>x is in list</code> (write <code>x in list</code>); a test’s argument without
 				parentheses (write <code>x is divisibleby(3)</code>, not <code>x is divisibleby 3</code>);
 				and undefined variables are only caught where they are printed, not inside
 				<code>{'{% if %}'}</code>.

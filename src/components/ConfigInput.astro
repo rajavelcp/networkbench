@@ -50,7 +50,7 @@ const {
 		<textarea id="config" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={placeholder}></textarea>
 		<input type="file" id="file" hidden accept={accept} />
 	</div>
-	<div class="fields">
+	<div class="fields beside">
 		{platform && <PlatformField />}
 		<slot />
 		<div class="read">
@@ -71,9 +71,16 @@ const {
 		border-color: var(--accent);
 		outline: 1px solid var(--accent);
 	}
+	/* The fields keep their place when the outcome beside them takes more lines than they do. */
+	.beside {
+		align-items: start;
+	}
 	.read {
 		flex: 1 1 20rem;
 		align-self: end;
+	}
+	.read .hint {
+		max-width: 60rem;
 	}
 	/* A phone shows the box, the platform and the outcome on one screen. */
 	@media (max-width: 700px) {

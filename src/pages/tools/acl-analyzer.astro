@@ -9,7 +9,7 @@ import Tool from '../../layouts/Tool.astro';
 	description="Find Cisco IOS-XE and NX-OS ACL and prefix-list lines that never match or can be removed, and test which line a packet or route meets. Runs in your browser."
 >
 	<p class="lead">
-		Paste access lists or prefix-lists from Cisco IOS-XE or NX-OS. See which lines can never
+		Paste access lists or prefix-lists from Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span>. See which lines can never
 		match or are not needed, and test which line a packet or route meets.
 	</p>
 
@@ -405,6 +405,10 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.line-note) {
 		display: block;
 		margin-top: 0.3rem;
+	}
+	/* A note with no badge before it is level with its line. */
+	.results :global(.entries td.what > .line-note:first-child) {
+		margin-top: 0;
 	}
 	.results :global(.line-note.warning) {
 		color: var(--warn);

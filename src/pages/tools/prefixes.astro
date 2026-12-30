@@ -214,7 +214,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 								[String(outer.line), 'num'],
 								[label(outer), 'mono wrap-any'],
 							]),
-							[],
+							['num', '', '', 'num'],
 							{ stack: true },
 						)
 					: make('p', 'note ok', 'No overlaps or duplicates in the list.'),
@@ -246,6 +246,7 @@ import { DEFAULT_NAME } from '../../lib/prefix-config';
 									table(
 										['Line', 'Matching entry'],
 										matches.map((m) => [[String(m.line), 'num'], [label(m), 'mono wrap-any']]),
+										['num'],
 									),
 								)
 							: null,

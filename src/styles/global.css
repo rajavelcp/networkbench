@@ -201,6 +201,16 @@ strong {
 	font-size: 0.82rem;
 	letter-spacing: -0.01em;
 }
+/* A platform's name never breaks at its hyphen ("NX-" / "OS"), except with large browser text on a
+   narrow screen, where it would run past the edge (an em here is the browser's text size). */
+.nobr {
+	white-space: nowrap;
+}
+@media (max-width: 19em) {
+	.nobr {
+		white-space: normal;
+	}
+}
 .lead {
 	color: var(--muted);
 	font-size: 1.15rem;

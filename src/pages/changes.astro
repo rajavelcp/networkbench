@@ -2,6 +2,7 @@
 import { correctionId, corrections, day } from '../data/corrections';
 import Base from '../layouts/Base.astro';
 import { LINKS } from '../consts';
+import { keepNames } from '../lib/platform-names';
 
 // New tools and changes a visitor would notice, newest first, by month, in one to three short
 // sentences. Each entry is dated from the commit or the note in AGENTS.md that records it; small
@@ -316,7 +317,7 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 							<li>
 								<time datetime={date}>{day(date)}</time>
 								<div>
-									{entries.map((entry) => <p class={isNew(entry) ? 'new' : undefined} set:html={entry.html} />)}
+									{entries.map((entry) => <p class={isNew(entry) ? 'new' : undefined} set:html={keepNames(entry.html)} />)}
 								</div>
 							</li>
 						))}
@@ -332,7 +333,7 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 					<li id={correctionId(entry)}>
 						<time datetime={entry.date}>{day(entry.date)}</time>
 						<p>
-							<a href={entry.href}>{entry.tool}</a>: <Fragment set:html={entry.html} />
+							<a href={entry.href}>{entry.tool}</a>: <Fragment set:html={keepNames(entry.html)} />
 							{entry.pulls && (
 								<span class="pulls">
 									Details: {entry.pulls.map((n, i) => (

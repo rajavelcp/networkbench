@@ -1,5 +1,6 @@
 ---
 import BlockedNotice from '../components/BlockedNotice.astro';
+import PlatformNames from '../components/PlatformNames.astro';
 import ToolWhere from '../components/ToolWhere.astro';
 import { SITE_NAME } from '../consts';
 import { correctionFor, correctionId, day } from '../data/corrections';
@@ -47,9 +48,9 @@ const group = groupOf(here);
 		<p class="crumb"><a href="/tools/">Tools</a></p>
 		<h1>{title.split(/(\S+-\S+)/).map((part) => (part.includes('-') ? <span class="whole">{part}</span> : part))}</h1>
 		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} own={tool.own} long>
-			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source><span class="in-full">{tool.source}</span><span class="in-short">Sources</span></a> : tool.source}
+			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source><span class="in-full"><PlatformNames text={tool.source} /></span><span class="in-short">Sources</span></a> : <PlatformNames text={tool.source} />}
 		</ToolWhere>
-		{correction?.urgent && <p class="corrected">Corrected on {day(correction.date)}: {correction.urgent}. <a href="#corrected">What to check</a></p>}
+		{correction?.urgent && <p class="corrected">Corrected on {day(correction.date)}: {correction.urgent}. <a class="nobr" href="#corrected">What to check</a></p>}
 		<slot />
 		{connect.length > 0 && <BlockedNotice connect={connect} />}
 
@@ -136,6 +137,7 @@ const group = groupOf(here);
 	}
 	/* A wrong answer this tool gave that could have done harm: said before the tool is used again. */
 	.corrected {
+		max-width: none;
 		margin: -0.75rem 0 1.25rem;
 		font-size: 0.88rem;
 		line-height: 1.4;

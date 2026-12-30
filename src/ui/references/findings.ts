@@ -3,6 +3,7 @@
 import type { Audit, AuditFinding, FindingKind } from '../../lib/config/references';
 import { NO_FINDINGS, TYPE_LABELS, findingsText } from '../../lib/config/words';
 import { copyButton, filterChips, make, showOnly, tableFrame } from '../../lib/dom';
+import { curly } from '../../lib/quotes';
 
 const LEVEL_CLASS = { bad: 'bad', warning: 'warn', note: '' };
 
@@ -12,7 +13,7 @@ function findingRow(f: AuditFinding, line: string) {
 		f.level,
 		make('td', 'num', String(f.line)),
 		make('td', 'mono', line),
-		make('td', 'what', make('span', `badge ${LEVEL_CLASS[f.level]}`, TYPE_LABELS[f.type]), f.level !== 'note' && make('span', 'level', f.level === 'bad' ? ' Fault. ' : ' Warning. '), f.level === 'note' && ' ', f.message),
+		make('td', 'what', make('span', `badge ${LEVEL_CLASS[f.level]}`, TYPE_LABELS[f.type]), f.level !== 'note' && make('span', 'level', f.level === 'bad' ? ' Fault. ' : ' Warning. '), f.level === 'note' && ' ', curly(f.message)),
 	);
 	row.dataset.filter = f.type;
 	return row;

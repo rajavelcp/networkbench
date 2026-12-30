@@ -6,6 +6,7 @@ import type { ListReport } from '../../lib/acl/report';
 import { EMPTY_LIST, blocksDiscovery, explain, seqList } from '../../lib/acl/words';
 import { checkbox, copyButton, make, makeButton, scrollRegion, tableFrame } from '../../lib/dom';
 import { findingBadge } from '../../lib/findings';
+import { curly } from '../../lib/quotes';
 import { packetTester, routeTester } from './testers';
 import { kindLabel, shortText } from './words';
 
@@ -27,8 +28,8 @@ function findingCell(list: FilterList, entry: Entry, finding: ListReport['findin
 		list.family === 6 && entry.action === 'deny' ? ' It also drops router solicitations and advertisements that no line above permits.' : ''
 	}`;
 	what.append(isImplicit(entry) ? ('empty' in entry && entry.empty ? EMPTY_LIST : added + nexusDiscovery(list, entry)) : explain(list, entry, finding));
-	for (const note of entry.notes) what.append(make('span', `line-note ${note.level}`, note.message));
-	if (blocked) what.append(make('span', 'line-note bad', blocked));
+	for (const note of entry.notes) what.append(make('span', `line-note ${note.level === 'note' ? 'aside' : note.level}`, curly(note.message)));
+	if (blocked) what.append(make('span', 'line-note bad', curly(blocked)));
 	if (list.kind === 'prefix-list') {
 		const { lo, hi, problem } = entry as PrefixListEntry;
 		if (!problem) what.append(make('span', 'line-note', lo === hi ? `Matches /${lo} only.` : `Matches /${lo} to /${hi}.`));
