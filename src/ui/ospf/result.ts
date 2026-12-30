@@ -68,7 +68,7 @@ function routeTable(routes: RouteRow[], selected: string | null, choose: (prefix
 		cell.colSpan = typed ? 5 : 4;
 		return [main, make('tr', chosen ? 'sub chosen' : 'sub', make('td'), cell)];
 	});
-	return focusableTable('Routes', 'routes', ['Prefix', ...(typed ? ['Type'] : []), 'Cost', 'Next hop', 'Router', 'Out of'], rows);
+	return focusableTable('Routes', 'routes', ['Prefix', ...(typed ? ['Type'] : []), make('th', 'num', 'Cost'), 'Next hop', 'Router', 'Out of'], rows);
 }
 
 function routerItem(r: OspfView['routerRows'][number]) {
@@ -89,7 +89,7 @@ export function drawTables(v: OspfView, selected: string | null, choose: (prefix
 	const fold = (className: string, title: string, items: HTMLElement[]) => make('details', className, make('summary', '', title), make('ul', '', ...items));
 	return [
 		make('h3', '', 'Routes'),
-		make('p', 'hint', `Select a prefix to draw its paths. Under a route, the ways it was reached that lost.${after}`),
+		make('p', 'hint above', `Select a prefix to draw its paths. Under a route, the ways it was reached that lost.${after}`),
 		routeTable(v.routes, selected, choose),
 		fold('routers', 'Routers', v.routerRows.map(routerItem)),
 		...(v.unused.length ? [fold('routers unused', `Summary and external LSAs not used (${v.unused.length})`, v.unused.map((u) => make('li', '', u)))] : []),

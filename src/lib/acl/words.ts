@@ -4,12 +4,10 @@ import type { Finding } from './analyze';
 import type { AclEntry, FilterList, Parsed, PrefixListEntry } from './cisco';
 import type { ListReport } from './report';
 import { numbered } from '../format';
+import { curly } from '../quotes';
 
 // "seq 10", "seqs 50 and 60", "seqs 10, 20 and 30"
 export const seqList = (list: FilterList, indexes: number[]) => numbered('seq', indexes.map((i) => list.entries[i].seq));
-
-// The analyzer's messages quote names with straight quotes; the sentences take the site's curly ones.
-export const curly = (text: string) => text.replace(/"([^"\n]*)"/g, '“$1”');
 
 // Said in place of the hidden deny of a list the router has no line of.
 export const EMPTY_LIST = 'The list has no line the router accepts, and an interface with an empty access list permits everything. The hidden deny comes with the first line.';

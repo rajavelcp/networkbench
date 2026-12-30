@@ -81,6 +81,9 @@ import Tool from '../../layouts/Tool.astro';
 	// The part of the results chosen in the filter, kept while the headers are edited.
 	let view = '';
 
+	// A server's name breaks after a dot where it must, not in the middle of a word.
+	const afterDots = (name: string) => make('span', '', ...name.split(/(?<=\.)/).flatMap((part, i) => (i ? [make('wbr'), part] : [part])));
+
 	function analyze() {
 		const analysis = analyzeHeaders(input.value);
 		if (!analysis) {
@@ -138,7 +141,7 @@ import Tool from '../../layouts/Tool.astro';
 		if (hops.length) {
 			const longest = Math.max(...hops.map((h) => h.delay ?? 0), 1);
 			const hostCell = (host: string, ip: string) =>
-				make('span', '', host || '–', ip ? make('br') : '', ip ? (isPublicAddress(ip) ? link(ip, toolHref('myip', ip)) : make('span', 'muted', ip)) : '');
+				make('span', '', host ? afterDots(host) : '–', ip ? make('br') : '', ip ? (isPublicAddress(ip) ? link(ip, toolHref('myip', ip)) : make('span', 'muted', ip)) : '');
 
 			out.push(
 				make(
@@ -151,7 +154,7 @@ import Tool from '../../layouts/Tool.astro';
 						hops.map((hop, i) => [
 							[String(i + 1), 'num'],
 							[hostCell(hop.from, hop.ip), 'mono wrap-any'],
-							[hop.by || '–', 'mono wrap-any'],
+							[hop.by ? afterDots(hop.by) : '–', 'mono wrap-any'],
 							[make('span', '', hop.with || '–', hop.tls ? make('span', 'badge ok tls', hop.tls) : ''), 'mono'],
 							[
 								hop.delay === null
@@ -271,7 +274,7 @@ import Tool from '../../layouts/Tool.astro';
 		font-size: 0.82rem;
 	}
 	.results :global(.delay-cell) {
-		width: 9rem;
+		width: 6.5rem;
 	}
 	.results :global(.delay) {
 		display: grid;

@@ -9,7 +9,7 @@ import Tool from '../../layouts/Tool.astro';
 	description="Remove passwords and keys from a Cisco IOS-XE or NX-OS configuration, and replace its names and addresses, before you share it. Runs in your browser."
 >
 	<p class="lead">
-		Paste a Cisco IOS-XE or NX-OS configuration to take out its secrets and replace its names and
+		Paste a Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span> configuration to take out its secrets and replace its names and
 		addresses. Read the output before you share it: no tool can promise that nothing is left.
 	</p>
 
@@ -185,9 +185,6 @@ import Tool from '../../layouts/Tool.astro';
 	.own {
 		align-self: start;
 		flex: 1 1 18rem;
-	}
-	.results :global(.stats + .note) {
-		margin-top: 1rem;
 	}
 	.results :global(.block) {
 		margin-top: 2rem;

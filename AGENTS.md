@@ -2112,6 +2112,14 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
     that line does not say.
   - A box that scrolls sideways fades at the right edge (`markMore`), so a phone shows there is more.
   - Every page's title starts at the same height (`main` in `global.css`).
+  - From the polish pass of 2026-12-30: the space under a `.head-row` is the row's, not its heading's,
+    as a button is taller than its heading and touched the box below. A table's number column has a
+    `num` heading too. A field keeps its place when the outcome beside it takes more lines.
+  - Prose on a page has curly quotes and apostrophes. The engines keep writing straight ones, and the
+    page passes their messages through `curly` (`src/lib/quotes.ts`); never a config line or a command.
+  - IOS-XE and NX-OS never break at their hyphen: `.nobr` in a page's own text, `PlatformNames.astro`
+    for text from `src/data/`, `keepNames` for its HTML.
+  - A note's level is not a class of its own: a line note with the class `note` had been drawn as a box.
 - Getting to the work (2026-12-29, from the same critique):
   - A tool's intro is one or two sentences, what to give it and what comes out, so the first field is
     near the top on a phone. Anything more goes in the page's fold. On a phone the line under the

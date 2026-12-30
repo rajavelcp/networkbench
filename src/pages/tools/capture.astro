@@ -18,7 +18,7 @@ const PLATFORMS = [
 	description="Describe the traffic once and get Cisco IOS-XE EPC, NX-OS ethanalyzer and tcpdump commands with the matching Wireshark filter, for IPv4 and IPv6."
 >
 	<p class="lead">
-		Describe the traffic you want to see, and get the capture commands for Cisco IOS-XE, NX-OS
+		Describe the traffic you want to see, and get the capture commands for Cisco <span class="nobr">IOS-XE</span>, <span class="nobr">NX-OS</span>
 		and tcpdump, with the Wireshark filter for reading the file.
 	</p>
 
@@ -187,6 +187,7 @@ const PLATFORMS = [
 	import { $, make, makeButton, newTabLink, outputBlock, params, setParams, wireTabs } from '../../lib/dom';
 	import { formState } from '../../lib/form-state';
 	import { formOutcome } from '../../lib/outcome';
+	import { curly } from '../../lib/quotes';
 
 	const form = $('.form');
 	const commands = $('#commands');
@@ -368,7 +369,7 @@ const PLATFORMS = [
 		return [
 			...p.blocks.flatMap((b) => outputBlock(b.title, b.text)),
 			...(p.platform === 'Wireshark' && flows ? [tryOn(flows)] : []),
-			...p.notes.map((text) => make('p', 'note', text)),
+			...p.notes.map((text) => make('p', 'note', curly(text))),
 		];
 	}
 

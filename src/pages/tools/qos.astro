@@ -9,7 +9,7 @@ import Tool from '../../layouts/Tool.astro';
 	description="Find Cisco IOS-XE and NX-OS QoS classes that never match, check priority, bandwidth and policing against Cisco’s documents, and test a packet."
 >
 	<p class="lead">
-		Paste class-maps and policy-maps from Cisco IOS-XE or NX-OS, with the access lists they use.
+		Paste class-maps and policy-maps from Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span>, with the access lists they use.
 		See which classes no packet reaches, which lines Cisco’s documents rule out, and where a
 		packet falls.
 	</p>
@@ -401,6 +401,7 @@ import Tool from '../../layouts/Tool.astro';
 	   like the sample's tries, not as the muted small buttons elsewhere. */
 	.results :global(.cos-tries .link-btn) {
 		min-width: 1.5rem;
+		text-align: left;
 		color: var(--text);
 		font-size: inherit;
 		text-decoration: underline;
@@ -446,6 +447,10 @@ import Tool from '../../layouts/Tool.astro';
 	.results :global(.line-note) {
 		display: block;
 		margin-top: 0.3rem;
+	}
+	/* A note with no badge before it is level with its line. */
+	.results :global(.entries td.what > .line-note:first-child) {
+		margin-top: 0;
 	}
 	.results :global(.line-note.warning) {
 		color: var(--warn);

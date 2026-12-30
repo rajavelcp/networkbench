@@ -8,14 +8,14 @@ import Tool from '../../layouts/Tool.astro';
 	description="Paste Cisco show ip bgp output for one prefix and see which path wins, at which step, why the others lost and what multipath installs. Runs in your browser."
 >
 	<p class="lead">
-		Paste <code>show ip bgp &lt;prefix&gt;</code> from Cisco IOS-XE or NX-OS. See which path
+		Paste <code>show ip bgp &lt;prefix&gt;</code> from Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span>. See which path
 		wins, where each other path loses, and whether the router agrees.
 	</p>
 
 	<ConfigInput label="Output" placeholder="Paste the output of show ip bgp <prefix> (IOS-XE) or show bgp ipv4 unicast <prefix> (NX-OS), or drop a file here" />
 
 	<details class="breakout settings" id="settings">
-		<summary>Best-path settings <span class="muted" id="settings-summary"></span></summary>
+		<summary>Best-path settings<span class="muted" id="settings-summary"></span></summary>
 		<div class="settings-body">
 			<div class="field">
 				<label for="bgp">The <code>router bgp</code> section <small>optional: it fills in the settings</small></label>

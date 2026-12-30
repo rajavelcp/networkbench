@@ -7,6 +7,7 @@ import type { Platform } from '../../lib/platform';
 import type { PolicyAnalysis } from '../../lib/policy/analyze';
 import { type Evaluation, type Route, type SequenceTrace, formatCommunity } from '../../lib/policy/evaluate';
 import { sequenceSentence } from '../../lib/policy/words';
+import { curly } from '../../lib/quotes';
 import { sequenceBadge } from './findings';
 
 function verdictBadge(permitted: boolean | null) {
@@ -43,7 +44,10 @@ function sequenceRows(t: SequenceTrace, decided: boolean, badge: Node | null) {
 			make('td', 'mono', t.action),
 			make('td', 'what', make('span', `badge ${STATUS_CLASS[t.status]}`, t.status), badge, t.note ? ` ${t.note}` : ''),
 		),
-		...t.matches.map((m) => (m.result === null ? lineRow('unsure', '?', m.text, m.reason) : m.result ? lineRow('yes', '✓', m.text, m.reason) : lineRow('no', '✗', m.text, m.reason))),
+		...t.matches.map((m) => {
+			const reason = curly(m.reason);
+			return m.result === null ? lineRow('unsure', '?', m.text, reason) : m.result ? lineRow('yes', '✓', m.text, reason) : lineRow('no', '✗', m.text, reason);
+		}),
 		...t.sets.map((s) => (s.problem ? lineRow('unsure', '?', s.text, s.problem) : lineRow('set', '→', s.text, s.change ?? ''))),
 	];
 }
@@ -53,7 +57,7 @@ export function evaluationOf(e: Evaluation, platform: Platform, map: string, ana
 	return make(
 		'div',
 		'evaluation',
-		make('div', 'verdict', verdictBadge(e.permitted), ' ', e.reason),
+		make('div', 'verdict', verdictBadge(e.permitted), ' ', curly(e.reason)),
 		make('h3', '', 'Sequence by sequence'),
 		tableFrame('trace', [make('th', 'num', 'Seq'), 'Line', 'Result'], rows),
 		...(e.after ? [make('h3', '', 'Attributes'), attributes(e.before, e.after, e.unsure)] : []),
@@ -105,7 +109,7 @@ export function batchOf(items: { line: string; outcome: Evaluation | string }[])
 	const rows = items.map(({ line, outcome }) => {
 		if (typeof outcome === 'string') return batchRow(line, make('span', 'badge', 'not read'), 'what error', outcome);
 		const changes = outcome.trace.flatMap((t) => t.sets.flatMap((s) => s.change || []));
-		return batchRow(line, verdictBadge(outcome.permitted), 'what', outcome.reason, ...changes.map((c) => make('span', 'line-note', c)));
+		return batchRow(line, verdictBadge(outcome.permitted), 'what', curly(outcome.reason), ...changes.map((c) => make('span', 'line-note', curly(c))));
 	});
 	return [
 		make('p', 'muted', `${count(true)} permitted, ${count(false)} denied${count(null) ? `, ${count(null)} cannot tell` : ''}.`),

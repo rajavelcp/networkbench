@@ -1,0 +1,10 @@
+---
+// A sentence whose platform names (IOS-XE, NX-OS) never break at their hyphen.
+import { splitNames } from '../lib/platform-names';
+
+interface Props {
+	text: string;
+}
+---
+
+{splitNames(Astro.props.text).map(({ part, name }) => (name ? <span class="nobr">{part}</span> : part))}

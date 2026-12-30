@@ -142,7 +142,7 @@ export const SAMPLE_TRIES: SampleTry[] = [
 	},
 	{
 		list: 'CUSTOMER-IN',
-		description: 'A /26 is not accepted: "198.51.100.0/24 le 25" stops at /25.',
+		description: 'A /26 is not accepted: “198.51.100.0/24 le 25” stops at /25.',
 		route: '198.51.100.64/26',
 	},
 	{

@@ -5,6 +5,7 @@ import { copyButton, make, stat, tableFrame } from '../../lib/dom';
 import { FINDING_BADGES, findingBadge } from '../../lib/findings';
 import type { PolicyAnalysis, PolicyNote, SequenceFinding } from '../../lib/policy/analyze';
 import { NOTE_WORDS, NO_FINDINGS, findingsText, listName, listSentence, sequenceSentence, unusedSentence } from '../../lib/policy/words';
+import { curly } from '../../lib/quotes';
 
 // A sequence's badge, naming the family when the finding holds for one only.
 export function sequenceBadge(f: SequenceFinding) {
@@ -27,7 +28,7 @@ function mapFindings(a: PolicyAnalysis, map: string) {
 			.map((f) => row(f === first && jumped.length ? `${f.seq}–${jumped.at(-1)!.seq}` : String(f.seq), sequenceBadge(f), ' ', sequenceSentence(f))),
 		...a.notes
 			.filter((n) => n.map === map)
-			.map((n) => row(String(n.seq ?? ''), make('span', `badge ${NOTE_CLASS[n.level]}`, NOTE_WORDS[n.level]), ' ', n.message, make('span', 'muted', ` Line ${n.line}.`))),
+			.map((n) => row(String(n.seq ?? ''), make('span', `badge ${NOTE_CLASS[n.level]}`, NOTE_WORDS[n.level]), ' ', curly(n.message), make('span', 'muted', ` Line ${n.line}.`))),
 	];
 	return make(
 		'div',

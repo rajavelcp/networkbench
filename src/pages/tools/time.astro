@@ -67,7 +67,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		<p class="sr-only" id="moved" aria-live="polite"></p>
 		<p class="sr-only" id="changes-said" aria-live="polite"></p>
 		<div class="frame">
-			<div class="scroll-x" id="strip" role="group" tabindex="0" aria-label="The strip. Left and right arrow keys move the moment or window by half an hour; with Shift they change the window's length." aria-describedby="strip-title"></div>
+			<div class="scroll-x" id="strip" role="group" tabindex="0" aria-label="The strip. Left and right arrow keys move the moment or window by half an hour; with Shift they change the window’s length." aria-describedby="strip-title"></div>
 			<div class="addrow">
 				<span class="combo">
 					<label class="sr-only" for="add">Add a time zone: city, zone name or abbreviation</label>
@@ -80,8 +80,8 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 		</div>
 		<p class="tips">
 			<span class="tip fine">Click an hour to move the moment there, to the nearest half hour. Drag across the hours to mark a window, an end to resize it, its middle to move it.</span>
-			<span class="tip keys">The left and right arrow keys move the moment by half an hour; with Shift they change the window's length.</span>
-			<span class="tip coarse">Tap an hour to move the moment there, and choose the window's length above.</span>
+			<span class="tip keys">The left and right arrow keys move the moment by half an hour; with Shift they change the window’s length.</span>
+			<span class="tip coarse">Tap an hour to move the moment there, and choose the window’s length above.</span>
 		</p>
 		<p class="legend">
 			<span class="pair"><span class="key work" aria-hidden="true"></span>Working hours, 08–17</span>
@@ -130,7 +130,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 			<p>
 				A zone straight after the time is used: <code>Z</code>, an offset such as <code>+0100</code>,
 				<code>+01:00</code> or <code>UTC+1</code>, or one of these abbreviations: {abbreviations.map((abbreviation, i) => <Fragment>{i ? ', ' : ''}<span class="abbr">{abbreviation}</span></Fragment>)}. Further along a log line only an offset that
-				cannot be anything else counts. A timestamp with no zone is read as the first zone's
+				cannot be anything else counts. A timestamp with no zone is read as the first zone’s
 				time; the hint offers the other listed zones instead.
 			</p>
 			<p>
@@ -143,18 +143,18 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 			<h3>The strip</h3>
 			<p>
 				Working hours are 08:00 to 17:00 in every zone, Monday to Friday. That is a convention to
-				plan by, not each site's own hours or public holidays. Early and late are 06:00 to 08:00 and
+				plan by, not each site’s own hours or public holidays. Early and late are 06:00 to 08:00 and
 				17:00 to 22:00, and night is 22:00 to 06:00. Saturday and Sunday are the weekend everywhere.
 			</p>
 			<p>
 				The first zone is the reference: the strip shows its day, from midnight, or from noon when
 				the moment or window would end in its last hour, and every other zone says how far it is
 				from it. On a first visit that is your own zone. Windows gives browsers one city for several
-				countries (Denmark comes out as Paris), so when the browser's languages do not say which
-				country you are in, the row is named "Local time". Copied text and links name the zone
-				itself. A zone whose hours turn half way through the first zone's, such as India's
-				beside Paris, has the minute on its row's first hour ("12:30"), and the rest of its row
-				turns at that minute too. Offsets and clock changes come from your browser's time zone
+				countries (Denmark comes out as Paris), so when the browser’s languages do not say which
+				country you are in, the row is named “Local time”. Copied text and links name the zone
+				itself. A zone whose hours turn half way through the first zone’s, such as India’s
+				beside Paris, has the minute on its row’s first hour (“12:30”), and the rest of its row
+				turns at that minute too. Offsets and clock changes come from your browser’s time zone
 				database.
 			</p>
 		</div>
@@ -233,7 +233,7 @@ const meanings = Object.entries(AMBIGUOUS).map(([name, list]) => ({ name, list: 
 
 	// The browser gives a zone, not a place: on Windows, Denmark comes out as Paris. Its
 	// languages usually say which country it is. When they do not, a city from Windows is not
-	// shown as the visitor's: the row is named "Local time".
+	// shown as the visitor's: the row is named “Local time”.
 	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 	const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
 	const guessed = /Windows/.test(navigator.userAgent) && !languageZone(browserZone, languages);

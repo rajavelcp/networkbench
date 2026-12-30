@@ -9,6 +9,7 @@ import { FINDING_WORD, ONE_AT_A_TIME, SOURCE_REMARK, TRY, explain, findingStatus
 import { CVE_FEED_CSP } from '../lib/csp';
 import Base from '../layouts/Base.astro';
 import AdvisoryLine from '../components/AdvisoryLine.astro';
+import PlatformNames from '../components/PlatformNames.astro';
 import ToolWhere from '../components/ToolWhere.astro';
 
 // The colour of each kind of finding, the same as the script's TONE below.
@@ -192,7 +193,7 @@ for (const item of deep) {
 											))}
 											<span class="sr-only"> (open this example in the {tool.title})</span>
 										</a>
-										<span class="follows">Follows {follows}</span>
+										<span class="follows">Follows <PlatformNames text={follows} /></span>
 									</dd>
 								</div>
 							))}
@@ -244,17 +245,6 @@ for (const item of deep) {
 		max-width: 22ch;
 		margin-bottom: 1.25rem;
 		text-wrap: balance;
-	}
-	/* A platform name never breaks at its hyphen ("NX-" / "OS"). */
-	.nobr {
-		white-space: nowrap;
-	}
-	/* Only with large browser text on a narrow screen (an em here is the browser's text size, so
-	   a 320px phone at 200% is 10em wide) may these break, as unbroken they ran past the edge. */
-	@media (max-width: 19em) {
-		.nobr {
-			white-space: normal;
-		}
 	}
 	.lead {
 		max-width: 38em;
