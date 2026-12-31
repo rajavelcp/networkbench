@@ -2057,7 +2057,10 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
 ## How to work on this repo
 
 - Plan before building, and work in small milestones that Rajavel approves one at a time.
-- Do not commit or push without Rajavel's approval. Pushing to `main` deploys the site.
+- Every change goes through a pull request, never a push to `main` (only the scheduled list updates
+  do that). Once a change is done and tested, open the pull request without asking, and merge it
+  when all checks pass and there are no conflicts (Rajavel's standing rule, 2026-12-31). Use a plain
+  merge, never a squash. Merging to `main` deploys the site.
 - Keep `ARCHITECTURE.md` true (added 2026-11-21): any change to hosting, the shared parts, the
   privacy model, an outside service or how a tool works updates it in the same commit, and a new
   tool gets its section there. `tests/architecture.test.ts` fails when a tool in `tools.ts` has
@@ -2072,8 +2075,7 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   one to the packet decoder's Explain view new `docs/packet-light.png` and `docs/packet-dark.png`. No
   test checks this. Say in the reply what was updated in it, or that nothing needed to.
 - Commit messages: a short subject line, a blank line, then the body (often a list). No
-  Co-Authored-By or other attribution lines, and none in pull request descriptions. Show the message for approval only for larger
-  changes; for small fixes, just ask whether to commit and push.
+  Co-Authored-By or other attribution lines, and none in pull request descriptions.
 - Shared page parts, to use instead of copying code from another page: `ConfigInput.astro` with
   `configBox()` (`src/lib/config-box.ts`) for a config tool's input box, examples, file and
   `?example=`; `Outcome.astro` with `outcomeLine()` (`src/lib/outcome.ts`) under a box, and
