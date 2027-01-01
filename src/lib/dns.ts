@@ -162,16 +162,24 @@ export function explainSpf(term: string): { text: string; lookups: number; targe
 // A resolver to use, or a query function in its place (the health check's tests pass one).
 export type Query = (name: string, type: string) => Promise<Reply>;
 
+const spfIn = (reply: Reply) => answersOf(reply, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
+
 export async function getSpf(domain: string, resolver: Resolver | Query = 'cloudflare') {
 	const reply = typeof resolver === 'function' ? await resolver(domain, 'TXT') : await dnsQuery(domain, 'TXT', resolver);
-	return answersOf(reply, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
+	return spfIn(reply);
 }
 
-// Lookups inside an include or redirect target, followed down to 10 levels.
+// No answer is not an empty answer: only NOERROR (0) and NXDOMAIN (3) say that a record is not there.
+export const unanswered = (reply: Reply) => reply.Status !== 0 && reply.Status !== 3;
+
+// Lookups inside an include or redirect target, followed down to 10 levels. Throws when a record on the
+// way could not be looked up, as its lookups would then be missing from the count.
 export async function nestedLookups(domain: string, seen: Set<string>, resolver: Resolver | Query = 'cloudflare', depth = 0): Promise<number> {
 	if (depth > 10 || seen.has(domain) || domain.includes('%')) return 0;
 	seen.add(domain);
-	const [record] = await getSpf(domain, resolver);
+	const reply = typeof resolver === 'function' ? await resolver(domain, 'TXT') : await dnsQuery(domain, 'TXT', resolver);
+	if (unanswered(reply)) throw new Error(`The TXT query for ${domain} was not answered`);
+	const [record] = spfIn(reply);
 	if (!record) return 0;
 	let count = 0;
 	for (const term of record.split(/\s+/).slice(1)) {
@@ -217,8 +225,10 @@ export function explainDmarc(record: string) {
 }
 
 // An SPF record's terms with their meaning and the DNS lookups each costs, those inside an include
-// or redirect counted in, and the total.
+// or redirect counted in, and the total. `uncounted` names the targets whose lookups could not be
+// counted, which makes the total a minimum.
 export async function explainSpfRecord(record: string, domain: string, resolver: Resolver | Query = 'cloudflare') {
+	const uncounted: string[] = [];
 	const terms = await Promise.all(
 		record
 			.split(/\s+/)
@@ -226,12 +236,19 @@ export async function explainSpfRecord(record: string, domain: string, resolver:
 			.filter(Boolean)
 			.map(async (term) => {
 				const { text, lookups, target } = explainSpf(term);
-				return { term, text, lookups: lookups && lookups + (target ? await nestedLookups(target, new Set([domain]), resolver) : 0) };
+				const nested = target
+					? await nestedLookups(target, new Set([domain]), resolver).catch(() => {
+							uncounted.push(target);
+							return 0;
+						})
+					: 0;
+				return { term, text, lookups: lookups && lookups + nested };
 			}),
 	);
 	return {
 		terms,
 		total: terms.reduce((sum, t) => sum + t.lookups, 0),
+		uncounted,
 		// Whether it says what happens to mail that nothing matched.
 		ends: /[~-]all\b/i.test(record) || /redirect=/i.test(record),
 	};

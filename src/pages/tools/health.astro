@@ -191,6 +191,18 @@ import Tool from '../../layouts/Tool.astro';
 				results.replaceChildren(make('p', 'note bad', `No DNS answers. ${outcome.error}.`), make('p', 'note', 'Check your connection, or try another network.'));
 			else if (outcome.kind === 'nxdomain')
 				results.replaceChildren(make('p', 'note bad', make('code', '', domain), ' does not exist in DNS (NXDOMAIN).'), make('p', 'note', link('Check its registration →', toolHref('whois', domain))));
+			else if (outcome.kind === 'dns-error')
+				results.replaceChildren(
+					make('p', 'note bad', make('code', '', domain), ` cannot be looked up: the resolver answered with an error (${outcome.status === 2 ? 'SERVFAIL' : `status ${outcome.status}`}).`),
+					make(
+						'p',
+						'note',
+						outcome.signed
+							? 'The parent zone has a DS record, so the likely cause is broken DNSSEC: resolvers that validate then refuse every answer. Name servers that do not answer give the same error. '
+							: 'Its name servers may not be answering, or may not serve this domain. ',
+						link('Look up its DNS records →', toolHref('dns', domain)),
+					),
+				);
 			else if (outcome.kind === 'no-ns')
 				results.replaceChildren(make('p', 'note warn', make('code', '', domain), ' has no name servers of its own. Check the registered domain instead, such as the part after the first dot.'));
 			else {
