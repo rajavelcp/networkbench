@@ -2059,6 +2059,9 @@ removed open ports lookup (Shodan's past scans, not live). The idea:
   the About page and "How to check it yourself" on the privacy page, which links the README's
   "Checking the privacy claims" by its anchor: keep that heading. Say "source code", never "open
   source", as there is no license.
+- The README ("How it is built") and the About page say that Claude wrote most of the code and what
+  Rajavel's part is (2027-01-01, Rajavel's choice). Keep the two in step. Commits and pull requests
+  still carry no attribution lines.
 
 ## How to work on this repo
 

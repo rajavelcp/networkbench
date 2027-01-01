@@ -95,6 +95,17 @@ The site asks engineers to paste running-configs and show output, and to trust w
 say about them. I publish the source so that both can be checked rather than taken on my word:
 what happens to what you paste, and how a tool reaches its answer.
 
+## How it is built
+
+I built Network Bench with Claude, Anthropic's AI model, which wrote most of the code. The idea
+and the direction are mine. I have worked in networking since 2009, and the tools come from
+problems I have run into on real networks. I choose what gets built, approve the plans and set the
+rules the code has to follow, which are in [AGENTS.md](AGENTS.md).
+
+AI-written code can be wrong. That is why each tool names its sources and why the tests include
+worked examples from Cisco's documents and RFCs. Nothing here has been tested on a device, so
+check a result before you act on it. If a tool gives a wrong answer, that is mine to fix.
+
 ## Checking the privacy claims
 
 - Every tool is listed in [src/data/tools.ts](src/data/tools.ts). A tool that looks something up
