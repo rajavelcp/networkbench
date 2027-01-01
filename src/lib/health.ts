@@ -17,28 +17,29 @@ export interface Check {
 	title: string;
 	detail: string;
 	href?: string;
-	// The area as a whole was not checked, as a service did not answer, so the summary cannot speak for it.
-	unchecked?: true;
+	// A service did not answer, so the summary cannot speak for the area as a whole, or for this part of it.
+	unchecked?: 'area' | 'part';
 }
 
 const AREAS: Area[] = ['DNS', 'Web', 'Email', 'Certificates', 'Registration'];
 const inWords = (area: Area) => (area === 'DNS' ? area : area.toLowerCase());
 
 // The sentence over the report, and its color. It never calls healthy what was not looked at: an
-// area that a service left unchecked, or one still being searched (`pending`), is named.
+// area that a service left unchecked, in whole or in part, or one still being searched (`pending`), is named.
 export function healthSummary(checks: Check[], pending: Area[] = []): { words: string; level: 'bad' | 'warn' | 'ok' | '' } {
 	const count = (level: Level) => checks.filter((c) => c.level === level).length;
-	const missed = AREAS.filter((area) => checks.some((c) => c.area === area && c.unchecked));
+	const missed = AREAS.filter((area) => checks.some((c) => c.area === area && c.unchecked === 'area'));
+	const partly = AREAS.filter((area) => !missed.includes(area) && checks.some((c) => c.area === area && c.unchecked));
 	const were = (areas: Area[]) => {
 		const words = listed(areas.map(inWords));
 		return `${words[0].toUpperCase()}${words.slice(1)} ${areas.length > 1 || areas[0] === 'Certificates' ? 'were' : 'was'}`;
 	};
-	const gap = missed.length ? ` ${were(missed)} not checked.` : '';
+	const gap = (missed.length ? ` ${were(missed)} not checked.` : '') + (partly.length ? ` ${were(partly)} only partly checked.` : '');
 	const fails = count('fail');
 	const warns = count('warn');
 	if (fails) return { words: `${plural(fails, 'problem')} to fix${warns ? `, and ${plural(warns, 'warning')}` : ''}.${gap}`, level: 'bad' };
 	if (warns) return { words: `No failures, but ${plural(warns, 'warning')} worth a look.${gap}`, level: 'warn' };
-	if (!missed.length && !pending.length) return { words: 'Everything checked looks healthy.', level: 'ok' };
+	if (!gap && !pending.length) return { words: 'Everything checked looks healthy.', level: 'ok' };
 	const looked = AREAS.filter((area) => !missed.includes(area) && !pending.includes(area) && checks.some((c) => c.area === area));
 	const still = pending.length ? ` The search for ${listed(pending.map(inWords))} is still running.` : '';
 	return { words: `No problems in ${listed(looked.map(inWords))}.${gap}${still}`, level: '' };
@@ -98,9 +99,21 @@ export function soaCheck(soa: string): Check {
 		: { area: 'DNS', level: 'pass', title: 'SOA timers are within the usual ranges', detail: `Refresh ${refresh} s, retry ${retry} s, expire ${expire} s, negative caching ${minimum} s.` };
 }
 
+// No answer is not an empty answer: only NOERROR (0) and NXDOMAIN (3) say that a record is not there.
+const unanswered = (reply: Reply) => reply.Status !== 0 && reply.Status !== 3;
+
+const notChecked = (area: Area, what: string, asked: string, href?: string): Check => ({
+	area,
+	level: 'info',
+	title: `${what} not checked`,
+	detail: `The DNS query for ${asked} was not answered, so this says nothing about the domain. Run the check again.`,
+	href,
+	unchecked: 'part',
+});
+
 export async function healthCheck(domain: string, services: Services): Promise<Outcome> {
-	// A query that cannot be answered counts as no answer; the reason is kept in case nothing
-	// answers at all.
+	// A query that fails is kept as Status -1, so that no check takes it for a missing record; the
+	// reason is kept in case nothing answers at all.
 	let lastDnsError = '';
 	const q = (name: string, type: string) =>
 		services.query(name, type).catch((error): Reply => {
@@ -108,63 +121,100 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 			return { Status: -1, AD: false };
 		});
 
-	async function dnsChecks(ns: string[], soa: string[], signed: { ds: number; dnskey: number; ad: boolean }, caa: string[]): Promise<Check[]> {
+	// The addresses of name or mail servers. `dead` have none. `unsure` is a server whose address query
+	// failed here. A resolver's own error (SERVFAIL) still counts as none: nobody can look that host up.
+	async function addressesOf(hosts: string[]) {
+		const found = await Promise.all(hosts.map(async (host) => ({ host, v4: await q(host, 'A'), v6: await q(host, 'AAAA') })));
+		const has = (reply: Reply, type: string) => answersOf(reply, type).length > 0;
+		const without = found.filter(({ v4, v6 }) => !has(v4, 'A') && !has(v6, 'AAAA'));
+		const failed = ({ v4, v6 }: (typeof found)[number]) => v4.Status === -1 || v6.Status === -1;
+		return {
+			dead: without.filter((f) => !failed(f)).map((f) => f.host),
+			unsure: without.filter(failed).map((f) => f.host),
+			v6: found.filter((f) => has(f.v6, 'AAAA')).length,
+			unsureV6: found.filter((f) => f.v6.Status === -1).map((f) => f.host),
+		};
+	}
+
+	async function dnsChecks(ns: string[], soaReply: Reply, dsReply: Reply, dnskeyReply: Reply, caaReply: Reply): Promise<Check[]> {
+		const soa = answersOf(soaReply, 'SOA');
+		const caa = answersOf(caaReply, 'CAA');
 		const out: Check[] = [];
 		const nsHref = toolHref('dns', domain, '&t=NS');
 		if (ns.length >= 2) out.push({ area: 'DNS', level: 'pass', title: `${ns.length} name servers`, detail: lines(ns), href: nsHref });
 		else out.push({ area: 'DNS', level: 'fail', title: 'Only one name server', detail: `${ns[0]} is the only one, so the domain stops resolving if it fails. Use at least two.`, href: nsHref });
 
 		// Every name server needs an address; IPv6 on them lets IPv6-only resolvers reach the domain.
-		const addresses = await Promise.all(ns.map(async (n) => ({ v4: answersOf(await q(n, 'A'), 'A'), v6: answersOf(await q(n, 'AAAA'), 'AAAA') })));
-		const dead = ns.filter((_, i) => !addresses[i].v4.length && !addresses[i].v6.length);
+		const { dead, unsure, v6, unsureV6 } = await addressesOf(ns);
 		if (dead.length) out.push({ area: 'DNS', level: 'fail', title: 'Some name servers do not resolve', detail: `${dead.join(', ')} has no address.` });
-		const v6 = addresses.filter((a) => a.v6.length).length;
-		out.push(
-			v6 === ns.length
-				? { area: 'DNS', level: 'pass', title: 'Name servers have IPv6', detail: 'All of them can be reached over IPv6.' }
-				: { area: 'DNS', level: v6 ? 'info' : 'warn', title: v6 ? 'Some name servers lack IPv6' : 'Name servers have no IPv6', detail: `${v6} of ${ns.length} have an IPv6 address.` },
-		);
+		if (unsure.length) out.push(notChecked('DNS', 'Some name servers', `the address of ${listed(unsure)}`));
+		if (unsureV6.length) out.push(notChecked('DNS', 'IPv6 on the name servers', `the IPv6 address of ${listed(unsureV6)}`));
+		else
+			out.push(
+				v6 === ns.length
+					? { area: 'DNS', level: 'pass', title: 'Name servers have IPv6', detail: 'All of them can be reached over IPv6.' }
+					: { area: 'DNS', level: v6 ? 'info' : 'warn', title: v6 ? 'Some name servers lack IPv6' : 'Name servers have no IPv6', detail: `${v6} of ${ns.length} have an IPv6 address.` },
+			);
 
 		if (soa[0]) out.push({ ...soaCheck(soa[0]), href: toolHref('dns', domain, '&t=SOA') });
+		else if (unanswered(soaReply)) out.push(notChecked('DNS', 'SOA timers', 'the SOA record', toolHref('dns', domain, '&t=SOA')));
 		else out.push({ area: 'DNS', level: 'fail', title: 'No SOA record', detail: 'Every zone needs one.' });
 
 		const dsHref = toolHref('dns', domain, '&t=DS');
-		if (signed.ds && signed.ad) out.push({ area: 'DNS', level: 'pass', title: 'DNSSEC is on and validates', detail: 'Answers are signed and the chain of trust from the parent zone checks out.', href: dsHref });
-		else if (signed.ds) out.push({ area: 'DNS', level: 'fail', title: 'DNSSEC is broken', detail: 'The parent zone has a DS record, but the answers do not validate. Validating resolvers may treat the domain as down.', href: dsHref });
-		else if (signed.dnskey) out.push({ area: 'DNS', level: 'warn', title: 'DNSSEC is half set up', detail: 'The zone is signed, but there is no DS record at the registrar, so nothing is protected yet.', href: dsHref });
+		const ds = answersOf(dsReply, 'DS').length;
+		const signed = answersOf(dnskeyReply, 'DNSKEY').length;
+		// Whether the answers validate is read from the SOA reply, so that one is needed as well;
+		// a resolver's own error on it (SERVFAIL) is what broken signatures look like.
+		if (unanswered(dsReply)) out.push(notChecked('DNS', 'DNSSEC', 'the DS record', dsHref));
+		else if (ds && soaReply.Status === -1) out.push(notChecked('DNS', 'DNSSEC', 'the SOA record, which shows whether answers validate,', dsHref));
+		else if (!ds && unanswered(dnskeyReply)) out.push(notChecked('DNS', 'DNSSEC', 'the DNSKEY records', dsHref));
+		else if (ds && soaReply.AD) out.push({ area: 'DNS', level: 'pass', title: 'DNSSEC is on and validates', detail: 'Answers are signed and the chain of trust from the parent zone checks out.', href: dsHref });
+		else if (ds) out.push({ area: 'DNS', level: 'fail', title: 'DNSSEC is broken', detail: 'The parent zone has a DS record, but the answers do not validate. Validating resolvers may treat the domain as down.', href: dsHref });
+		else if (signed) out.push({ area: 'DNS', level: 'warn', title: 'DNSSEC is half set up', detail: 'The zone is signed, but there is no DS record at the registrar, so nothing is protected yet.', href: dsHref });
 		else out.push({ area: 'DNS', level: 'info', title: 'DNSSEC is off', detail: 'Answers are not signed. Turning it on protects against forged DNS answers.', href: dsHref });
 
 		const issuers = caa.map((c) => c.match(/\bissue(?:wild)?\s+"?([^";\s]*)/i)?.[1]).filter((v): v is string => v !== undefined);
-		out.push(
-			caa.length
-				? { area: 'DNS', level: 'pass', title: 'CAA limits who can issue certificates', detail: issuers.length ? `Allowed: ${[...new Set(issuers.map((i) => i || 'none'))].join(', ')}.` : caa.join('; '), href: toolHref('dns', domain, '&t=CAA') }
-				: { area: 'DNS', level: 'warn', title: 'No CAA record', detail: 'Any certificate authority may issue certificates for the domain. A CAA record limits it to the ones you use.', href: toolHref('dns', domain, '&t=CAA') },
-		);
+		if (unanswered(caaReply)) out.push(notChecked('DNS', 'CAA', 'the CAA records', toolHref('dns', domain, '&t=CAA')));
+		else
+			out.push(
+				caa.length
+					? { area: 'DNS', level: 'pass', title: 'CAA limits who can issue certificates', detail: issuers.length ? `Allowed: ${[...new Set(issuers.map((i) => i || 'none'))].join(', ')}.` : caa.join('; '), href: toolHref('dns', domain, '&t=CAA') }
+					: { area: 'DNS', level: 'warn', title: 'No CAA record', detail: 'Any certificate authority may issue certificates for the domain. A CAA record limits it to the ones you use.', href: toolHref('dns', domain, '&t=CAA') },
+			);
 		return out;
 	}
 
-	function webChecks(a: string[], aaaa: string[], www: Reply): Check[] {
+	function webChecks(aReply: Reply, aaaaReply: Reply, www: Reply): Check[] {
 		const out: Check[] = [];
+		const a = answersOf(aReply, 'A');
+		const aaaa = answersOf(aaaaReply, 'AAAA');
 		const href = toolHref('dns', domain);
 		if (a.length || aaaa.length) out.push({ area: 'Web', level: 'pass', title: `${domain} has an address`, detail: lines([...a, ...aaaa]), href });
+		else if (unanswered(aReply) || unanswered(aaaaReply)) out.push(notChecked('Web', 'The address of the website', `the address of ${domain}`, href));
 		else out.push({ area: 'Web', level: 'warn', title: `${domain} has no address`, detail: 'Typing the bare domain into a browser goes nowhere. Add an A or AAAA record, or a redirect to www.', href });
 		if (a.length || aaaa.length)
 			out.push(
 				aaaa.length
 					? { area: 'Web', level: 'pass', title: 'Website has IPv6', detail: lines(aaaa) }
-					: { area: 'Web', level: 'warn', title: 'Website has no IPv6', detail: 'There is an A record but no AAAA record, so IPv6-only visitors go through translation, if they can reach it at all.' },
+					: unanswered(aaaaReply)
+						? notChecked('Web', 'IPv6 on the website', `the AAAA record of ${domain}`, href)
+						: { area: 'Web', level: 'warn', title: 'Website has no IPv6', detail: 'There is an A record but no AAAA record, so IPv6-only visitors go through translation, if they can reach it at all.' },
 			);
 		const wwwAnswers = (www.Answer ?? []).length;
 		out.push(
 			wwwAnswers
 				? { area: 'Web', level: 'pass', title: `www.${domain} resolves`, detail: answersOf(www, 'CNAME')[0] ? `An alias for ${answersOf(www, 'CNAME')[0]}.` : 'It has its own address.', href: toolHref('dns', `www.${domain}`) }
-				: { area: 'Web', level: 'info', title: `www.${domain} does not resolve`, detail: 'Fine if nobody uses it, but many people still type www.' },
+				: unanswered(www)
+					? notChecked('Web', `www.${domain}`, `the address of www.${domain}`, toolHref('dns', `www.${domain}`))
+					: { area: 'Web', level: 'info', title: `www.${domain} does not resolve`, detail: 'Fine if nobody uses it, but many people still type www.' },
 		);
 		return out;
 	}
 
-	async function emailChecks(mx: string[], spf: string[], dmarc: string[], mtaSts: string[], tlsRpt: string[]): Promise<Check[]> {
+	async function emailChecks(mxReply: Reply, txtReply: Reply, dmarcReply: Reply, stsReply: Reply, rptReply: Reply): Promise<Check[]> {
 		const out: Check[] = [];
+		const mx = answersOf(mxReply, 'MX');
+		const spf = answersOf(txtReply, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
 		const emailHref = toolHref('dns', domain, '&t=email');
 		const nullMx = mx.length === 1 && /^0\s+\.?$/.test(mx[0]);
 		const hosts = nullMx ? [] : mx.map((m) => m.split(/\s+/)[1]?.replace(/\.$/, '') ?? m);
@@ -172,22 +222,26 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 
 		if (nullMx) out.push({ area: 'Email', level: 'pass', title: 'Declares that it receives no mail', detail: 'A null MX record (0 .) tells senders not to try.', href: emailHref });
 		else if (receives) out.push({ area: 'Email', level: 'pass', title: plural(hosts.length, 'mail server'), detail: lines(hosts), href: emailHref });
+		else if (unanswered(mxReply)) out.push(notChecked('Email', 'Mail servers', 'the MX records', emailHref));
 		else out.push({ area: 'Email', level: 'info', title: 'No MX records', detail: 'Mail to this domain falls back to its A record or fails. If it should get no mail, publish a null MX (0 .).', href: emailHref });
 
 		if (receives) {
-			const resolved = await Promise.all(hosts.map(async (h) => ({ v4: answersOf(await q(h, 'A'), 'A').length, v6: answersOf(await q(h, 'AAAA'), 'AAAA').length })));
-			const dead = hosts.filter((_, i) => !resolved[i].v4 && !resolved[i].v6);
+			const { dead, unsure, v6, unsureV6 } = await addressesOf(hosts);
 			if (dead.length) out.push({ area: 'Email', level: 'fail', title: 'Some mail servers do not resolve', detail: `${dead.join(', ')} has no address, so mail sent there bounces or waits.` });
-			const v6 = resolved.filter((r) => r.v6).length;
+			if (unsure.length) out.push(notChecked('Email', 'Some mail servers', `the address of ${listed(unsure)}`));
 			out.push(
 				v6
 					? { area: 'Email', level: 'pass', title: 'Mail servers have IPv6', detail: `${v6} of ${hosts.length} can be reached over IPv6.` }
-					: { area: 'Email', level: 'info', title: 'Mail servers have no IPv6', detail: 'IPv6-only senders cannot deliver directly. Rare today, but growing.' },
+					: unsureV6.length
+						? notChecked('Email', 'IPv6 on the mail servers', `the IPv6 address of ${listed(unsureV6)}`)
+						: { area: 'Email', level: 'info', title: 'Mail servers have no IPv6', detail: 'IPv6-only senders cannot deliver directly. Rare today, but growing.' },
 			);
 		}
 
 		// SPF: one record, a hard or soft fail at the end, and at most 10 lookups.
-		if (!spf.length) {
+		if (unanswered(txtReply)) {
+			out.push(notChecked('Email', 'SPF', 'the TXT records', emailHref));
+		} else if (!spf.length) {
 			out.push({
 				area: 'Email',
 				level: receives ? 'fail' : 'warn',
@@ -218,9 +272,11 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		// DMARC (RFC 7489, 6.6.3): exactly one record, with a policy that does something and
 		// someone receiving the reports. More than one record, or one with no valid policy and no
 		// report address, means receivers apply no DMARC at all.
-		const records = dmarc.filter((t) => /^v=DMARC1(\s*;|\s*$)/i.test(t));
+		const records = answersOf(dmarcReply, 'TXT').filter((t) => /^v=DMARC1(\s*;|\s*$)/i.test(t));
 		const ignored = 'so receivers apply no DMARC at all';
-		if (!records.length) {
+		if (unanswered(dmarcReply)) {
+			out.push(notChecked('Email', 'DMARC', `_dmarc.${domain}`, emailHref));
+		} else if (!records.length) {
 			out.push({ area: 'Email', level: receives || spf.length ? 'fail' : 'warn', title: 'No DMARC record', detail: `Nothing at _dmarc.${domain} tells receivers what to do with mail that fails SPF and DKIM.`, href: emailHref });
 		} else if (records.length > 1) {
 			out.push({ area: 'Email', level: 'fail', title: 'More than one DMARC record', detail: `_dmarc.${domain} has ${records.length} records, ${ignored}. Merge them into one.`, href: emailHref });
@@ -239,22 +295,26 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		}
 
 		// DKIM keys can sit under any selector name, so only common ones can be tried.
-		const found = (
-			await Promise.all(DKIM_SELECTORS.map(async (s) => (answersOf(await q(`${s}._domainkey.${domain}`, 'TXT'), 'TXT').some((t) => /p=|k=|v=DKIM1/i.test(t)) ? s : null)))
-		).filter((s): s is string => !!s);
+		const tried = await Promise.all(DKIM_SELECTORS.map(async (selector) => ({ selector, reply: await q(`${selector}._domainkey.${domain}`, 'TXT') })));
+		const found = tried.filter(({ reply }) => answersOf(reply, 'TXT').some((t) => /p=|k=|v=DKIM1/i.test(t))).map(({ selector }) => selector);
+		const silent = tried.filter(({ reply }) => unanswered(reply)).map(({ selector }) => selector);
 		out.push(
 			found.length
 				? { area: 'Email', level: 'pass', title: `DKIM keys found`, detail: `Selectors: ${found.join(', ')}.`, href: toolHref('dns', `${found[0]}._domainkey.${domain}`, '&t=TXT') }
-				: { area: 'Email', level: 'info', title: 'No DKIM key under common selectors', detail: 'DKIM may still be set up under another selector. The analyzer for a message’s headers shows the one in use.', href: '/tools/headers/' },
+				: silent.length
+					? notChecked('Email', 'Some DKIM selectors', listed(silent))
+					: { area: 'Email', level: 'info', title: 'No DKIM key under common selectors', detail: 'DKIM may still be set up under another selector. The analyzer for a message’s headers shows the one in use.', href: '/tools/headers/' },
 		);
 
 		if (receives) {
-			const sts = mtaSts.some((t) => /^v=STSv1/i.test(t));
-			const rpt = tlsRpt.some((t) => /^v=TLSRPTv1/i.test(t));
+			const sts = answersOf(stsReply, 'TXT').some((t) => /^v=STSv1/i.test(t));
+			const rpt = answersOf(rptReply, 'TXT').some((t) => /^v=TLSRPTv1/i.test(t));
 			out.push(
 				sts
-					? { area: 'Email', level: 'pass', title: 'MTA-STS is on', detail: `Senders must use TLS to deliver.${rpt ? ' TLS reporting is on too.' : ' Add a TLS-RPT record to get failure reports.'}` }
-					: { area: 'Email', level: 'info', title: 'No MTA-STS', detail: `Senders may fall back to unencrypted delivery if TLS fails.${rpt ? ' TLS reporting is on.' : ''}` },
+					? { area: 'Email', level: 'pass', title: 'MTA-STS is on', detail: `Senders must use TLS to deliver.${rpt ? ' TLS reporting is on too.' : unanswered(rptReply) ? '' : ' Add a TLS-RPT record to get failure reports.'}` }
+					: unanswered(stsReply)
+						? notChecked('Email', 'MTA-STS', `_mta-sts.${domain}`)
+						: { area: 'Email', level: 'info', title: 'No MTA-STS', detail: `Senders may fall back to unencrypted delivery if TLS fails.${rpt ? ' TLS reporting is on.' : ''}` },
 			);
 		}
 		return out;
@@ -265,7 +325,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		try {
 			const tld = domain.split('.').pop()!;
 			const base = await services.rdapBase(tld);
-			if (!base) return [{ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not offer RDAP.`, href, unchecked: true }];
+			if (!base) return [{ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not offer RDAP.`, href, unchecked: 'area' }];
 
 			// The registered domain is the longest name the registry knows.
 			const labels = domain.split('.');
@@ -287,7 +347,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 					href,
 				});
 			} else {
-				out.push({ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not publish the expiry date.`, href });
+				out.push({ area: 'Registration', level: 'info', title: 'Expiry not checked', detail: `The .${tld} registry does not publish the expiry date.`, href, unchecked: 'part' });
 			}
 			const holds = (found.status ?? []).filter((s) => /hold|redemption|pending delete/i.test(s));
 			if (holds.length) out.push({ area: 'Registration', level: 'fail', title: 'Domain is on hold', detail: `Status: ${holds.join(', ')}. It may not resolve until this is cleared.`, href });
@@ -302,7 +362,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 			return out;
 		} catch (error) {
 			console.error('RDAP failed', error);
-			return [{ area: 'Registration', level: 'info', title: 'Registration not checked', detail: describeFailure(error), href, unchecked: true }];
+			return [{ area: 'Registration', level: 'info', title: 'Registration not checked', detail: describeFailure(error), href, unchecked: 'area' }];
 		}
 	}
 
@@ -315,11 +375,10 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 	const ns = answersOf(nsReply, 'NS');
 	if (!ns.length) return { kind: 'no-ns' };
 
-	const spf = answersOf(txt, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
 	const [dnsList, emailList, registration] = await Promise.all([
-		dnsChecks(ns, answersOf(soa, 'SOA'), { ds: answersOf(ds, 'DS').length, dnskey: answersOf(dnskey, 'DNSKEY').length, ad: soa.AD }, answersOf(caa, 'CAA')),
-		emailChecks(answersOf(mx, 'MX'), spf, answersOf(dmarc, 'TXT'), answersOf(mtaSts, 'TXT'), answersOf(tlsRpt, 'TXT')),
+		dnsChecks(ns, soa, ds, dnskey, caa),
+		emailChecks(mx, txt, dmarc, mtaSts, tlsRpt),
 		registrationChecks(),
 	]);
-	return { kind: 'checks', checks: [...dnsList, ...webChecks(answersOf(a, 'A'), answersOf(aaaa, 'AAAA'), www), ...emailList, ...registration] };
+	return { kind: 'checks', checks: [...dnsList, ...webChecks(a, aaaa, www), ...emailList, ...registration] };
 }

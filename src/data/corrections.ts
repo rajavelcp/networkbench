@@ -11,8 +11,8 @@ export const corrections: Correction[] = [
 	{
 		tool: 'Domain health check',
 		href: '/tools/health/',
-		date: '2026-12-29',
-		html: 'It said “Everything checked looks healthy” also when the certificates or the registration could not be checked. If a report had a “not checked” line, run it again.',
+		date: '2027-01-01',
+		html: 'When a DNS query got no answer, it reported the record as missing, such as “No SPF record”, or DNSSEC as broken. It also said “Everything checked looks healthy” when the certificates or the registration could not be checked. Before you act on a fault it reported, run the check again.',
 	},
 	{
 		tool: 'Markdown table editor',

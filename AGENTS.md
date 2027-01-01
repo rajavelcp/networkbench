@@ -2006,6 +2006,9 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   answers, and a crt.sh failure is an info line, never a fail. The sentence over the report
   (`healthSummary()`) names an area no service answered for (`unchecked`) and is then not green:
   until 2026-12-29 it said "Everything checked looks healthy" with two of five areas unchecked.
+  A DNS query that fails is "not checked" too, never "no record" (`unanswered`, 2027-01-01: a
+  timeout on the TXT query had been graded "No SPF record", a failure), and the sentence then says
+  the area was only partly checked. It says the same when the registry hides the expiry date.
 - CAA is read as RFC 8659 says: each name's own records (a CNAME target's, from the resolver)
   before its parent's, `issuewild` for wildcards, parameters after `;` ignored, an unknown
   critical tag leaves the name unjudged. Only certificates valid now count; at most
