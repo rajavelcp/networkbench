@@ -1351,7 +1351,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - `tests/show-compare.test.ts` changes every word of its samples in turn; one that goes unreported
   must be in its list of timers, counters and headings. Add new formats to `tests/show-samples.ts`.
 - The formats were read in the documents in `sources.ts`; the forms with no sample there are named
-  at the top of `src/lib/show/parse.ts`. None was checked on a device.
+  at the top of `src/lib/show/parse.ts` and `lan.ts`. None was checked on a device.
+- Port channels, vPC, HSRP, VRRP, CDP and LLDP are in `lan.ts` (2027-01-01, Rajavel's choice). A change of
+  the active router is "changed"; only a group in Init is "down". NX-OS `show vrrp` is left out, as no
+  sample was found. A new format goes into the sanitizer's words too (`src/lib/sanitize/show.ts`), and a
+  name in it must be marked: `tests/sanitize-show.test.ts` reads every sample.
 
 ## Route lookup
 

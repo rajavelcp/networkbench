@@ -1,5 +1,5 @@
-// Reads the tables in show output for the compare tool and the route lookup: routes, BGP and OSPF neighbors, and
-// interface status, from Cisco IOS-XE and NX-OS. A text can hold the output of several commands,
+// Reads the tables in show output for the compare tool and the route lookup: routes, BGP and OSPF neighbors,
+// interface status and the tables of lan.ts, from Cisco IOS-XE and NX-OS. A text can hold the output of several commands,
 // with or without the prompts.
 //
 // Each line that is read is recorded, and the rest is left for the line by line comparison, so
@@ -21,8 +21,9 @@
 // a user posted in the Cisco community.
 import { isNoise } from '../diff';
 import { type Family, formatAddress, parseAddress } from '../ip';
+import { type LanLine, lanReader } from './lan';
 
-export type Kind = 'route4' | 'route6' | 'bgp' | 'ospf' | 'ospf3' | 'status' | 'brief' | 'ip' | 'ip6' | 'description';
+export type Kind = 'route4' | 'route6' | 'bgp' | 'ospf' | 'ospf3' | 'status' | 'brief' | 'ip' | 'ip6' | 'description' | 'channel' | 'vpc' | 'hsrp' | 'vrrp' | 'cdp' | 'lldp';
 export type Format = 'ios' | 'nxos';
 export type Field = [label: string, value: string];
 
@@ -111,6 +112,8 @@ export interface Reading {
 	read: Set<number>;
 	// Where a line has text its owner wrote, such as the description of an interface: from and to.
 	texts: Map<number, [number, number]>;
+	// The lines read by lan.ts, with the names and models in them.
+	lan: Map<number, LanLine>;
 }
 
 const V4 = String.raw`\d{1,3}(?:\.\d{1,3}){3}`;
@@ -332,6 +335,22 @@ export function readShow(text: string): Reading {
 		into.items.set(id, kept);
 		return kept;
 	}
+
+	const lanLines = new Map<number, LanLine>();
+	const lan = lanReader({
+		start(kind, format) {
+			endRoute();
+			half = null;
+			routes = null;
+			section = kind;
+			table = open(kind, '', format);
+		},
+		put: (key, item) => put(table!, key, item),
+		read: (line) => read.add(line),
+		command: () => run.command,
+		lines: lanLines,
+	});
+	const LAN = new Set<unknown>(['channel', 'vpc', 'hsrp', 'vrrp', 'cdp', 'lldp']);
 
 	// When a command was run again, its earlier output is out of date, also where the last one has
 	// nothing left to show. An error message is not a new output.
@@ -685,6 +704,7 @@ export function readShow(text: string): Reading {
 	}
 
 	function row(raw: string, line: string, n: number): boolean {
+		if (LAN.has(section)) return lan.row(raw, line, n);
 		if (section === 'bgp-head') return BGP_COUNTERS.test(line);
 		if (section === 'bgp') {
 			// A long neighbor address or AS number pushes the rest of its row to the next line.
@@ -752,6 +772,7 @@ export function readShow(text: string): Reading {
 			neighbor = null;
 			groupLength = null;
 			half = null;
+			lan.reset();
 			if (command) {
 				run = { device: prompt ? deviceOf(prompt) : run.device, command, line: n, other: 0, tables: new Set() };
 				runs.push(run);
@@ -772,7 +793,7 @@ export function readShow(text: string): Reading {
 		// "E1 - OSPF external type 1": the legend runs up to the first line of another form. IOS leaves
 		// no blank line after it in the IPv6 table.
 		legend &&= / - /.test(line);
-		if (legend || heading(raw, line) || (section && /^-{5,}$/.test(line)) || row(raw, line, n)) {
+		if (legend || heading(raw, line) || lan.heading(raw, line, n) || (section && /^-{5,}$/.test(line)) || row(raw, line, n)) {
 			if (!/^BGP router identifier/.test(line)) read.add(n);
 			return;
 		}
@@ -789,5 +810,5 @@ export function readShow(text: string): Reading {
 	endRoute();
 	if (pager) (routes as ShowTable | null)?.facts.push({ kind: 'cut', run, line: at });
 	dropReruns();
-	return { tables: [...tables.values()], runs, read, texts };
+	return { tables: [...tables.values()], runs, read, texts, lan: lanLines };
 }
