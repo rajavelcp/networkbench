@@ -1,6 +1,5 @@
 ---
 import { LINKS } from '../consts';
-import { selectedWork } from '../data/profile';
 import Base from '../layouts/Base.astro';
 
 // Profiles, in the home page's order with rajavel.me first; the two that stand in for a CV on
@@ -25,24 +24,24 @@ const profiles = [
 			2009. I started at Sify’s Global NOC in Chennai, where I managed and supported its backbone
 			network (AS9583).
 		</p>
+		<h2>The tools</h2>
 		<p>
 			I develop <a href="/tools/">the tools on this site</a> as my own project, for problems I have encountered
 			on data center, WAN and cloud networks: an access list nobody wants to clean up, a BGP path
 			that wins for no obvious reason, a running config that has
-			drifted from the one intended. Each names its sources under its title: mostly Cisco’s or Ansible’s own
-			documentation for the config tools, and the RFCs, registries or resolvers for the rest. Tests pin
-			every sample, and the analyzers check their findings against brute force. Where the
-			documentation is silent, a tool says it cannot prove an answer rather than guess. They are not VELUX’s, and
-			most run entirely in your browser. I built them with the help of Claude, Anthropic’s AI model: I
-			decide what each tool should do and it writes most of the code. <a href="/changes/">What changed</a> lists new tools and
-			changes, with dates.
+			drifted from the one intended. They are not VELUX’s.
 		</p>
 		<p>
-			The <a href={LINKS.source} rel="noopener" target="_blank">source code<span class="sr-only"> (opens in a new tab)</span></a>
-			of the site and its tests are public on GitHub, so you can read how a tool reaches its
-			answer. If one is wrong, you can open an issue there or use “Report a wrong answer” on the
-			tool’s page.
+			I built them with the help of Claude, Anthropic’s AI model: I decide what each tool should do
+			and it writes most of the code.
 		</p>
+		<p>
+			Each tool names its sources under its title. Where the documentation is silent, it says it
+			cannot prove an answer rather than guess. The <a href={LINKS.source} rel="noopener" target="_blank">source code<span class="sr-only"> (opens in a new tab)</span></a>
+			and its tests are public on GitHub, and <a href="/changes/">What changed</a> lists new tools
+			and changes. If an answer is wrong, use “Report a wrong answer” on the tool’s page.
+		</p>
+		<h2>Background</h2>
 		<p>
 			After Sify, I have worked mostly in enterprise networking: supporting and later rebuilding
 			VELUX’s LAN and WAN through Accenture and HCL, with three years at Tata Communications designing
@@ -54,10 +53,6 @@ const profiles = [
 			automation and Infrastructure as Code, mostly as a way to have changes made the same way every
 			time.
 		</p>
-		<h2>Selected work</h2>
-		<ul class="work">
-			{selectedWork.map((item) => <li>{item}</li>)}
-		</ul>
 		<h2>Elsewhere</h2>
 		<p>The best way to reach me is through the <a href={LINKS.contact}>contact form</a>. I am also on:</p>
 		<ul class="elsewhere">
@@ -90,13 +85,6 @@ const profiles = [
 	h2 {
 		margin: 2.75rem 0 0.75rem;
 		font-size: 1.1rem;
-	}
-	.work {
-		margin: 0 0 2rem;
-		padding-left: 1.2rem;
-	}
-	.work li + li {
-		margin-top: 0.5rem;
 	}
 	.elsewhere {
 		margin: 0 0 2rem;
