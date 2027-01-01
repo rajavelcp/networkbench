@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyzePolicy } from '../src/lib/policy/analyze';
 import { parsePolicy } from '../src/lib/policy/cisco';
 import { evaluate, makeRoute } from '../src/lib/policy/evaluate';
+import { countsOf } from '../src/lib/policy/words';
 
 // The random cross-check takes seconds, more when other test files run beside it.
 const SLOW = 20_000;
@@ -336,5 +337,20 @@ describe('the samples', () => {
 		]);
 		expect(complex.notes.map((n) => [n.map, n.seq, n.level])).toEqual([['TO-TRANSIT-V6', 20, 'bad']]);
 		expect([complex.listLines, complex.unused]).toEqual([[], []]);
+	});
+});
+
+describe('the counts over the findings', () => {
+	it('have every finding that gets a row, the list lines included', () => {
+		const a = analyze(`ip prefix-list L seq 5 permit 10.0.0.0/8 le 24
+ip prefix-list L seq 10 deny 10.1.0.0/16
+ip prefix-list L seq 15 permit 10.2.0.0/16
+ip prefix-list N seq 5 permit 10.1.0.0/16
+ip prefix-list N seq 10 permit 10.0.0.0/8 le 24
+route-map M permit 10
+route-map M deny 20
+ match ip address prefix-list L N`);
+		expect(a.listLines.map((l) => l.status)).toEqual(['shadowed', 'redundant', 'unneeded']);
+		expect(countsOf(a)).toEqual({ never: 0, shadowed: 2, redundant: 1, unneeded: 1, rejected: 0, 'not analyzed': 0 });
 	});
 });
