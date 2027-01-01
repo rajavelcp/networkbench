@@ -560,10 +560,7 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 			}
 			hint.className = 'hint';
 			hint.textContent = `${count < capture.total - capture.unreadable ? `Read the first ${count} of ${pluralCount(capture.total, 'packet')}` : `Read ${pluralCount(count, 'packet')}`} from ${file.name}.${left}`;
-			forget();
-			keep(null);
-			input.value = toHexDump(capture.packets, capture.starts, capture.times);
-			update();
+			fill(toHexDump(capture.packets, capture.starts, capture.times));
 			return;
 		}
 		if (file.size > 5_000_000) {
@@ -576,9 +573,15 @@ const fieldsByProtocol = ['frame', ...SUPPORTED_PROTOCOLS]
 		}
 		hint.className = 'hint';
 		hint.textContent = `Read from ${file.name}.`;
+		fill(new TextDecoder().decode(bytes));
+	}
+	// Puts a file's packets in the box, with a way back to the visitor's own dump.
+	function fill(text: string) {
+		const own = ownText();
 		forget();
-		keep(null);
-		input.value = new TextDecoder().decode(bytes);
+		input.value = text;
+		if (own !== null) keptView = view;
+		keep(own, 'Back to your dump');
 		update();
 	}
 	$('#open').addEventListener('click', () => picker.click());

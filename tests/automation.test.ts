@@ -552,6 +552,34 @@ describe('Jinja filters and tests that Nunjucks lacks or gets wrong', () => {
 		expect(out('{{ [3, 1, 2] | max }}')).toBe('3');
 	});
 
+	it('sums by a positional attribute, adds lists together and refuses what Python cannot add', () => {
+		expect(out("{{ ports | sum('speed') }} {{ [1] | sum(none, 3) }} {{ [true, 2] | sum }}", ports)).toBe('11100 4 3');
+		expect(out('{{ [[1], [2, 3]] | sum(start=[]) }}')).toBe('[1, 2, 3]');
+		expect(fails("{{ ['1'] | sum }}").message).toMatch(/'int' and 'str'/);
+	});
+
+	it('keeps a value of none in map, which is not a missing one', () => {
+		expect(out("{{ l | map(attribute='x', default=9) | list }}", 'l: [{x: 1}, {x: null}, {}]')).toBe('[1, None, 9]');
+	});
+
+	it('finds min and max of text in any case, unless asked', () => {
+		expect(out("{{ ['b', 'A'] | min }} {{ ['b', 'A'] | max }} {{ ['a', 'B'] | min }} {{ ['a', 'B'] | min(case_sensitive=true) }} {{ ['a', 'B'] | min(true) }}")).toBe('A b a B B');
+		expect(fails("{{ ['a', 1] | max }}").message).toMatch(/not supported/);
+	});
+
+	it('passes keywords on to the filter or test that select, selectattr and map name', () => {
+		expect(out("{{ ['Ab', 'b'] | select('match', 'a', ignorecase=true) | list }} {{ ['Ab', 'b'] | reject('match', 'a', ignorecase=true) | list }}")).toBe("['Ab'] ['b']");
+		expect(out("{{ ports | selectattr('name', 'match', 'gi', ignorecase=true) | length }}", ports)).toBe('2');
+		expect(out("{{ ['aXa'] | map('regex_replace', 'x', '-', ignorecase=true) | list }}")).toBe("['a-a']");
+		expect(out("{{ ['AB'] | select('search', 'a', multiline=true) | list }}")).toBe('[]');
+	});
+
+	it('reads Python patterns in the regex tests', () => {
+		expect(out("{{ 'Gi1' is match('(?P<type>Gi)') }} {{ 'abc' is search('\\\\Ab') }} {{ 'abc' is search('\\\\Aab') }} {{ 'abc' is search('c\\\\Z') }}")).toBe('True False True True');
+		expect(out("{{ 'x\\nab' is match('ab', false, true) }} {{ 'abc' is regex('ab', match_type='fullmatch') }}")).toBe('False False');
+		expect(out("{{ 'GI1' is match('gi', ignorecase=true) }} {{ 'GI1' is match('gi', ignorecase=false) }} {{ 'GI1' is search('gi', multiline=true) }} {{ 'GI1' is defined }}")).toBe('True False False True');
+	});
+
 	it('has the Ansible tests', () => {
 		expect(out("{{ 'Gi1/0/1' is match('Gi') }} {{ 'xGi' is match('Gi') }} {{ 'xGi' is search('Gi') }}")).toBe('True False True');
 		expect(out("{{ 10 in [10, 20] }} {{ 'a' in {'a': 1} }} {{ None is none }} {{ 3 is integer }}")).toBe('True True True True');

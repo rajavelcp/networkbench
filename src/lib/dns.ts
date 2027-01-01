@@ -162,12 +162,8 @@ export function explainSpf(term: string): { text: string; lookups: number; targe
 // A resolver to use, or a query function in its place (the health check's tests pass one).
 export type Query = (name: string, type: string) => Promise<Reply>;
 
-const spfIn = (reply: Reply) => answersOf(reply, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
-
-export async function getSpf(domain: string, resolver: Resolver | Query = 'cloudflare') {
-	const reply = typeof resolver === 'function' ? await resolver(domain, 'TXT') : await dnsQuery(domain, 'TXT', resolver);
-	return spfIn(reply);
-}
+// The SPF records in an answer to a TXT query.
+export const spfIn = (reply: Reply) => answersOf(reply, 'TXT').filter((t) => /^v=spf1(\s|$)/i.test(t));
 
 // No answer is not an empty answer: only NOERROR (0) and NXDOMAIN (3) say that a record is not there.
 export const unanswered = (reply: Reply) => reply.Status !== 0 && reply.Status !== 3;

@@ -187,6 +187,13 @@ describe('analyzeHeaders', () => {
 		expect(a.fromDomain).toBe('phish.example');
 	});
 
+	it('warns about DKIM when no signature passes, and not when one does', () => {
+		const warned = (results: string) => analyzeHeaders(`Authentication-Results: mx.example.org; ${results}`)!.warnings.map((w) => w.text.split('.')[0]);
+		expect(warned('dkim=none; dkim=fail header.d=example.net')).toEqual(['DKIM fail']);
+		expect(warned('dkim=fail header.d=list.example; dkim=pass header.d=example.net')).toEqual([]);
+		expect(warned('spf=neutral; spf=softfail')).toEqual(['SPF softfail']);
+	});
+
 	it('trusts the topmost authentication results, not a forged one below', () => {
 		const text = [
 			'Authentication-Results: mx.example.org; spf=fail smtp.mailfrom=a@example.net; dkim=none; dmarc=fail header.from=example.net',

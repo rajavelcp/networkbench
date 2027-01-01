@@ -53,7 +53,7 @@ export function whatIfPanel(setChanges: (update: (changes: Change[]) => Change[]
 		const text = costInput.value.trim();
 		const metric = Number(text);
 		const ok = /^\d+$/.test(text) && metric >= 1 && metric <= 65535;
-		costInput.toggleAttribute('aria-invalid', !ok);
+		costInput.setAttribute('aria-invalid', String(!ok));
 		if (!ok) costInput.focus();
 		// The value is the end of the link: { from, to } and, for OSPFv3, its interface.
 		else if (costSelect.value) apply({ kind: 'cost', ...(JSON.parse(costSelect.value) as { from: string; to: string; iface?: number }), metric });

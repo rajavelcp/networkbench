@@ -1,7 +1,7 @@
 // Reads X.509 certificates and certificate signing requests (CSRs) for the certificate
 // decoder: PEM to DER, a small ASN.1 reader, the fields people look for, and chain ordering.
 
-import { formatAddress } from './ip';
+import { formatAddress, parseAddress } from './ip';
 
 // ---- ASN.1 DER ----
 
@@ -430,14 +430,20 @@ export function toPem(der: Uint8Array, label: string): string {
 
 // ---- Checks ----
 
-// Whether a hostname is covered by a certificate's DNS names. A "*" stands for exactly one
+// An address in its short form, so that two ways to write the same one compare equal; or the text.
+const shortAddress = (text: string) => {
+	const address = parseAddress(text.replace(/^\[(.*)\]$/, '$1'));
+	return address ? formatAddress(address.value, address.family) : text;
+};
+
+// Whether a hostname or an address is covered by a certificate's names. A "*" stands for exactly one
 // label, and only as the whole first label (RFC 6125).
 export function matchesHost(host: string, names: AltName[]): boolean {
 	const wanted = host.trim().toLowerCase().replace(/\.$/, '');
 	if (!wanted) return false;
 	return names.some((name) => {
 		const value = name.value.toLowerCase().replace(/\.$/, '');
-		if (name.kind === 'IP') return value === wanted;
+		if (name.kind === 'IP') return shortAddress(value) === shortAddress(wanted);
 		if (name.kind !== 'DNS') return false;
 		if (!value.startsWith('*.')) return value === wanted;
 		const dot = wanted.indexOf('.');
@@ -470,7 +476,9 @@ export async function verifySignature(item: Decoded, spki: Uint8Array, key: KeyI
 			return (await crypto.subtle.verify({ name: 'Ed25519' }, imported, copy(item.signature), copy(item.signed))) ? 'valid' : 'invalid';
 		}
 		if (!hash) return 'unchecked';
-		if (ecdsa && key.algorithm === 'EC' && key.curve) {
+		// A curve that Web Crypto does not offer, such as brainpoolP256r1.
+		if (ecdsa && key.algorithm === 'EC' && !key.curve) return 'unchecked';
+		if (ecdsa && key.curve) {
 			// Web Crypto wants r and s side by side at the curve's size; DER has them as two INTEGERs.
 			const size = Object.values(CURVES).find((c) => c.name === key.curve)!.size;
 			const parts = parseDer(item.signature).children.map((n) => n.bytes);

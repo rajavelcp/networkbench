@@ -33,6 +33,7 @@ vrf definition V1
 ip vrf V2
 key chain K1
  key 1
+interface Gi1
 track 3 interface Gi1 line-protocol
 ip sla 9
  icmp-echo 192.0.2.1
@@ -146,6 +147,8 @@ ip prefix-list P seq 10 permit 10.0.0.0/8
 ip prefix-list P seq 20 permit 172.16.0.0/12
 route-map USES-P permit 10
  match ip address prefix-list P
+interface Gi1
+interface Gi2
 track 10 interface Gi1 line-protocol
 track 20 interface Gi2 line-protocol
 event manager applet WATCH

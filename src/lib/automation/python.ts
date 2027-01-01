@@ -179,6 +179,13 @@ export function pyCompareOp(op: string, a: unknown, b: unknown): boolean {
 	}
 }
 
+// Python's + as sum() uses it: numbers, or a list and a list.
+export function pyAdd(a: unknown, b: unknown): unknown {
+	if (isNumeric(a) && isNumeric(b)) return Number(a) + Number(b);
+	if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
+	throw new TypeError(`unsupported operand types for +: '${pyTypeName(a)}' and '${pyTypeName(b)}'.`);
+}
+
 // Python's "in": an item of a list by ==, a substring of a string, a key of a dict.
 export function pyIn(key: unknown, container: unknown): boolean {
 	if (Array.isArray(container)) return container.some((item) => pyEq(key, item));

@@ -751,6 +751,10 @@ export function packetFacts(packet: Packet, number?: number): Facts {
 				set(`${proto}.type`, b[s]);
 				set(`${proto}.code`, b[s + 1]);
 				break;
+			case 'gre':
+				// ERSPAN type I has no header here, but Wireshark still names the protocol.
+				if (u16(s + 2) === 0x88be && !(u16(s) & 0x1000)) entries.push({ ...header, proto: 'erspan' });
+				break;
 			case 'vxlan':
 				set('vxlan.vni', (b[s + 4] << 16) | u16(s + 5));
 				break;

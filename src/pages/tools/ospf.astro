@@ -254,7 +254,7 @@ import Tool from '../../layouts/Tool.astro';
 	function maximumPaths(): number | null {
 		const text = maxPaths.value.trim();
 		const ok = /^\d+$/.test(text) && Number(text) >= 1;
-		maxPaths.toggleAttribute('aria-invalid', text !== '' && !ok);
+		maxPaths.setAttribute('aria-invalid', String(text !== '' && !ok));
 		return ok ? Number(text) : null;
 	}
 
