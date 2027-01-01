@@ -2,7 +2,7 @@
 // DNS and registry lookups are passed in (Services), so the page gives it the real ones and
 // tests/health.test.ts a made-up zone and a fixed date. The page only displays the result.
 
-import { type Query, type Reply, answersOf, explainSpf, nestedLookups } from './dns';
+import { type Query, type Reply, answersOf, explainSpf, nestedLookups, unanswered } from './dns';
 import { toolHref } from './dom';
 import { listed, plural } from './format';
 import { type Entity, type RdapEvent, day, findRole, relative, vcardText } from './rdap';
@@ -59,6 +59,8 @@ export type Outcome =
 	| { kind: 'checks'; checks: Check[] }
 	| { kind: 'no-dns'; error: string }
 	| { kind: 'nxdomain' }
+	// The resolver answered with an error of its own; `signed` when the parent zone has a DS record.
+	| { kind: 'dns-error'; status: number; signed: boolean }
 	| { kind: 'no-ns' };
 
 interface Domain {
@@ -98,9 +100,6 @@ export function soaCheck(soa: string): Check {
 		? { area: 'DNS', level: 'warn', title: 'SOA timers are unusual', detail: `Check ${problems.join('; ')}.` }
 		: { area: 'DNS', level: 'pass', title: 'SOA timers are within the usual ranges', detail: `Refresh ${refresh} s, retry ${retry} s, expire ${expire} s, negative caching ${minimum} s.` };
 }
-
-// No answer is not an empty answer: only NOERROR (0) and NXDOMAIN (3) say that a record is not there.
-const unanswered = (reply: Reply) => reply.Status !== 0 && reply.Status !== 3;
 
 const notChecked = (area: Area, what: string, asked: string, href?: string): Check => ({
 	area,
@@ -184,7 +183,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		return out;
 	}
 
-	function webChecks(aReply: Reply, aaaaReply: Reply, www: Reply): Check[] {
+	function webChecks(aReply: Reply, aaaaReply: Reply, wwwReplies: Reply[]): Check[] {
 		const out: Check[] = [];
 		const a = answersOf(aReply, 'A');
 		const aaaa = answersOf(aaaaReply, 'AAAA');
@@ -200,11 +199,12 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 						? notChecked('Web', 'IPv6 on the website', `the AAAA record of ${domain}`, href)
 						: { area: 'Web', level: 'warn', title: 'Website has no IPv6', detail: 'There is an A record but no AAAA record, so IPv6-only visitors go through translation, if they can reach it at all.' },
 			);
-		const wwwAnswers = (www.Answer ?? []).length;
+		// IPv4 or IPv6 will do; an alias is in the answer to either.
+		const www = wwwReplies.find((reply) => reply.Answer?.length);
 		out.push(
-			wwwAnswers
+			www
 				? { area: 'Web', level: 'pass', title: `www.${domain} resolves`, detail: answersOf(www, 'CNAME')[0] ? `An alias for ${answersOf(www, 'CNAME')[0]}.` : 'It has its own address.', href: toolHref('dns', `www.${domain}`) }
-				: unanswered(www)
+				: wwwReplies.some(unanswered)
 					? notChecked('Web', `www.${domain}`, `the address of www.${domain}`, toolHref('dns', `www.${domain}`))
 					: { area: 'Web', level: 'info', title: `www.${domain} does not resolve`, detail: 'Fine if nobody uses it, but many people still type www.' },
 		);
@@ -230,10 +230,10 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 			if (dead.length) out.push({ area: 'Email', level: 'fail', title: 'Some mail servers do not resolve', detail: `${dead.join(', ')} has no address, so mail sent there bounces or waits.` });
 			if (unsure.length) out.push(notChecked('Email', 'Some mail servers', `the address of ${listed(unsure)}`));
 			out.push(
-				v6
-					? { area: 'Email', level: 'pass', title: 'Mail servers have IPv6', detail: `${v6} of ${hosts.length} can be reached over IPv6.` }
-					: unsureV6.length
-						? notChecked('Email', 'IPv6 on the mail servers', `the IPv6 address of ${listed(unsureV6)}`)
+				unsureV6.length
+					? notChecked('Email', 'IPv6 on the mail servers', `the IPv6 address of ${listed(unsureV6)}`)
+					: v6
+						? { area: 'Email', level: 'pass', title: 'Mail servers have IPv6', detail: `${v6} of ${hosts.length} can be reached over IPv6.` }
 						: { area: 'Email', level: 'info', title: 'Mail servers have no IPv6', detail: 'IPv6-only senders cannot deliver directly. Rare today, but growing.' },
 			);
 		}
@@ -260,7 +260,7 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 			const lookups = explained.reduce((sum, e, i) => sum + e.lookups + (nested[i] ?? 0), 0);
 			const all = terms.find((t) => /^[+\-~?]?all$/i.test(t));
 			if (unresolved.length && lookups <= 10)
-				out.push({ area: 'Email', level: 'warn', title: 'SPF lookups could not all be counted', detail: `${spf[0]} — the SPF record of ${unresolved.join(', ')} did not load, so the total is at least ${lookups} of 10.`, href: emailHref });
+				out.push({ area: 'Email', level: 'warn', title: 'SPF lookups could not all be counted', detail: `${spf[0]} — the lookups inside ${listed(unresolved)} could not all be counted, as a DNS query failed, so the total is at least ${lookups} of 10.`, href: emailHref });
 			else if (lookups > 10) out.push({ area: 'Email', level: 'fail', title: 'SPF needs too many DNS lookups', detail: `${lookups} lookups, over the limit of 10, so receivers return an error and SPF fails.`, href: emailHref });
 			else if (all && /^\+?all$/i.test(all)) out.push({ area: 'Email', level: 'fail', title: 'SPF allows every server', detail: '"+all" lets anyone send as this domain. Use "-all" or "~all".', href: emailHref });
 			else if (all && /^\?all$/i.test(all))
@@ -366,12 +366,13 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		}
 	}
 
-	const [nsReply, soa, a, aaaa, www, mx, txt, dmarc, caa, ds, dnskey, mtaSts, tlsRpt] = await Promise.all([
-		q(domain, 'NS'), q(domain, 'SOA'), q(domain, 'A'), q(domain, 'AAAA'), q(`www.${domain}`, 'A'), q(domain, 'MX'), q(domain, 'TXT'),
+	const [nsReply, soa, a, aaaa, www, www6, mx, txt, dmarc, caa, ds, dnskey, mtaSts, tlsRpt] = await Promise.all([
+		q(domain, 'NS'), q(domain, 'SOA'), q(domain, 'A'), q(domain, 'AAAA'), q(`www.${domain}`, 'A'), q(`www.${domain}`, 'AAAA'), q(domain, 'MX'), q(domain, 'TXT'),
 		q(`_dmarc.${domain}`, 'TXT'), q(domain, 'CAA'), q(domain, 'DS'), q(domain, 'DNSKEY'), q(`_mta-sts.${domain}`, 'TXT'), q(`_smtp._tls.${domain}`, 'TXT'),
 	]);
 	if (nsReply.Status === -1) return { kind: 'no-dns', error: lastDnsError };
 	if (nsReply.Status === 3) return { kind: 'nxdomain' };
+	if (unanswered(nsReply)) return { kind: 'dns-error', status: nsReply.Status, signed: answersOf(ds, 'DS').length > 0 };
 	const ns = answersOf(nsReply, 'NS');
 	if (!ns.length) return { kind: 'no-ns' };
 
@@ -380,5 +381,5 @@ export async function healthCheck(domain: string, services: Services): Promise<O
 		emailChecks(mx, txt, dmarc, mtaSts, tlsRpt),
 		registrationChecks(),
 	]);
-	return { kind: 'checks', checks: [...dnsList, ...webChecks(a, aaaa, www), ...emailList, ...registration] };
+	return { kind: 'checks', checks: [...dnsList, ...webChecks(a, aaaa, [www, www6]), ...emailList, ...registration] };
 }

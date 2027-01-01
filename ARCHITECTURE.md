@@ -1590,7 +1590,9 @@ addresses and the vendor lookup.
      common mail services use; MTA-STS;
    - registration, from the registry over RDAP as in Domain WHOIS: expiry, a domain on hold, and
      the transfer lock.
-   A query that no resolver answers is an info line, "not checked", never a missing record.
+   A query that no resolver answers is an info line, "not checked", never a missing record. When the
+   resolver answers the name server query with an error such as SERVFAIL, there is no report: the page
+   says so, and names broken DNSSEC as the likely cause if the parent zone has a DS record.
 4. **Certificates** (`src/lib/caa.ts`), added when crt.sh answers, which can take a minute.
    crt.sh lists the certificates still valid for the domain and its subdomains. For each name,
    the CAA records that apply are found as RFC 8659 says (its own, then the nearest parent's,

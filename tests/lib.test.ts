@@ -153,6 +153,15 @@ describe('email records', () => {
 		expect(ends).toBe(true);
 		expect((await explainSpfRecord('v=spf1 a', 'example.com', query)).ends).toBe(false);
 	});
+
+	it('names an include whose lookups could not be counted, at any depth', async () => {
+		const query = async (name: string) =>
+			name === 'deep.example.net' ? { Status: 2, AD: false } : { Status: 0, AD: false, Answer: [{ name, type: 16, TTL: 60, data: '"v=spf1 include:deep.example.net -all"' }] };
+		const { total, uncounted } = await explainSpfRecord('v=spf1 include:spf.example.net -all', 'example.com', query);
+		expect([total, uncounted]).toEqual([1, ['spf.example.net']]);
+		const missing = async () => ({ Status: 3, AD: false });
+		expect((await explainSpfRecord('v=spf1 include:spf.example.net -all', 'example.com', missing)).uncounted).toEqual([]);
+	});
 });
 
 describe('describeMac', () => {

@@ -12,7 +12,15 @@ export const corrections: Correction[] = [
 		tool: 'Domain health check',
 		href: '/tools/health/',
 		date: '2027-01-01',
-		html: 'When a DNS query got no answer, it reported the record as missing, such as “No SPF record”, or DNSSEC as broken. It also said “Everything checked looks healthy” when the certificates or the registration could not be checked. Before you act on a fault it reported, run the check again.',
+		html: 'When a DNS query got no answer, it reported the record as missing, such as “No SPF record”, or DNSSEC as broken. It said that a domain with broken DNSSEC has no name servers, and that a www name with only IPv6 does not resolve. It also said “Everything checked looks healthy” when something could not be checked. Before you act on a fault it reported, run the check again.',
+		pulls: [60, 66, 68],
+	},
+	{
+		tool: 'DNS lookup',
+		href: '/tools/dns/',
+		date: '2027-01-01',
+		html: 'The email check could call an SPF record within the limit of 10 lookups although a record it includes could not be looked up. If the count was close to 10, look the domain up again.',
+		pulls: [68],
 	},
 	{
 		tool: 'Markdown table editor',

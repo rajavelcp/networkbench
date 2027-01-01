@@ -2010,6 +2010,8 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   A DNS query that fails is "not checked" too, never "no record" (`unanswered`, 2027-01-01: a
   timeout on the TXT query had been graded "No SPF record", a failure), and the sentence then says
   the area was only partly checked. It says the same when the registry hides the expiry date.
+  An error on the NS query (`dns-error`) is not "no name servers" either: a validating resolver
+  gives SERVFAIL for every record of a domain with broken DNSSEC (try dnssec-failed.org).
 - CAA is read as RFC 8659 says: each name's own records (a CNAME target's, from the resolver)
   before its parent's, `issuewild` for wildcards, parameters after `;` ignored, an unknown
   critical tag leaves the name unjudged. Only certificates valid now count; at most

@@ -179,6 +179,7 @@ describe('when the check cannot run', () => {
 			[['example.com A', 'example.com AAAA'], /website|address/i, ['info: The address of the website not checked']],
 			[['example.com AAAA'], /^Website|IPv6 on the website/, ['info: IPv6 on the website not checked']],
 			[['www.example.com A'], /www/, ['info: www.example.com not checked']],
+			[['mx2.example.com AAAA'], /mail servers/i, ['info: IPv6 on the mail servers not checked']],
 			[['selector1._domainkey.example.com TXT'], /DKIM/, ['info: Some DKIM selectors not checked']],
 			[['_mta-sts.example.com TXT'], /MTA-STS/, ['info: MTA-STS not checked']],
 		];
@@ -203,6 +204,21 @@ describe('when the check cannot run', () => {
 		expect(await titles(3, '_dmarc.example.com TXT', /DMARC/)).toEqual(['fail: No DMARC record']);
 		expect(await titles(2, 'example.com SOA', /DNSSEC/)).toEqual(['fail: DNSSEC is broken']);
 		expect(await titles(2, 'mx2.example.com A', /do not resolve/)).toEqual(['fail: Some mail servers do not resolve']);
+	});
+
+	it('tells a resolver’s error on the name servers from a domain without any', async () => {
+		const failing = (zone: Zone) => {
+			const { services } = fake({ zone });
+			return healthCheck('example.com', { ...services, query: async (name, type) => (type === 'DS' ? services.query(name, type) : { Status: 2, AD: false }) });
+		};
+		expect(await failing(HEALTHY)).toEqual({ kind: 'dns-error', status: 2, signed: true });
+		expect(await failing(with_({ 'example.com DS': [] }))).toEqual({ kind: 'dns-error', status: 2, signed: false });
+	});
+
+	it('finds www by its IPv6 address alone', async () => {
+		const zone = with_({ 'www.example.com A': [], 'www.example.com AAAA': ['2001:db8::10'] });
+		expect(summary(await checks({ zone }), /www/)).toEqual(['pass: www.example.com resolves']);
+		expect(summary(await checks({ zone: with_({ 'www.example.com A': [] }) }), /www/)).toEqual(['info: www.example.com does not resolve']);
 	});
 
 	it('does not need the DNSKEY records when the parent has a DS record, and says so when it has none', async () => {
@@ -333,7 +349,7 @@ describe('SPF', () => {
 		expect(await spf(['"v=spf1 include:_spf.example.net -all"'], failing)).toMatchObject({
 			level: 'warn',
 			title: 'SPF lookups could not all be counted',
-			detail: 'v=spf1 include:_spf.example.net -all — the SPF record of _spf.example.net did not load, so the total is at least 1 of 10.',
+			detail: 'v=spf1 include:_spf.example.net -all — the lookups inside _spf.example.net could not all be counted, as a DNS query failed, so the total is at least 1 of 10.',
 		});
 	});
 });

@@ -63,6 +63,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { isPublicAddress, reverseName } from '../../lib/ip';
 	import { $, busyButton, filterChips, link, make, onSubmit, params, rawResponse, retryButton, setParams, showOnly, table, toolHref } from '../../lib/dom';
 	import { type Answer, type Reply, type Resolver, TYPES, describeDnsFailure, dnsQuery, explainDmarc, explainSpfRecord, getSpf, nameFault, txt } from '../../lib/dns';
+	import { listed } from '../../lib/format';
 	import { lookupStatus } from '../../lib/outcome';
 
 	const form = $<HTMLFormElement>('#form');
@@ -175,7 +176,7 @@ import Tool from '../../layouts/Tool.astro';
 	async function spfSection(domain: string, records: string[]) {
 		if (!records.length) return emailSection('SPF', make('p', 'note bad', 'No SPF record. Anyone can send mail claiming to be from this domain.'));
 		const [record] = records;
-		const { terms, total, ends } = await explainSpfRecord(record, domain, query);
+		const { terms, total, uncounted, ends } = await explainSpfRecord(record, domain, query);
 		return emailSection(
 			'SPF',
 			records.length > 1 ? make('p', 'note bad', 'More than one SPF record. Receivers treat this as an error (permerror), so SPF fails.') : null,
@@ -188,9 +189,13 @@ import Tool from '../../layouts/Tool.astro';
 			),
 			make(
 				'p',
-				total > 10 ? 'note bad' : 'note ok',
-				`${total} of 10 DNS lookups, counting nested includes. `,
-				total > 10 ? 'Over the limit: receivers will return permerror and SPF fails.' : 'Within the limit.',
+				total > 10 ? 'note bad' : uncounted.length ? 'note warn' : 'note ok',
+				`${uncounted.length ? 'At least ' : ''}${total} of 10 DNS lookups, counting nested includes. `,
+				total > 10
+					? 'Over the limit: receivers will return permerror and SPF fails.'
+					: uncounted.length
+						? `The lookups inside ${listed(uncounted)} could not all be counted, as a DNS query failed.`
+						: 'Within the limit.',
 			),
 			ends ? null : make('p', 'note warn', 'No “-all” or “~all” at the end, so mail from other servers is not marked as failing.'),
 		);
