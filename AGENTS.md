@@ -778,6 +778,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   with conditions are left out of both versions and always named, so "the same traffic" is never
   said without them. Prefix-lists are not compared. `tests/acl-compare.test.ts` checks it against
   first match on random pairs; keep that passing.
+- A list of flows (2027-01-01, Rajavel's choice, `src/lib/acl/flows.ts`): a flow is tested as all of its
+  traffic, never as one sample packet. Nothing a flow leaves out is assumed (source port, DSCP), but for
+  one thing the page says: a TCP flow is a new connection unless it says "established". A word that is
+  not known stops the line; it is never skipped. `tests/acl-flows.test.ts` checks random flows against
+  the packet test; keep that passing.
 - DSCP is a dimension of the boxes (2026-12-14, the QoS analyzer's milestone 1): `dscp` on IPv4
   and IPv6 lines, `precedence` on IPv4 lines as DSCP p*8 to p*8+7. Cisco's documents list both
   but do not say whether one line may carry both, or what precedence means on an IPv6 line, so

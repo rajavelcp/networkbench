@@ -73,7 +73,7 @@ function readOneAddress(word: string, t: Tokens, family: Family, notes: Note[]):
 
 // --- Ports
 
-function portNumber(word: string | undefined, protocol: number): number | null {
+export function portNumber(word: string | undefined, protocol: number): number | null {
 	if (word === undefined) return null;
 	if (isNumber(word)) {
 		const n = Number(word);

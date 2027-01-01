@@ -523,12 +523,18 @@ Each tool has a section here, in the order of the tools index. "Runs" says where
    opposite, that traffic is a change, named with both lines. Traffic that both versions leave
    to the implicit deny is never worked out, as it cannot be a change. Lines that are not
    analyzed or are conditional are left out of both versions and named, and the verdict says so.
+9. **Testing a list of flows** (`flows.ts`). `parseFlow` reads a line of a firewall request (source,
+   destination, protocol, ports) into boxes, or says why it cannot. `testFlow` takes those boxes through
+   the list, each line taking its part, so a flow for a whole network gets an exact answer: permit, deny,
+   or partly with the line for each part. A line that is not analyzed or is conditional makes it "cannot
+   tell", but only where the line that decides after it has the other action.
 
 **How it is tested.** `tests/acl.test.ts` pins every finding of both samples and covers the
 syntax. Random cross-checks generate lists and compare every finding with a brute-force
 first-match over a set of packets and routes that covers every boundary, and check that the
 cleaned-up list decides every packet and route exactly as the original does. `tests/acl-compare.test.ts`
-checks the comparison the same way on random pairs of lists.
+checks the comparison the same way on random pairs of lists, and `tests/acl-flows.test.ts` checks the
+answers for random flows against the packet test.
 
 **Not covered.** Cisco ASA, Juniper and other vendors (the box arithmetic is vendor-neutral, so a
 parser could be added). Reflexive ACLs and unknown options are "not analyzed". The packet test

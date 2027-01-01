@@ -37,6 +37,28 @@ import Tool from '../../layouts/Tool.astro';
 		<div id="comparison"></div>
 	</details>
 
+	<details class="compare breakout" id="flows">
+		<summary>Test a list of flows</summary>
+		<p>
+			Check a whole firewall request at once. Each line is a flow: source, destination, protocol and
+			ports. Networks, lists of ports and port ranges work, and a flow that is only partly permitted is
+			shown as such.
+		</p>
+		<div class="fields" id="flow-choice" hidden>
+			<label class="field"><span>Access list</span><select id="flow-list"></select></label>
+		</div>
+		<div class="field">
+			<label for="flow-lines">One flow per line</label>
+			<textarea id="flow-lines" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="10.1.0.0/16 192.0.2.10 tcp 443&#10;10.1.1.5 192.0.2.53 udp 53, 123&#10;any 192.0.2.10 icmp ping"></textarea>
+			<p class="hint">
+				Commas, tabs and <code>-&gt;</code> between the words are fine. A TCP flow is taken for a new
+				connection; add <code>established</code> for return traffic.
+			</p>
+		</div>
+		<p class="sr-only" id="flows-said" role="status"></p>
+		<div id="flow-results"></div>
+	</details>
+
 	<div class="results breakout" id="results"></div>
 
 	<details class="reference">
@@ -74,6 +96,22 @@ import Tool from '../../layouts/Tool.astro';
 				matched by name; a single list on each side is compared whatever its name. Lines that are not
 				analyzed, or that match only while a condition holds (<code>time-range</code>,
 				<code>fragments</code>), are left out of both versions and named, so check those by hand.
+			</p>
+			<h2>Testing a list of flows</h2>
+			<p>
+				Each flow is followed through the list for all of its traffic, not for one sample packet. The
+				source comes before the destination; the other words can stand in any order, such as
+				<code>10.1.1.5 192.0.2.10 tcp/443</code>. Ports are destination ports unless
+				<code>sport</code> comes before them, and a flow without a source port is tested with every
+				source port. Cisco’s port names work, and so do <code>http</code>, <code>https</code>,
+				<code>ssh</code>, <code>dns</code> and <code>rdp</code>. Text after <code>#</code> or
+				<code>!</code> is passed over. Host names are not looked up.
+			</p>
+			<p>
+				<strong>Partly</strong>: some of the flow is permitted and some denied, with the line that decides
+				each part. <strong>Cannot tell</strong>: a line that is not analyzed, or that matches only while a
+				condition holds, could decide some of it the other way. Only this list is tested: not the
+				routing, another list on the path, or the return traffic.
 			</p>
 			<h2>What it reads</h2>
 			<p>
@@ -120,10 +158,11 @@ import Tool from '../../layouts/Tool.astro';
 </Tool>
 
 <script>
-	import type { FilterList, Parsed } from '../../lib/acl/cisco';
-	import { analyzer, cleaner, comparer } from '../../lib/acl/client';
+	import type { Acl, FilterList, Parsed } from '../../lib/acl/cisco';
+	import { analyzer, cleaner, comparer, flowTester } from '../../lib/acl/client';
 	import { SAMPLES, type SampleTry } from '../../lib/acl/examples';
 	import { tryPacketFamily, tryPacketWords } from '../../lib/acl/packet-param';
+	import { flowsSummary } from '../../lib/acl/flows';
 	import { type ListReport, summaryOf, summaryText } from '../../lib/acl/report';
 	import { NO_FINDINGS, findingsText } from '../../lib/acl/words';
 	import { configBox, tooLarge } from '../../lib/config-box';
@@ -133,6 +172,7 @@ import Tool from '../../layouts/Tool.astro';
 	import { detectedText, readPlatform } from '../../lib/platform';
 	import { resultOf } from '../../lib/worker-client';
 	import { comparisonView } from '../../ui/acl/comparison';
+	import { flowsView } from '../../ui/acl/flows';
 	import { listSection } from '../../ui/acl/list';
 	import { HANDED, receivePacket } from '../../ui/packet-test';
 	import { openLinkedReference } from '../../ui/reference';
@@ -210,7 +250,55 @@ import Tool from '../../layouts/Tool.astro';
 	onPick($<HTMLInputElement>('#file-new'), loadNewVersion);
 	onDrop(newVersion, loadNewVersion);
 
+	// The flows, tested against one access list of the box above whenever either changes.
+	const flowBox = $<HTMLDetailsElement>('#flows');
+	const flowText = $<HTMLTextAreaElement>('#flow-lines');
+	const flowList = $<HTMLSelectElement>('#flow-list');
+	const flowResults = $('#flow-results');
+	const sayFlows = statusLine('#flows-said');
+	const testing = flowTester();
+	const testFlowsLater = debounce(testFlows, 300);
+	// The access lists of the last analysis, with their place among all lists.
+	let acls: { list: Acl; index: number }[] = [];
+
+	function offerFlowLists(lists: FilterList[]) {
+		acls = lists.flatMap((list, index) => (list.kind === 'acl' ? [{ list, index }] : []));
+		const chosen = flowList.value;
+		flowList.replaceChildren(
+			...acls.map(({ list }) => {
+				const option = make('option', '', list.name);
+				option.value = `${list.name} ${list.family}`;
+				return option;
+			}),
+		);
+		if ([...flowList.options].some((option) => option.value === chosen)) flowList.value = chosen;
+		$('#flow-choice').hidden = acls.length < 2;
+		testFlows();
+	}
+
+	async function testFlows() {
+		if (!flowBox.open) return;
+		const answer = (nodes: Node[], said: string) => {
+			flowResults.replaceChildren(...nodes);
+			sayFlows(said);
+		};
+		if (!flowText.value.trim()) return answer([], '');
+		const chosen = acls[flowList.selectedIndex];
+		if (!chosen) return answer([make('p', 'note', 'Paste an access list in the box above to test these flows.')], '');
+		const result = resultOf(await testing.run({ kind: 'flows', text: config.value, platform: choice(), list: chosen.index, flows: flowText.value }), 'flows', {
+			timeout: 'The test took too long and was stopped. Try fewer flows at a time.',
+			failed: 'The test failed.',
+		});
+		if (result === undefined) return;
+		if (typeof result === 'string') answer([make('p', 'note bad', result)], result);
+		else answer(flowsView(chosen.list, result.results), result.results.length ? flowsSummary(result.results) : '');
+	}
+	flowBox.addEventListener('toggle', testFlows);
+	flowText.addEventListener('input', testFlowsLater);
+	flowList.addEventListener('change', testFlows);
+
 	function fail(message: string) {
+		offerFlowLists([]);
 		detected.textContent = '';
 		results.replaceChildren(make('p', 'note bad', message));
 		outcome.say('Not analyzed.');
@@ -223,6 +311,7 @@ import Tool from '../../layouts/Tool.astro';
 			detected.textContent = '';
 			results.replaceChildren();
 			outcome.say('');
+			offerFlowLists([]);
 			return;
 		}
 		const result = resultOf(await analyze.run({ kind: 'analyze', text, platform: choice() }), 'analyzed', {
@@ -236,6 +325,7 @@ import Tool from '../../layouts/Tool.astro';
 	}
 
 	function show(parsed: Parsed, reports: ListReport[], text: string) {
+		offerFlowLists(parsed.lists);
 		if (!parsed.lists.length) {
 			results.replaceChildren(
 				make('p', 'note', 'No access lists or prefix-lists found. The tool reads lines such as "ip access-list extended NAME", "access-list 101 permit ...", "ipv6 access-list NAME" and "ip prefix-list NAME permit ...".'),
@@ -299,6 +389,37 @@ import Tool from '../../layouts/Tool.astro';
 	.compare > p {
 		margin: 0.6rem 0 0.8rem;
 		color: var(--muted);
+	}
+	#flow-choice {
+		margin-bottom: 0.8rem;
+	}
+	#flow-lines {
+		white-space: pre;
+		overflow: auto;
+	}
+	#flow-results {
+		margin-top: 1rem;
+	}
+	#flow-results :global(.head-row p) {
+		margin: 0;
+	}
+	#flow-results :global(.flow-table td.mono) {
+		font-family: var(--font-mono);
+		font-size: 0.84rem;
+		overflow-wrap: anywhere;
+	}
+	#flow-results :global(.flow-part) {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	#flow-results :global(.flow-part + .flow-part) {
+		margin-top: 0.4rem;
+	}
+	#flow-results :global(.line-note) {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--muted);
+		font-size: 0.86rem;
 	}
 	#new-version {
 		white-space: pre;

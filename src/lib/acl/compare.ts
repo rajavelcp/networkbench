@@ -40,7 +40,7 @@ export interface AclComparison {
 const decides = (e: AclEntry) => e.boxes !== null && !e.conditions.length && !e.rejected;
 
 // The same traffic as boxes that do not overlap: an object group's members may.
-function apart(boxes: Box[]): Box[] {
+export function apart(boxes: Box[]): Box[] {
 	const out: Box[] = [];
 	for (const b of boxes) out.push(...(overlaps([b], out) ? subtract([b], out) : [b]));
 	return out;
@@ -188,7 +188,7 @@ const around = (boxes: Box[]): Box =>
 	});
 
 // "Any but 10.0.0.0/8" is eight prefixes, and reads better as one box with an exception.
-function described(boxes: Box[]): Pick<Change, 'traffic' | 'except'> {
+export function described(boxes: Box[]): Pick<Change, 'traffic' | 'except'> {
 	const traffic = joined(boxes);
 	if (traffic.length < 3 || traffic.length > MAX_JOIN) return { traffic };
 	const all = around(traffic);
@@ -248,7 +248,7 @@ export function trafficWords(b: Box, family: Family): string {
 }
 
 // The traffic of a change, a line for each box, and what is excepted from it.
-export function changeWords({ traffic, except }: Change, family: Family): { traffic: string[]; except: string[] } {
+export function changeWords({ traffic, except }: Pick<Change, 'traffic' | 'except'>, family: Family): { traffic: string[]; except: string[] } {
 	const say = (boxes: Box[]) => boxes.map((b) => trafficWords(b, family));
 	return except ? { traffic: say([except.all]), except: say(except.not) } : { traffic: say(traffic), except: [] };
 }
