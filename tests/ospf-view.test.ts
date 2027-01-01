@@ -54,6 +54,8 @@ function linksDatabase(links: Link[]) {
 const drawn = (links: Link[]) => explain(parseDatabase(linksDatabase(links))).graph!;
 const MOST = 65535;
 const spokes = (hub: number, first: number, count: number, cost = MOST) => Array.from({ length: count }, (_, i): Link => [hub, first + i, cost, cost]);
+// Every router linked to every other.
+const mesh = (count: number, cost = MOST) => Array.from({ length: count - 1 }, (_, i) => spokes(i + 1, i + 2, count - i - 1, cost)).flat();
 const SHAPES: Record<string, Link[]> = {
 	'long links from one router': [[1, 2, 10, MOST], [2, 3, 10, MOST], [3, 4, 10, MOST], [4, 5, 10, MOST], [1, 3, MOST, MOST], [1, 4, MOST, MOST], [1, 5, MOST, MOST], [2, 4, MOST, MOST], [2, 5, MOST, MOST]],
 	'long links to two routers in one column': [[1, 2, 10, MOST], [2, 3, 10, MOST], [2, 4, 10, MOST], [1, 3, MOST, MOST], [1, 4, MOST, MOST]],
@@ -61,6 +63,9 @@ const SHAPES: Record<string, Link[]> = {
 	'a hub with 60 neighbors, from one of them': [[1, 2, 10, 10], ...spokes(2, 3, 60)],
 	'two hubs with the same 20 neighbors': [...spokes(1, 2, 20, 10), ...spokes(30, 2, 20)],
 	'20 leaves with four spines, from a leaf': [30, 31, 32, 33].flatMap((spine) => spokes(spine, 1, 20)),
+	'a full mesh of 6': mesh(6),
+	'a full mesh of 8 at cost 10': mesh(8, 10),
+	'a full mesh of 15': mesh(15),
 };
 
 // Each cost as drawn: 12px mono, 7.2px a character, centred on its point.
@@ -334,7 +339,26 @@ describe('explain: the drawing', () => {
 		}
 	});
 
-	it('keeps lines and costs out of boxes in 300 random areas', () => {
+	it('puts each cost between the routers of a full mesh beside its own box', () => {
+		const g = drawn(mesh(8));
+		const column = g.nodes.find((n) => !n.root)!.x;
+		const inner = g.edges.filter((e) => e.from !== 'r:192.0.2.1' && e.to !== 'r:192.0.2.1');
+		expect(inner).toHaveLength(21);
+		for (const e of inner)
+			for (const [k, key] of [e.from, e.to].entries()) {
+				const box = g.nodes.find((n) => n.key === key)!;
+				expect(box.x).toBe(column);
+				expect(e.labels[k]!.y > box.y && e.labels[k]!.y < box.y + NODE.height).toBe(true);
+			}
+	});
+
+	it('moves no box of a full mesh when a link or router is taken away', () => {
+		const parsed = parseDatabase(linksDatabase(mesh(6)));
+		const places = (changes: Change[]) => explain(parsed, { changes }).graph!.nodes.map((n) => [n.key, n.x, n.y]);
+		for (const c of V2.failures(parsed.areas[0].db, parsed.routerId!)) expect(places([c]), JSON.stringify(c)).toEqual(places([]));
+	});
+
+	it('keeps lines and costs out of boxes, and costs apart, in 400 random areas', () => {
 		let seed = 7;
 		const below = (n: number) => {
 			seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
@@ -342,11 +366,12 @@ describe('explain: the drawing', () => {
 		};
 		const cost = () => [1, 10, 100, 1000, MOST][below(5)];
 		let long = 0;
-		for (let n = 0; n < 300; n++) {
+		for (let n = 0; n < 400; n++) {
 			const count = 4 + below(11);
 			const links: Link[] = [];
 			for (let i = 2; i <= count; i++) links.push([1 + below(i - 1), i, cost(), cost()]);
-			for (let i = below(count); i > 0; i--) {
+			// Every fourth area is dense, with two more links for each router.
+			for (let i = n % 4 ? below(count) : count * 2; i > 0; i--) {
 				const [a, b] = [1 + below(count), 1 + below(count)];
 				if (a < b && !links.some(([p, q]) => p === a && q === b)) links.push([a, b, cost(), cost()]);
 			}
@@ -354,6 +379,7 @@ describe('explain: the drawing', () => {
 			long += g.edges.filter((e) => e.labels[0]!.y < Math.min(...g.nodes.map((box) => box.y))).length;
 			expect(throughBox(g), JSON.stringify(links)).toEqual([]);
 			expect(underBox(g), JSON.stringify(links)).toEqual([]);
+			expect(touching(g), JSON.stringify(links)).toEqual([]);
 		}
 		expect(long).toBeGreaterThan(50);
 	});

@@ -1011,9 +1011,12 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
   row went behind the boxes above it). A box spreads the lines on one side along its height; past
   eight neighbors on a side (`FAN`) they leave as one line that branches at each neighbor's row,
   as 60 curves merged into a blot, unless a neighbor has more than five links there. A cost that
-  would still touch another slides along its curve; in a dense area with many links inside one
-  column a pair can still touch (4 of 1,500 random areas). Tests check this from every router of
-  the samples, on hubs, spines and leaves, and on random areas. Each cost sits on its line near the end it belongs to. The table
+  would still touch another slides along its curve. Where it finds no free place (2027-01-01,
+  issue 49), the area is laid out again (`Room`): the links between routers of that column become
+  brackets, each cost on its link's own line beside its box, and if that is not enough the
+  columns move apart. A full mesh of six or more routers needs the brackets, and random areas
+  rarely do, so test both. Tests check this from every router of the samples, on hubs, spines and
+  leaves, full meshes and random areas. Each cost sits on its line near the end it belongs to. The table
   is the way in for screen readers; the drawing is hidden from them. Screenshots were taken with
   headless Chrome (`--headless=new --screenshot`) against `astro dev --host 127.0.0.1`: Chrome
   refused `[::1]`, and it will not go narrower than about 500px, so phone widths were taken
