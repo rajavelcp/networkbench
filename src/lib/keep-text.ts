@@ -71,7 +71,7 @@ export function keepText({ fields, clear, undo, own, restored, lost = () => true
 			kept = null;
 			show('');
 		},
-		// The page put a text in by itself, such as one handed over by another tool.
+		// The page put a text in by itself, such as one handed over by another tool, or what `lost` says changed.
 		guard,
 	};
 }

@@ -1,5 +1,5 @@
 ---
-import { correctionId, corrections, day } from '../data/corrections';
+import { correctionId, corrections, day, fullDay } from '../data/corrections';
 import Base from '../layouts/Base.astro';
 import { LINKS } from '../consts';
 import { keepNames } from '../lib/platform-names';
@@ -328,10 +328,10 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 		<section id="corrections">
 			<h2>Corrections</h2>
 			<p class="note">Wrong answers the tools gave, since fixed. The date is the last fix: a result from that day or earlier may be affected. The pull requests have the details, and <a href={EARLIER} rel="noopener">an earlier version of this page</a> describes each one up to December 25 in full. If you find a wrong answer, <a href="/contact/">tell me</a>.</p>
-			<ul class="changes">
+			<ul class="changes dated">
 				{corrections.map((entry) => (
 					<li id={correctionId(entry)}>
-						<time datetime={entry.date}>{day(entry.date)}</time>
+						<time datetime={entry.date}>{fullDay(entry.date)}</time>
 						<p>
 							<a href={entry.href}>{entry.tool}</a>: <Fragment set:html={keepNames(entry.html)} />
 							{entry.pulls && (
@@ -389,6 +389,9 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 		gap: 0 1rem;
 		align-items: baseline;
 	}
+	.changes.dated li {
+		grid-template-columns: 9.5rem minmax(0, 1fr);
+	}
 	.changes li + li {
 		margin-top: 1.4rem;
 	}
@@ -414,7 +417,8 @@ const EARLIER = `${LINKS.source}/blob/0e4b3ee/src/pages/changes.astro`;
 	}
 	/* On a phone the date sits over its entry, so the sentence keeps the width. */
 	@media (max-width: 34rem) {
-		.changes li {
+		.changes li,
+		.changes.dated li {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

@@ -283,7 +283,8 @@ keep that file, and strike items through with the date when done.
   Since 2026-12-29 (from a critique of the whole site, Rajavel's choice) the entries are in
   `src/data/corrections.ts` and show on the tool's own page too: in full above "Report a wrong
   answer" and, for one with `urgent`, as a line right under the title. `urgent` is for an answer that
-  could cut off access, lose configuration, remove a needed line or show a secret, not for every one.
+  could cut off access, lose configuration, remove a needed line or show a secret, not for every one. An entry about several
+  tools lists them in `tools` and shows on each (2027-01-01: the one on other platforms' pastes had shown on none).
 - The footer holds only What changed, Contact, Privacy and Source code (What changed added 2026-12-21,
   Source code, the public repository, 2026-12-24, Rajavel's ask). Profile links (rajavel.me, LinkedIn, GitHub,
   Credly, Bluesky) are on the About page; the home page keeps rajavel.me, LinkedIn, GitHub and

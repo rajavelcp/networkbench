@@ -48,7 +48,7 @@ function sequenceRows(t: SequenceTrace, decided: boolean, badge: Node | null) {
 			const reason = curly(m.reason);
 			return m.result === null ? lineRow('unsure', '?', m.text, reason) : m.result ? lineRow('yes', '✓', m.text, reason) : lineRow('no', '✗', m.text, reason);
 		}),
-		...t.sets.map((s) => (s.problem ? lineRow('unsure', '?', s.text, s.problem) : lineRow('set', '→', s.text, s.change ?? ''))),
+		...t.sets.map((s) => (s.problem ? lineRow('unsure', '?', s.text, curly(s.problem)) : lineRow('set', '→', s.text, curly(s.change ?? '')))),
 	];
 }
 

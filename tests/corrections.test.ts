@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { correctionFor, correctionId, corrections } from '../src/data/corrections';
+import { correctionId, corrections, correctionsFor, fullDay } from '../src/data/corrections';
 import { findTool } from '../src/data/tools';
 
 describe('corrections', () => {
@@ -17,6 +17,22 @@ describe('corrections', () => {
 	// Shown under the tool's title, so it has to fit there and end without its own full stop.
 	it('keeps the line under a tool’s title short', () => {
 		for (const { urgent, tool } of corrections) if (urgent) expect(urgent, tool).toMatch(/^[a-z].{10,70}[^.]$/);
-		expect(correctionFor('/tools/config-remediation/')?.urgent).toBeTruthy();
+		expect(correctionsFor('/tools/config-remediation/')[0].urgent).toBeTruthy();
+	});
+
+	it('shows an entry about several tools on each of them, after the tool’s own', () => {
+		for (const entry of corrections) {
+			if (!findTool(entry.href)) expect(entry.tools?.length, entry.tool).toBeGreaterThan(0);
+			for (const href of entry.tools ?? []) {
+				expect(findTool(href), href).toBeDefined();
+				expect(correctionsFor(href).at(-1), href).toBe(entry);
+			}
+		}
+		expect(correctionsFor('/tools/config-remediation/').map((c) => c.tool)).toEqual(['Config remediation', 'All config tools']);
+		expect(correctionsFor('/tools/time/')).toEqual([]);
+	});
+
+	it('gives the year where no month stands over the date', () => {
+		expect(fullDay('2026-12-25')).toBe('December 25, 2026');
 	});
 });

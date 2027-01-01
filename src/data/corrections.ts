@@ -5,8 +5,8 @@
 // Never leave out that a result could cut off access, lose configuration or show a secret.
 // Each tool with an entry here says so on its own page as well: in "Sources and corrections" at the end
 // and, with `urgent`, right under its title, for a wrong answer that could cut off access, lose
-// configuration or show a secret (src/layouts/Tool.astro).
-export type Correction = { tool: string; href: string; date: string; html: string; pulls?: number[]; urgent?: string };
+// configuration or show a secret (src/layouts/Tool.astro). An entry about several tools names them in `tools`.
+export type Correction = { tool: string; href: string; date: string; html: string; pulls?: number[]; urgent?: string; tools?: string[] };
 export const corrections: Correction[] = [
 	{
 		tool: 'Domain health check',
@@ -86,6 +86,7 @@ export const corrections: Correction[] = [
 		date: '2026-12-25',
 		html: 'It called match lines needless when it could not read them, and reported faults in some valid policies. If you removed a line that it said “changes nothing”, put it back.',
 		pulls: [12],
+		urgent: 'a match line that still matters could be called needless',
 	},
 	{
 		tool: 'Config reference audit',
@@ -126,7 +127,8 @@ export const corrections: Correction[] = [
 		tool: 'All config tools',
 		href: '/tools/',
 		date: '2026-12-24',
-		html: 'They read a paste from another platform, such as Junos or ASA, as IOS-XE. Config remediation and the reference audit did the same with part of a Nexus configuration. Do not use commands made from such a paste.',
+		html: 'A paste from another platform, such as Junos or ASA, was read as IOS-XE. In config remediation and the reference audit, so was part of a Nexus configuration. Do not use commands made from such a paste.',
+		tools: ['/tools/acl-analyzer/', '/tools/qos/', '/tools/route-policy/', '/tools/config-references/', '/tools/config-remediation/'],
 	},
 	{
 		tool: 'Packet decoder',
@@ -148,9 +150,12 @@ export const corrections: Correction[] = [
 	},
 ];
 
-// A tool's own entry, and where it stands on /changes/.
-export const correctionFor = (href: string) => corrections.find((entry) => entry.href === href);
+// A tool's own entry, then those it shares with others, and where an entry stands on /changes/.
+export const correctionsFor = (href: string) => [...corrections.filter((entry) => entry.href === href), ...corrections.filter((entry) => entry.tools?.includes(href))];
 export const correctionId = (entry: Correction) => `corrected-${entry.href.split('/').filter(Boolean).at(-1)}`;
 
 export const day = (date: string) =>
 	new Date(date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+// For a date with no month and year over it.
+export const fullDay = (date: string) =>
+	new Date(date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });

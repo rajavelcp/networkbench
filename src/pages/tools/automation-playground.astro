@@ -396,6 +396,7 @@ import Tool from '../../layouts/Tool.astro';
 	for (const el of [perDevice, strict, trimBlocks, lstripBlocks]) el.addEventListener('change', changed);
 	// Saved work is deleted only when the box is unticked, never as a side effect of editing.
 	remember.addEventListener('change', () => {
+		kept.guard();
 		if (remember.checked) return save();
 		try {
 			localStorage.removeItem(STORAGE_KEY);

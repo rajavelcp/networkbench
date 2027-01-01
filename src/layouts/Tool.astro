@@ -3,7 +3,7 @@ import BlockedNotice from '../components/BlockedNotice.astro';
 import PlatformNames from '../components/PlatformNames.astro';
 import ToolWhere from '../components/ToolWhere.astro';
 import { SITE_NAME } from '../consts';
-import { correctionFor, correctionId, day } from '../data/corrections';
+import { correctionId, correctionsFor, fullDay } from '../data/corrections';
 import { NEXT } from '../data/next';
 import { SOURCES } from '../data/sources';
 import { findTool, groupOf, toolCsp } from '../data/tools';
@@ -33,7 +33,8 @@ const docs = SOURCES[here];
 if (!docs) throw new Error(`${here}: src/data/sources.ts needs an entry for every tool, empty when it follows no document.`);
 // The sentence under the title leads to the page's own section on its sources, or to the list below.
 const sourceRef = tool.sourceRef ?? (docs.length ? 'sources' : undefined);
-const correction = correctionFor(here);
+const corrections = correctionsFor(here);
+const urgent = corrections.find((entry) => entry.urgent);
 const group = groupOf(here);
 ---
 
@@ -50,7 +51,7 @@ const group = groupOf(here);
 		<ToolWhere lookup={tool.lookup} relay={'relay' in tool && tool.relay} own={tool.own} long>
 			{' '}{sourceRef ? <a href={`#${sourceRef}`} data-source><span class="in-full"><PlatformNames text={tool.source} /></span><span class="in-short">Sources</span></a> : <PlatformNames text={tool.source} />}
 		</ToolWhere>
-		{correction?.urgent && <p class="corrected">Corrected on {day(correction.date)}: {correction.urgent}. <a class="nobr" href="#corrected">What to check</a></p>}
+		{urgent && <p class="corrected">Corrected on {fullDay(urgent.date)}: {urgent.urgent}. <a class="nobr" href="#corrected">What to check</a></p>}
 		<slot />
 		{connect.length > 0 && <BlockedNotice connect={connect} />}
 
@@ -72,12 +73,12 @@ const group = groupOf(here);
 				)
 			}
 			{
-				correction && (
-					<p class="correction" id="corrected">
-						<b>Corrected on {day(correction.date)}.</b> <Fragment set:html={correction.html} />{' '}
+				corrections.map((correction, i) => (
+					<p class="correction" id={i ? undefined : 'corrected'}>
+						<b>Corrected on {fullDay(correction.date)}.</b> <Fragment set:html={correction.html} />{' '}
 						<a href={`/changes/#${correctionId(correction)}`}>Details</a>
 					</p>
-				)
+				))
 			}
 			<p>
 				<a href={`/contact/?${new URLSearchParams({ wrong: here })}`}>Report a wrong answer</a>. The link

@@ -4,7 +4,7 @@
 import { copyButton, make, stat, tableFrame } from '../../lib/dom';
 import { FINDING_BADGES, findingBadge } from '../../lib/findings';
 import type { PolicyAnalysis, PolicyNote, SequenceFinding } from '../../lib/policy/analyze';
-import { NOTE_WORDS, NO_FINDINGS, findingsText, listName, listSentence, sequenceSentence, unusedSentence } from '../../lib/policy/words';
+import { NOTE_WORDS, NO_FINDINGS, countsOf, findingsText, listName, listSentence, sequenceSentence, unusedSentence } from '../../lib/policy/words';
 import { curly } from '../../lib/quotes';
 
 // A sequence's badge, naming the family when the finding holds for one only.
@@ -44,10 +44,8 @@ const listRow = (l: PolicyAnalysis['listLines'][number]) =>
 export function findingsOf(a: PolicyAnalysis, maps: string[]): Node[] {
 	if (!maps.length && !a.listLines.length && !a.unused.length) return [];
 	// Each count in its badge's word, and of a kind of finding only when there is one.
-	const count = (status: Exclude<SequenceFinding['status'], 'ok'>) => {
-		const n = [...a.sequences, ...a.listLines].filter((f) => f.status === status).length;
-		return n > 0 && stat(FINDING_BADGES[status][0], String(n));
-	};
+	const counts = countsOf(a);
+	const count = (...statuses: (keyof typeof counts)[]) => statuses.map((status) => counts[status] > 0 && stat(FINDING_BADGES[status][0], String(counts[status])));
 	const notes = (level: PolicyNote['level']) => a.notes.filter((n) => n.level === level).length;
 	return [
 		make('div', 'head-row', make('h2', '', 'Findings'), copyButton(() => findingsText(a), 'Copy findings')),
@@ -56,12 +54,10 @@ export function findingsOf(a: PolicyAnalysis, maps: string[]): Node[] {
 			'stats',
 			stat('Route-maps', String(maps.length)),
 			stat('Sequences', String(a.sequences.length)),
-			count('never'),
-			count('shadowed'),
-			count('redundant'),
+			...count('never', 'shadowed', 'redundant', 'unneeded', 'rejected'),
 			notes('bad') > 0 && stat('Missing lists', String(notes('bad'))),
 			notes('warning') > 0 && stat('Warnings', String(notes('warning'))),
-			count('not analyzed'),
+			...count('not analyzed'),
 		),
 		...maps.map((map) => mapFindings(a, map)),
 		...(a.listLines.length ? [make('h3', '', 'Lists'), tableFrame('finding-table', ['Line', 'Finding'], a.listLines.map(listRow))] : []),

@@ -50,6 +50,13 @@ export function unusedSentence(unused: UnusedList[]) {
 	return `Not used by anything in the paste: ${names.join(', ')}. ${unused.length === 1 ? 'It' : 'They'} may be used elsewhere in the full configuration.`;
 }
 
+// How many sequences and list lines have each kind of finding, so that no row goes uncounted.
+export function countsOf(a: PolicyAnalysis) {
+	const counts = { never: 0, shadowed: 0, redundant: 0, unneeded: 0, rejected: 0, 'not analyzed': 0 };
+	for (const { status } of [...a.sequences, ...a.listLines]) if (status !== 'ok') counts[status]++;
+	return counts;
+}
+
 // Every finding as plain text, a line each, for a change ticket or a review.
 export function findingsText(a: PolicyAnalysis): string {
 	const out: string[] = [];
