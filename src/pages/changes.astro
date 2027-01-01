@@ -18,7 +18,11 @@ const months: { name: string; entries: Entry[] }[] = [
 		entries: [
 			{
 				date: '2027-01-01',
-				html: 'The <a href="/tools/config-sanitizer/">config sanitizer</a> reads show output too: routes, BGP and OSPF neighbors, the detail of a BGP prefix, an OSPF database and the interface tables. The headings and states stay, so the other tools can still read the result. I have not checked it on a device.',
+				html: '<a href="/tools/diff/">Config and text compare</a> reads more show output: port channels with each member, vPC, HSRP and VRRP groups, and CDP and LLDP neighbors. It says which member went down or which neighbor is gone. I have not checked it on a device.',
+			},
+			{
+				date: '2027-01-01',
+				html: 'The <a href="/tools/config-sanitizer/">config sanitizer</a> reads show output too: routes, BGP and OSPF neighbors, the detail of a BGP prefix, an OSPF database, the interface tables and the new tables of the compare tool. The headings and states stay, so the other tools can still read the result. I have not checked it on a device.',
 			},
 		],
 	},

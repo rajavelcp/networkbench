@@ -172,6 +172,13 @@ export const SOURCES: Record<string, SourceDoc[]> = {
 		{ name: 'Configure VXLAN eBGP Peering with External Node on Nexus 9000', href: `${CISCO}/support/docs/switches/nexus-9000-series-switches/221712-configure-vxlan-ebgp-peering-with-extern.html`, use: 'NX-OS show ip route and show ip bgp summary' },
 		{ name: 'Nexus 9000 10.4(x): Configuring the Underlay', href: `${NX_VXLAN}/m_configuring_the_underlay.html`, use: 'NX-OS show ip ospf neighbors' },
 		{ name: 'Nexus 7000: Interfaces Command Reference, Show Commands', href: `${CISCO}/td/docs/switches/datacenter/nexus7000/sw/interfaces/command/cisco_nexus7000_interfaces_command_ref/show_commands.html`, use: 'show interface brief' },
+		{ name: 'Troubleshoot EtherChannels on Catalyst 9000 Switches', href: `${CISCO}/support/docs/switches/catalyst-9300-series-switches/220367-troubleshoot-etherchannels-on-catalyst-9.html`, use: 'show etherchannel summary' },
+		{ name: 'Nexus 7000 NX-API CLI Reference: Port-Channel Commands', href: 'https://developer.cisco.com/docs/nx-api-cli-reference-for-the-cisco-nexus-7000-series-platform/port-channel-commands', use: 'show port-channel summary' },
+		{ name: 'Understand and Configure Nexus 9000 vPC with Best Practices', href: `${CISCO}/support/docs/switches/nexus-9000-series-switches/218333-understand-and-configure-nexus-9000-vpc.html`, use: 'show vpc brief' },
+		{ name: 'IOS First Hop Redundancy Protocols Command Reference', href: 'https://www.cisco.com/en/US/docs/ios-xml/ios/ipapp_fhrp/command/fhp-s1.html', use: 'show standby brief and show vrrp brief' },
+		{ name: 'Nexus 9000 NX-API CLI Reference: HSRP Commands', href: 'https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/hsrp-commands', use: 'show hsrp brief' },
+		{ name: 'Nexus 9000 NX-API CLI Reference: VRRPv3 Commands', href: 'https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/vrrpv3-commands', use: 'show vrrpv3 brief' },
+		{ name: 'Nexus 9000 NX-API CLI Reference: CDP Commands', href: 'https://developer.cisco.com/docs/nx-api-cli-reference-for-the-cisco-nexus-9000-series-platform/cdp-commands', use: 'show cdp neighbors' },
 	],
 	'/tools/mtu/': [
 		rfc(2784, 'GRE'),

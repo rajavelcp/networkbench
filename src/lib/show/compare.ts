@@ -46,6 +46,12 @@ const TITLE: Record<Kind, string> = {
 	ip: 'IP interfaces',
 	ip6: 'IPv6 interfaces',
 	description: 'Interface descriptions',
+	channel: 'Port channels',
+	vpc: 'vPC',
+	hsrp: 'HSRP groups',
+	vrrp: 'VRRP groups',
+	cdp: 'CDP neighbors',
+	lldp: 'LLDP neighbors',
 };
 const KINDS = Object.keys(TITLE) as Kind[];
 const ORDER: ChangeType[] = ['lost', 'down', 'changed', 'up', 'added'];

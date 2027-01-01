@@ -267,7 +267,9 @@ describe('every word counts', () => {
 		[/^Eth\S+\s+\d+\s+eth\s|^Po\S+\s+\d+\s+eth\s/, [2]],
 		[/^\S+, ubest\/mbest:/, [2, 3]],
 	];
-	const HEADING = /^(?:\S+#|Codes:|[A-Za-z]\w* - |'|-{5}|BGP |\d+ network|Total |Neighbor ID|Neighbor {2}|Interface\b|IP Interface|IPv6 Routing|Port\b|Port-channel|Ethernet |.* subnetted,)/;
+	// The time a CDP or LLDP neighbor or a VRRP master has left.
+	const TIME_LEFT = /(?:(?:Gig |Ten |Gi|Eth|mgmt)[\d/]+|^V\w+ +\d+ +\d+| IPv[46] +\d+)\s+(\d+)\s/di;
+	const HEADING = /^(?:\(\*\)|\*:|P indicates|vPC (?:Peer-link )?status$|Flags:|Number of |Group |Channel$|Capability |\([RW]\) |Legend:|\|$|\S+#|Codes:|[A-Za-z]\w* - |'|-{5}|BGP |\d+ network|Total |Neighbor ID|Neighbor {2}|Interface\b|IP Interface|IPv6 Routing|Port\b|Port-channel|Ethernet |.* subnetted,)/;
 
 	for (const [name, text] of Object.entries(SAMPLES)) {
 		it(name, () => {
@@ -278,10 +280,11 @@ describe('every word counts', () => {
 				const plain = line.trim();
 				if (!plain || HEADING.test(plain)) return;
 				if (!reported(text, all.toSpliced(i, 1).join('\n'))) missed.push(`row: ${plain}`);
+				const left = TIME_LEFT.exec(line)?.indices![1]![0];
 				const free = FREE.find(([form]) => form.test(plain))?.[1] ?? [];
 				[...line.matchAll(/\S+/g)].forEach((word, at) => {
 					const other = word[0].replace(/[0-9A-Za-z](?=[^0-9A-Za-z]*$)/, (c) => (/\d/.test(c) ? String((Number(c) + 1) % 10) : c === 'x' ? 'y' : 'x'));
-					if (other === word[0] || free.includes(at)) return;
+					if (other === word[0] || free.includes(at) || word.index === left) return;
 					if (!reported(text, all.with(i, line.slice(0, word.index) + other + line.slice(word.index + word[0].length)).join('\n'))) missed.push(`${word[0]}: ${plain}`);
 				});
 			});

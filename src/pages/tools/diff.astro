@@ -5,12 +5,12 @@ import Tool from '../../layouts/Tool.astro';
 
 <Tool
 	title="Config and text compare"
-	description="Compare two configurations or texts line by line, or show output before and after a change: routes, neighbors and interfaces. Runs in your browser."
+	description="Compare two configurations or texts line by line, or show output before and after a change: routes, neighbors, interfaces and vPC. Runs in your browser."
 >
 	<p class="lead">
 		Paste a configuration or any text from before and after a change to see what was added and
-		removed. From Cisco <code>show</code> output, it lists the routes, neighbors and interfaces
-		that changed.
+		removed. From Cisco <code>show</code> output, it lists the routes, neighbors, interfaces
+		and gateways that changed.
 	</p>
 
 	<div class="form">
@@ -86,6 +86,14 @@ import Tool from '../../layouts/Tool.astro';
 				<li><code>show interfaces status</code> and <code>show ip interface brief</code></li>
 				<li><code>show interfaces description</code> and <code>show ipv6 interface brief</code> on IOS-XE</li>
 				<li><code>show interface brief</code> on NX-OS</li>
+				<li>
+					<code>show etherchannel summary</code> and <code>show port-channel summary</code>, with a row
+					for each member
+				</li>
+				<li><code>show vpc</code> and <code>show vpc brief</code></li>
+				<li><code>show standby brief</code> and <code>show hsrp brief</code></li>
+				<li><code>show vrrp brief</code> and <code>show vrrpv3 brief</code></li>
+				<li><code>show cdp neighbors</code> and <code>show lldp neighbors</code>, without <code>detail</code></li>
 			</ul>
 			<p>
 				One paste can hold several of them. Paste the prompt and the command as well: if a
@@ -95,7 +103,7 @@ import Tool from '../../layouts/Tool.astro';
 			</p>
 			<h2>What does not count as a change</h2>
 			<p>
-				Route ages, uptimes, dead timers, message counters, table versions, the order of the
+				Route ages, uptimes, dead timers, hold times, message counters, table versions, the order of the
 				lines, and how an interface got its address. When a neighbor is up on both sides but for a
 				shorter time after, a note says that it went down in between.
 			</p>

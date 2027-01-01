@@ -14,7 +14,8 @@ describe('the documents each tool links to', () => {
 			expect(new Set(docs.map((doc) => doc.href)).size, href).toBe(docs.length);
 			for (const doc of docs) {
 				expect(doc.href, doc.name).toMatch(/^https:\/\//);
-				if (doc.href.includes('cisco.com')) expect(doc.href, doc.name).toMatch(/\.html$/);
+				// The command references of developer.cisco.com have addresses without a file name.
+				if (doc.href.includes('cisco.com')) expect(doc.href, doc.name).toMatch(/\.html$|^https:\/\/developer\.cisco\.com\/docs\/[\w./-]+[a-z]$/);
 			}
 		}
 	});
