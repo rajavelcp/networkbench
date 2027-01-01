@@ -26,6 +26,18 @@ const tagged = ethernet(B, A, 0x8100, dot1q(110, 0x0800, ipv4({ src: '192.0.2.10
 // A VXLAN packet whose inner frame carries the web SYN: outer 203.0.113.1 → 203.0.113.2.
 const tunnel = ethernet(B, A, 0x0800, ipv4({ src: '203.0.113.1', dst: '203.0.113.2', proto: 17 }, udp(52011, 4789, vxlan(10100, web))));
 
+const mirror = (gre: number[]) => ethernet(B, A, 0x0800, ipv4({ src: '203.0.113.1', dst: '203.0.113.2', proto: 47 }, [...gre, ...web]));
+
+describe('ERSPAN', () => {
+	it('matches type I, which has no header, and type II', () => {
+		for (const gre of [[0, 0, 0x88, 0xbe], [0x10, 0, 0x88, 0xbe, 0, 0, 0, 1, 0x10, 20, 0, 10, 0, 0, 0, 3]]) {
+			expect(match('erspan', mirror(gre))).toBe(true);
+			expect(match('tcp.dstport == 443', mirror(gre))).toBe(true);
+		}
+		expect(match('erspan', mirror([0, 0, 0x65, 0x58]))).toBe(false);
+	});
+});
+
 describe('reading a filter', () => {
 	it('takes the word and symbol forms alike', () => {
 		expect(parse('ip.src == 192.0.2.1 and tcp.port eq 443')).toEqual(parse('ip.src==192.0.2.1 && tcp.port == 443'));

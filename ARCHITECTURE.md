@@ -1124,8 +1124,9 @@ knows. The page says so, and never calls the output safe.
    - a loop condition, `{% for x in items if x.up %}`, which Nunjucks would read as an inline
      `if`: the parser takes it as the condition, and the items are filtered before the loop, so
      `loop.index`, `loop.length` and `{% else %}` count only those kept, as in Jinja2;
-   - Jinja2's `selectattr`, `rejectattr`, `map` and `sum(attribute=...)` replace Nunjucks' weaker
-     versions (`jinja.ts`);
+   - Jinja2's `select`, `reject`, `selectattr`, `rejectattr`, `map`, `sum`, `min` and `max` replace
+     Nunjucks' weaker versions (`jinja.ts`), with Ansible's `match`, `search` and `regex` tests; a
+     test takes several arguments and keywords, which Nunjucks compiles wrongly;
    - Ansible filters `regex_replace`, `regex_search`, `regex_findall`, `bool`, `flatten`,
      `mandatory`, `to_json`, `to_yaml` and their `nice` forms, and `from_json` (`filters.ts`),
      written from Ansible's own `core.py`: each regex filter's own argument order, Python's
@@ -1818,8 +1819,8 @@ waiting for a test on a Nexus.
    dump under 14 bytes gets a quiet hint rather than an error.
 3. **Decoding** (`decodePacket`), layer by layer from the outside in: Ethernet, 802.1Q VLAN,
    Cisco TrustSec, MPLS, LLC with STP, CDP, LLDP, LACP and the other slow protocols, ARP, IPv4 and
-   IPv6, TCP (with the TLS server name from a ClientHello), UDP, ICMP and ICMPv6, GRE, ERSPAN,
-   VXLAN (and the packet inside it), ESP, DNS and DHCP. Each layer is a list of named fields with
+   IPv6, TCP (with the TLS server name from a ClientHello), UDP, ICMP and ICMPv6, GRE, ERSPAN
+   (type I, which has no header, II and III), VXLAN (and the packet inside it), ESP, DNS and DHCP. Each layer is a list of named fields with
    their byte ranges; checksums are verified.
 4. **Output.** One line per packet ("TCP 51514 → 443 [SYN]"), and when opened, its layers and
    fields beside the bytes, each row tinted by the layer it belongs to; pointing at a layer shows

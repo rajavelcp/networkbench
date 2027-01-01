@@ -285,6 +285,7 @@ function scanLine(node: ConfigLine, out: Scan) {
 		if (lower[0] === 'key' && lower[1] === 'chain') return def('key-chain', words[2]);
 		if (lower[0] === 'track' && /^\d+$/.test(words[1] ?? '')) {
 			if (lower[2] === 'ip' && lower[3] === 'sla') ref('ip-sla', words[4]);
+			if (lower[2] === 'interface') refInterface(interfaceAt(words, 3));
 			return def('track', words[1]);
 		}
 		if (lower[0] === 'ip' && lower[1] === 'sla' && /^\d+$/.test(words[2] ?? '') && words.length === 3) return def('ip-sla', words[2]);
@@ -303,7 +304,10 @@ function scanLine(node: ConfigLine, out: Scan) {
 			for (const v of vlanList(words[1]) ?? []) def('vlan', v);
 			return;
 		}
-		if (lower[0] === 'router' && lower[1] === 'ospf' && words[2]) return def('ospf', words[2]);
+		if (lower[0] === 'router' && lower[1] === 'ospf' && words[2]) {
+			ref('vrf', after('vrf'));
+			return def('ospf', words[2]);
+		}
 		if (lower[0] === 'time-range' && words.length === 2) return def('time-range', words[1]);
 		if (lower[0] === 'template' && words.length === 2) return def('template', words[1]);
 		if (lower[0] === 'sampler' && words.length === 2) return def('sampler', words[1]);
@@ -327,11 +331,15 @@ function scanLine(node: ConfigLine, out: Scan) {
 		const [, a, b] = lower;
 		if (a === 'ikev2' && ['proposal', 'keyring', 'profile'].includes(b) && words.length === 4) return def(`ikev2-${b}` as Kind, words[3]);
 		if (a === 'isakmp' && b === 'profile') return def('isakmp-profile', words[3]);
-		if (a === 'keyring') return def('crypto-keyring', words[2]);
+		if (a === 'keyring') {
+			ref('vrf', after('vrf', 3));
+			return def('crypto-keyring', words[2]);
+		}
 		if (a === 'ipsec' && b === 'transform-set') return def('transform-set', words[3]);
 		if (a === 'ipsec' && b === 'profile') return def('ipsec-profile', words[3]);
 		if (a === 'dynamic-map') return def('dynamic-map', words[2]);
 		// "crypto map NAME 10 ipsec-isakmp"; "crypto map NAME local-address Lo0" only sets an option.
+		if (a === 'map' && lower[3] === 'local-address') return refInterface(interfaceAt(words, 4));
 		if (a === 'map' && /^\d+$/.test(words[3] ?? '')) {
 			ref('dynamic-map', after('dynamic'));
 			return def('crypto-map', words[2]);

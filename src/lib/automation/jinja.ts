@@ -3,7 +3,8 @@
 // a vlan), sum(attribute=...) gives NaN and map does not exist. Ansible network templates lean
 // on all of these, so they follow Jinja2 here.
 import type nunjucks from 'nunjucks';
-import { pyCompareOp, pyStr, pyTruth } from './python';
+import { regexTest } from './filters';
+import { pyAdd, pyCompareOp, pyStr, pyTruth } from './python';
 
 type Kwargs = Record<string, unknown> & { __keywords: true };
 
@@ -44,7 +45,7 @@ export function installJinja(nunjucksEnv: nunjucks.Environment) {
 	const test = (name: unknown) => env.getTest(String(name)) as (value: unknown, ...args: unknown[]) => boolean;
 
 	function pick(value: unknown, args: unknown[], keep: boolean, filter: string) {
-		const [[attr, testName, ...testArgs]] = split(args);
+		const [attr, testName, ...testArgs] = args;
 		if (attr === undefined) throw new Error(`${filter} needs the name of an attribute.`);
 		return asList(value, filter).filter((item) => {
 			const v = attribute(item, attr);
@@ -60,6 +61,13 @@ export function installJinja(nunjucksEnv: nunjucks.Environment) {
 	// "truthy" and "falsy" tests for them, so those follow Python too.
 	env.addTest('truthy', (value: unknown) => pyTruth(value));
 	env.addTest('falsy', (value: unknown) => !pyTruth(value));
+
+	// Nunjucks' own pass the test one argument at most, and no keywords.
+	for (const [name, keep] of [
+		['select', true],
+		['reject', false],
+	] as const)
+		env.addFilter(name, (value: unknown, testName: unknown = 'truthy', ...testArgs: unknown[]) => (typeof value === 'string' ? [...value] : asList(value, name)).filter((item) => test(testName)(item, ...testArgs) === keep));
 
 	// default(value, fallback, boolean=false): with boolean, an empty list or string falls back too.
 	const fallback = (value: unknown, ...args: unknown[]) => {
@@ -82,45 +90,51 @@ export function installJinja(nunjucksEnv: nunjucks.Environment) {
 
 	// {{ ports | map(attribute='name') }}, or map('upper') to run a filter on each item.
 	env.addFilter('map', (value: unknown, ...args: unknown[]) => {
-		const [[name, ...rest], keywords] = split(args);
+		const [, keywords] = split(args);
+		const [name, ...rest] = args;
 		const items = asList(value, 'map');
 		if ('attribute' in keywords) {
-			return items.map((item) => attribute(item, keywords.attribute) ?? keywords.default);
+			return items.map((item) => {
+				const found = attribute(item, keywords.attribute);
+				return found === undefined ? keywords.default : found;
+			});
 		}
 		if (name === undefined) throw new Error("map needs a filter name or attribute='...'.");
 		const fn = env.getFilter(String(name)) as (...a: unknown[]) => unknown;
 		return items.map((item) => fn(item, ...rest));
 	});
 
+	// sum(attribute, start): numbers, or lists put together with start=[].
 	env.addFilter('sum', (value: unknown, ...args: unknown[]) => {
-		const [, keywords] = split(args);
-		const items = asList(value, 'sum').map((item) => ('attribute' in keywords ? attribute(item, keywords.attribute) : item));
-		return items.reduce<number>((total, n) => total + Number(n), Number(keywords.start ?? 0));
+		const [[attr, first = 0], keywords] = split(args);
+		const path = keywords.attribute ?? attr ?? undefined;
+		return asList(value, 'sum')
+			.map((item) => (path === undefined ? item : attribute(item, path)))
+			.reduce(pyAdd, keywords.start ?? first);
 	});
 
+	// min and max (case_sensitive, attribute): text in any case unless asked, as sort does.
 	for (const [name, better] of [
-		['min', -1],
-		['max', 1],
+		['min', '<'],
+		['max', '>'],
 	] as const) {
 		env.addFilter(name, (value: unknown, ...args: unknown[]) => {
-			const [, keywords] = split(args);
+			const [[positional = false, attr], keywords] = split(args);
 			const items = asList(value, name);
 			if (items.length === 0) return undefined;
-			const key = (item: unknown) => ('attribute' in keywords ? attribute(item, keywords.attribute) : item) as number | string;
-			return items.reduce((best, item) => ((key(item) > key(best) ? 1 : key(item) < key(best) ? -1 : 0) === better ? item : best));
+			const path = keywords.attribute ?? attr ?? undefined;
+			const sensitive = pyTruth(keywords.case_sensitive ?? positional);
+			const key = (item: unknown) => {
+				const found = path === undefined ? item : attribute(item, path);
+				return !sensitive && (typeof found === 'string' || found instanceof String) ? found.toLowerCase() : found;
+			};
+			return items.reduce((best, item) => (pyCompareOp(better, key(item), key(best)) ? item : best));
 		});
 	}
 
-	// Ansible's regex tests. match anchors at the start, as Python's re.match does.
-	env.addTest('match', (value: unknown, pattern: string, ignorecase = false) =>
-		new RegExp(`^(?:${pattern})`, ignorecase ? 'i' : '').test(String(value ?? '')),
-	);
-	env.addTest('search', (value: unknown, pattern: string, ignorecase = false) =>
-		new RegExp(pattern, ignorecase ? 'i' : '').test(String(value ?? '')),
-	);
-	env.addTest('regex', (value: unknown, pattern: string, ignorecase = false, multiline = false, match_type = 'search') =>
-		new RegExp(match_type === 'match' ? `^(?:${pattern})` : pattern, `${ignorecase ? 'i' : ''}${multiline ? 'm' : ''}`).test(String(value ?? '')),
-	);
+	// Ansible's regex tests.
+	env.addTest('match', (value: unknown, pattern: string, ...args: unknown[]) => regexTest('match', value, pattern, ...args));
+	for (const name of ['search', 'regex']) env.addTest(name, (value: unknown, pattern: string, ...args: unknown[]) => regexTest('search', value, pattern, ...args));
 	// Jinja2's comparison tests, with Python's == and order (Nunjucks uses JavaScript's ===, <, >).
 	// sameas stays Nunjucks' ===, which is Python's "is" for lists and dicts.
 	for (const [op, names] of [

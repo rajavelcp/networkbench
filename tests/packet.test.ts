@@ -393,6 +393,31 @@ describe('decoding packets', () => {
 });
 
 describe('fixes', () => {
+	const inner = '005056a81b2c 001b54c23a41 0806 0001 0800 06 04 0001 005056a81b2c 0a0a6e19 000000000000 0a0a6e01'.replace(/\s/g, '');
+	const inGre = (gre: string) => {
+		const body = `${gre}${inner}`.replace(/\s/g, '');
+		return decodePacket(bytesOf(`4500${(20 + body.length / 2).toString(16).padStart(4, '0')}00000000ff2f0000c6336401c6336402${body}`), 'ip');
+	};
+
+	it('reads ERSPAN without a sequence number as type I, which has no header', () => {
+		const p = inGre('0000 88be');
+		expect(p.layers.map((l) => l.name)).toEqual(['IPv4', 'GRE', 'Ethernet', 'ARP']);
+		expect(p.path).toEqual(['IPv4', 'GRE', 'ERSPAN', 'Ethernet', 'ARP']);
+		expect(inGre('1000 88be 00000001 1014000a00000003').layers.map((l) => l.name)).toEqual(['IPv4', 'GRE', 'ERSPAN type II', 'Ethernet', 'ARP']);
+	});
+
+	it('does not check a checksum while a routing header has segments left', () => {
+		// To 2001:db8::2 by way of 2001:db8::3; the UDP checksum is over 2001:db8::2.
+		const at = (left: string, dst: string) =>
+			decodePacket(bytesOf(`6000000000222b40 20010db8000000000000000000000001 ${dst} 1102 04 ${left} 00000000 20010db8000000000000000000000002 1f90 1f91 000a ${check} 6869`), 'ip');
+		const sum = bytesOf('20010db8000000000000000000000001 20010db8000000000000000000000002 000a 0011 1f90 1f91 000a 6869').reduce((total, byte, i) => total + (i % 2 ? byte : byte << 8), 0);
+		const check = (~((sum & 0xffff) + (sum >> 16)) & 0xffff).toString(16).padStart(4, '0');
+		const waypoint = at('01', '20010db8000000000000000000000003');
+		expect(field(waypoint, 'UDP', 'Checksum')?.flag).toBeUndefined();
+		expect(waypoint.issues).toEqual([]);
+		expect(field(at('00', '20010db8000000000000000000000002'), 'UDP', 'Checksum')?.note).toBe('Correct');
+	});
+
 	const bytesOf = (text: string) => Uint8Array.from((text.replace(/\s/g, '').match(/../g) ?? []).map((pair) => parseInt(pair, 16)));
 	// Fills in a correct IPv4 header checksum.
 	const withChecksum = (header: string) => {

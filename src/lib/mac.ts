@@ -6,9 +6,9 @@ import { formatAddress } from './ip';
 export type MacStyle = 'colon' | 'hyphen' | 'dot' | 'bare';
 
 // The usual ways a MAC is written: aa:bb:cc:dd:ee:ff, aa-bb-cc-dd-ee-ff, aabb.ccdd.eeff and
-// aabbccddeeff. Used to pick addresses out of pasted command output.
+// aabbccddeeff. A full stop after one may end a sentence. Used to pick addresses out of pasted command output.
 const MAC_PATTERN =
-	/(?<![0-9a-f:.-])(?:[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12})(?![0-9a-f:.-])/gi;
+	/(?<![0-9a-f:.-])(?:[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{12})(?![0-9a-f:-]|\.[0-9a-f])/gi;
 
 export function findMacs(text: string): string[] {
 	return [...text.matchAll(MAC_PATTERN)].map((m) => m[0].replace(/[:.-]/g, '').toUpperCase());

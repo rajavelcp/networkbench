@@ -150,6 +150,19 @@ router bgp 65000
 		).toEqual(['2 missing acl4 NOPE', '3 missing policy-map NO-POLICY', '4 unused route-map RM', '5 missing prefix4 NO-LIST', '7 missing route-map MISSING-RM', '8 missing interface Loopback9']);
 	});
 
+	it('reads the names after the process, the number or the map on a line that also defines one', () => {
+		expect(
+			findings(`router ospf 10 vrf NO-VRF
+ network 192.0.2.0 0.0.0.255 area 0
+track 1 interface Loopback77 line-protocol
+event manager applet A
+ event track 1 state down
+crypto keyring KR vrf NO-FVRF
+crypto map CM local-address Loopback78`),
+		).toEqual(expect.arrayContaining(['1 missing vrf NO-VRF', '3 missing interface Loopback77', '6 missing vrf NO-FVRF', '7 missing interface Loopback78']));
+		expect(findings('vrf definition RED\nrouter ospf 10 vrf RED\n network 192.0.2.0 0.0.0.255 area 0')).toEqual([]);
+	});
+
 	it('tells a name that differs only in case', () => {
 		const a = audit('ip access-list extended MGMT-ACL\n permit ip any any\ninterface Gi1\n ip access-group Mgmt-ACL in');
 		expect(a.findings.map((f) => [f.type, f.name])).toEqual([['case', 'Mgmt-ACL']]);

@@ -9,6 +9,10 @@ describe('MAC addresses', () => {
 		expect(findMacs(text)).toEqual(['AABBCCDDEEFF', '001A2B3C4D5E', '001A2B3C4D5F', '001A2B3C4D60']);
 	});
 
+	it('finds an address at the end of a sentence', () => {
+		expect(findMacs('The port saw 00:1a:2b:3c:4d:5e. Then aabb.ccdd.eeff. Not aabb.ccdd.eeff.0011')).toEqual(['001A2B3C4D5E', 'AABBCCDDEEFF']);
+	});
+
 	it('ignores things that only look like one', () => {
 		expect(findMacs('00:1a:2b:3c:4d and 00:1a:2b:3c:4d:5e:6f and 2001:db8::1')).toEqual([]);
 	});

@@ -62,7 +62,7 @@ import Tool from '../../layouts/Tool.astro';
 <script>
 	import { isPublicAddress, reverseName } from '../../lib/ip';
 	import { $, busyButton, filterChips, link, make, onSubmit, params, rawResponse, retryButton, setParams, showOnly, table, toolHref } from '../../lib/dom';
-	import { type Answer, type Reply, type Resolver, TYPES, describeDnsFailure, dnsQuery, explainDmarc, explainSpfRecord, getSpf, nameFault, txt } from '../../lib/dns';
+	import { type Answer, type Reply, type Resolver, TYPES, describeDnsFailure, dnsQuery, explainDmarc, explainSpfRecord, nameFault, spfIn, txt, unanswered } from '../../lib/dns';
 	import { listed } from '../../lib/format';
 	import { lookupStatus } from '../../lib/outcome';
 
@@ -155,15 +155,23 @@ import Tool from '../../layouts/Tool.astro';
 			make('span', reply.AD ? 'badge ok' : 'badge', reply.AD ? 'DNSSEC validated' : 'Not DNSSEC validated'),
 		);
 
+	// For a query without an answer, as the record may well be there.
+	const noAnswer = (records: string, replies: Reply[]) =>
+		make('p', 'note warn', `The ${records} could not be looked up: the resolver answered ${listed([...new Set(replies.map(({ Status }) => STATUS[Status] ?? `status ${Status}`))])}. This does not mean that there are none.`);
+
 	// A part of the email check, which the filter chips can show on its own.
 	const emailSection = (name: string, ...content: (Node | null)[]) => {
 		const section = make('section', '', make('h2', '', name), ...content);
 		section.dataset.filter = name;
 		return section;
 	};
+	// Answers can include the CNAME chain; keep only the asked-for type.
+	const ofType = (reply: Reply, type: string) => (reply.Answer ?? []).filter((a) => a.type === TYPES[type]);
 	const recordText = (record: string) => [make('pre', 'output', make('code', '', record)), make('div', 'gap')];
 
-	function mxSection(answers: Answer[]) {
+	function mxSection(reply: Reply) {
+		if (unanswered(reply)) return emailSection('MX', about('MX'), noAnswer('MX records', [reply]));
+		const answers = ofType(reply, 'MX');
 		return emailSection(
 			'MX',
 			about('MX'),
@@ -173,7 +181,9 @@ import Tool from '../../layouts/Tool.astro';
 		);
 	}
 
-	async function spfSection(domain: string, records: string[]) {
+	async function spfSection(domain: string, reply: Reply) {
+		if (unanswered(reply)) return emailSection('SPF', noAnswer('TXT records with the SPF policy', [reply]));
+		const records = spfIn(reply);
 		if (!records.length) return emailSection('SPF', make('p', 'note bad', 'No SPF record. Anyone can send mail claiming to be from this domain.'));
 		const [record] = records;
 		const { terms, total, uncounted, ends } = await explainSpfRecord(record, domain, query);
@@ -201,7 +211,9 @@ import Tool from '../../layouts/Tool.astro';
 		);
 	}
 
-	function dmarcSection(domain: string, record: string | undefined) {
+	function dmarcSection(domain: string, reply: Reply) {
+		if (unanswered(reply)) return emailSection('DMARC', noAnswer(`TXT records of _dmarc.${domain}`, [reply]));
+		const record = ofType(reply, 'TXT').map((a) => txt(a.data)).find((t) => /^v=DMARC1/i.test(t));
 		if (!record) return emailSection('DMARC', make('p', 'note bad', `No DMARC record at _dmarc.${domain}.`));
 		const { tags, warnings } = explainDmarc(record);
 		return emailSection(
@@ -213,12 +225,11 @@ import Tool from '../../layouts/Tool.astro';
 	}
 
 	async function email(domain: string) {
-		const [mx, spf, dmarcReply] = await Promise.all([query(domain, 'MX'), getSpf(domain, query), query(`_dmarc.${domain}`, 'TXT')]);
-		const ofType = (reply: Reply, type: string) => (reply.Answer ?? []).filter((a) => a.type === TYPES[type]);
+		const [mx, spf, dmarc] = await Promise.all([query(domain, 'MX'), query(domain, 'TXT'), query(`_dmarc.${domain}`, 'TXT')]);
 		return [
-			mxSection(ofType(mx, 'MX')),
+			mxSection(mx),
 			await spfSection(domain, spf),
-			dmarcSection(domain, ofType(dmarcReply, 'TXT').map((a) => txt(a.data)).find((t) => /^v=DMARC1/i.test(t))),
+			dmarcSection(domain, dmarc),
 			make('p', 'note', 'DKIM keys live at selector._domainkey.' + domain + '. Look up TXT for a selector you know, e.g. from a message header.'),
 		];
 	}
@@ -255,12 +266,12 @@ import Tool from '../../layouts/Tool.astro';
 				const replies = await Promise.all(types.map((t) => query(name, t)));
 				out.push(statusLine(replies[0]));
 				const empty: string[] = [];
+				const silent: string[] = [];
 				const sections: HTMLElement[] = [];
 				const found: [string, string, number][] = [];
 				replies.forEach((reply, i) => {
-					// Answers to an A query can include the CNAME chain; keep only the asked-for type.
-					const answers = (reply.Answer ?? []).filter((a) => a.type === TYPES[types[i]]);
-					if (!answers.length) return empty.push(types[i]);
+					const answers = ofType(reply, types[i]);
+					if (!answers.length) return (unanswered(reply) ? silent : empty).push(types[i]);
 					const section = make('section', '', make('h2', '', types[i]), about(types[i]), answersTable(answers, false));
 					section.dataset.filter = types[i];
 					sections.push(section);
@@ -269,6 +280,7 @@ import Tool from '../../layouts/Tool.astro';
 				const chips = typeFilter(sections, found);
 				if (found.length > 1) out.push(chips);
 				out.push(...sections);
+				if (silent.length) out.push(noAnswer(`${listed(silent)} records`, replies.filter(unanswered)));
 				if (empty.length) out.push(make('p', 'note', `No ${empty.join(', ')} records.`));
 			} else {
 				const reply = await query(name, type);
@@ -282,7 +294,9 @@ import Tool from '../../layouts/Tool.astro';
 						about(type),
 						answers.length
 							? answersTable(answers, answers.some((a) => a.type !== TYPES[type]))
-							: make('p', 'note', `No ${type} records for ${name}.`),
+							: unanswered(reply)
+								? noAnswer(`${type} records`, [reply])
+								: make('p', 'note', `No ${type} records for ${name}.`),
 					),
 				);
 			}

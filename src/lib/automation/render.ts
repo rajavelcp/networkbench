@@ -293,6 +293,7 @@ interface TruthCompiler extends Compiler {
 	compile(node: unknown, frame: unknown): void;
 	_compileExpression(node: unknown, frame: unknown): void;
 	_tmpid(): string;
+	_compileAggregate(node: unknown, frame: unknown, start: string, end: string): void;
 	[method: string]: unknown;
 }
 const nodes = (nunjucks as unknown as { nodes: Record<'Not' | 'InlineIf', NodeClass> }).nodes;
@@ -369,6 +370,15 @@ truthCompiler.compileCompare = function (this: TruthCompiler, node: AstNode, fra
 		this._emit('; }');
 	}
 	this._emit(')');
+};
+// Nunjucks leaves out the commas between a test's arguments: {{ x is match('gi', ignorecase=true) }}.
+const compileIs = truthCompiler.compileIs as (this: TruthCompiler, node: AstNode, frame: unknown) => void;
+truthCompiler.compileIs = function (this: TruthCompiler, node: AstNode, frame: unknown) {
+	const { name, args } = node.right as { name?: { value: unknown }; args?: unknown };
+	if (!name || !args) return compileIs.call(this, node, frame);
+	this._emit(`env.getTest(${JSON.stringify(String(name.value))}).call(context, `);
+	this.compile(node.left, frame);
+	this._compileAggregate(args, frame, ', ', ') === true');
 };
 truthCompiler.compileConcat = function (this: TruthCompiler, node: AstNode, frame: unknown) {
 	this._emit('runtime.pyConcat(');

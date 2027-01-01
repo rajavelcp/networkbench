@@ -21,9 +21,12 @@ function sortKeys(value: unknown): unknown {
 // Each takes its options by keyword too, which Nunjucks passes as a last object marked __keywords.
 
 // Python's re syntax is close to JavaScript's. The differences templates run into are named
-// groups, (?P<name>...) and (?P=name), and the replacement syntax (pyTemplate).
+// groups, (?P<name>...) and (?P=name), the anchors \A and \Z, which JavaScript takes for the letters,
+// and the replacement syntax (pyTemplate).
 function pyRegex(pattern: string, flags: string): RegExp {
-	return new RegExp(String(pattern).replace(/\(\?P</g, '(?<').replace(/\(\?P=(\w+)\)/g, '\\k<$1>'), flags);
+	const anchors: Record<string, string> = { '\\A': '(?<![^])', '\\Z': '(?![^])' };
+	const source = String(pattern).replace(/\(\?P</g, '(?<').replace(/\(\?P=(\w+)\)/g, '\\k<$1>');
+	return new RegExp(source.replace(/\\[^]/g, (escape) => anchors[escape] ?? escape), flags);
 }
 
 const regexFlags = (ignorecase: unknown, multiline: unknown) => `${pyTruth(ignorecase) ? 'i' : ''}${pyTruth(multiline) ? 'm' : ''}`;
@@ -34,6 +37,16 @@ function options(args: unknown[], names: string[]): Record<string, unknown> {
 	const keywords = isMapping(last) && last.__keywords ? last : {};
 	const positional = keywords === last ? args.slice(0, -1) : args;
 	return Object.fromEntries(names.map((name, i) => [name, name in keywords ? keywords[name] : positional[i]]));
+}
+
+// Ansible's match, search and regex tests: (pattern, ignorecase, multiline), and for regex also how to
+// match. Python's match() anchors at the start of the text, also with multiline.
+export function regexTest(how: 'match' | 'search', value: unknown, pattern: string, ...args: unknown[]): boolean {
+	const o = options(args, ['ignorecase', 'multiline', 'match_type']);
+	const type = o.match_type ?? how;
+	const flags = regexFlags(o.ignorecase, o.multiline);
+	if (type === 'fullmatch') return pyRegex(`(?:${pattern})\\Z`, `${flags}y`).test(textOf(value));
+	return pyRegex(pattern, type === 'match' ? `${flags}y` : flags).test(textOf(value));
 }
 
 // Ansible reads a value that is not text as Python's str() writes it.

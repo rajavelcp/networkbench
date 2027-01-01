@@ -149,6 +149,15 @@ describe('signatures', () => {
 		expect(await verifySignature(leaf, rsa.spki, rsa.key)).toBe('invalid');
 	});
 
+	it('leaves a curve that Web Crypto does not offer unchecked', async () => {
+		for (const name of ['brainpool.pem', 'secp256k1.pem']) {
+			const cert = load(name);
+			expect(await verifySignature(cert, cert.spki, cert.key), name).toBe('unchecked');
+			// An RSA key cannot have made an ECDSA signature, whatever the curve.
+			expect(await verifySignature(cert, rsa.spki, rsa.key), name).toBe('invalid');
+		}
+	});
+
 	it('verifies the signature a CSR carries from its own key', async () => {
 		for (const name of ['rsa.csr', 'leaf.csr']) {
 			const csr = load(name);
@@ -168,6 +177,12 @@ describe('matchesHost', () => {
 		expect(matchesHost('WWW.Example.COM.', leaf.names)).toBe(true);
 		expect(matchesHost('shop.apps.example.com', leaf.names)).toBe(true);
 		expect(matchesHost('192.0.2.10', leaf.names)).toBe(true);
+	});
+
+	it('matches an IPv6 address however it is written', () => {
+		const names: AltName[] = [{ kind: 'IP', value: '2001:db8::1' }];
+		for (const host of ['2001:db8::1', '2001:DB8:0::1', '2001:0db8:0:0:0:0:0:1', '[2001:db8::1]']) expect(matchesHost(host, names), host).toBe(true);
+		expect(matchesHost('2001:db8::2', names)).toBe(false);
 	});
 
 	it('does not stretch a wildcard over more or fewer labels', () => {

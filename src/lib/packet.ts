@@ -685,6 +685,8 @@ function ipv6(c: Ctx, at: number, end: number) {
 			{ name: 'Next header', value: named(c.b[p], PROTO.get(c.b[p])) },
 			{ name: 'Length', value: `${size} bytes` },
 		];
+		// Until the last segment, the destination in the header is not the one the checksum covers (RFC 8200, 8.1).
+		if (next === 43 && c.b[p + 3] > 0) whole = false;
 		if (next === 43) fields.push({ name: 'Routing type', value: named(c.b[p + 2], c.b[p + 2] === 4 ? 'segment routing' : undefined) }, { name: 'Segments left', value: String(c.b[p + 3]) });
 		if (next === 44) {
 			const offset = (u16(c, p + 2) >> 3) * 8;
@@ -925,7 +927,9 @@ function gre(c: Ctx, at: number, end: number) {
 	if (cut(c, 'GRE', at, end, 4)) return;
 	const flags = u16(c, at);
 	const type = u16(c, at + 2);
-	const fields: Field[] = [{ name: 'Protocol', value: etherText(type) }];
+	// ERSPAN type I has no header of its own, and is told from type II by the missing sequence number.
+	const mirrored = type === 0x88be && !(flags & 0x1000);
+	const fields: Field[] = [{ name: 'Protocol', value: etherText(type), note: mirrored ? 'Type I: without a sequence number there is no ERSPAN header' : undefined }];
 	let p = at + 4;
 	if (flags & 0x8000) {
 		fields.push({ name: 'Checksum', value: h16(u16(c, p)) });
@@ -942,10 +946,15 @@ function gre(c: Ctx, at: number, end: number) {
 	if (cut(c, 'GRE', at, end, p - at)) return;
 	layer(c, 'GRE', at, p, fields);
 	c.path.push('GRE');
+	if (mirrored) {
+		c.path.push('ERSPAN');
+		return ethernet(c, p, end);
+	}
 	byEtherType(c, type, p, end);
 }
 
-// ERSPAN: a mirrored frame carried in GRE. Type II has an 8-byte header, type III 12 or 20.
+// ERSPAN: a mirrored frame carried in GRE. Type I has no header (see gre), type II 8 bytes, type III
+// 12 or 20.
 function erspan(c: Ctx, at: number, end: number, type: 2 | 3) {
 	const name = `ERSPAN type ${type === 2 ? 'II' : 'III'}`;
 	if (cut(c, name, at, end, type === 2 ? 8 : 12)) return;

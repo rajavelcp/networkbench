@@ -216,8 +216,11 @@ export function analyzeHeaders(text: string): Analysis | null {
 	if (receivedSpf && !checks.some((c) => c.method === 'spf'))
 		checks.unshift({ method: 'spf', result: receivedSpf.split(/[\s(]/)[0].toLowerCase(), props: [] });
 	for (const method of ['dmarc', 'spf', 'dkim']) {
-		const failed = checks.find((c) => c.method === method && c.result !== 'pass');
-		if (failed && ['fail', 'hardfail', 'permerror', 'softfail'].includes(failed.result))
+		const results = checks.filter((c) => c.method === method);
+		// A message can carry several DKIM signatures, and one that passes is enough.
+		if (method === 'dkim' && results.some((c) => c.result === 'pass')) continue;
+		const failed = results.find((c) => ['fail', 'hardfail', 'permerror', 'softfail'].includes(c.result));
+		if (failed)
 			warnings.push({
 				level: method === 'dmarc' ? 'bad' : 'warn',
 				text: `${method.toUpperCase()} ${failed.result}. ${method === 'dmarc' ? 'The receiving server may reject the message or treat it as spam.' : 'This alone does not mean the message is fake, but check DMARC.'}`,
