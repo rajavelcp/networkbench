@@ -44,8 +44,8 @@ const listRow = (l: PolicyAnalysis['listLines'][number]) =>
 export function findingsOf(a: PolicyAnalysis, maps: string[]): Node[] {
 	if (!maps.length && !a.listLines.length && !a.unused.length) return [];
 	// Each count in its badge's word, and of a kind of finding only when there is one.
-	const counts = countsOf(a);
-	const count = (...statuses: (keyof typeof counts)[]) => statuses.map((status) => counts[status] > 0 && stat(FINDING_BADGES[status][0], String(counts[status])));
+	const { 'not analyzed': unread, ...found } = countsOf(a);
+	const count = (status: keyof ReturnType<typeof countsOf>, n: number) => n > 0 && stat(FINDING_BADGES[status][0], String(n));
 	const notes = (level: PolicyNote['level']) => a.notes.filter((n) => n.level === level).length;
 	return [
 		make('div', 'head-row', make('h2', '', 'Findings'), copyButton(() => findingsText(a), 'Copy findings')),
@@ -54,10 +54,10 @@ export function findingsOf(a: PolicyAnalysis, maps: string[]): Node[] {
 			'stats',
 			stat('Route-maps', String(maps.length)),
 			stat('Sequences', String(a.sequences.length)),
-			...count('never', 'shadowed', 'redundant', 'unneeded', 'rejected'),
+			...(Object.keys(found) as (keyof typeof found)[]).map((status) => count(status, found[status])),
 			notes('bad') > 0 && stat('Missing lists', String(notes('bad'))),
 			notes('warning') > 0 && stat('Warnings', String(notes('warning'))),
-			...count('not analyzed'),
+			count('not analyzed', unread),
 		),
 		...maps.map((map) => mapFindings(a, map)),
 		...(a.listLines.length ? [make('h3', '', 'Lists'), tableFrame('finding-table', ['Line', 'Finding'], a.listLines.map(listRow))] : []),

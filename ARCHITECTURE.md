@@ -1144,6 +1144,8 @@ knows. The page says so, and never calls the output safe.
    (`src/lib/zip.ts`).
 5. **Saving.** Nothing goes into the address bar except `?example=`. "Remember on this device",
    off unless ticked because variables can hold passwords, keeps the work in `localStorage`.
+   When the browser refuses (storage full or blocked), the page says so, and the browser asks before
+   the work is lost, as it does with the box unticked.
 
 **Security.** A template may be written by someone else, so it is treated as hostile:
 

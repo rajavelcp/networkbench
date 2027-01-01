@@ -51,6 +51,7 @@ export function unusedSentence(unused: UnusedList[]) {
 }
 
 // How many sequences and list lines have each kind of finding, so that no row goes uncounted.
+// The page shows every kind named here, in this order, and "not analyzed" last.
 export function countsOf(a: PolicyAnalysis) {
 	const counts = { never: 0, shadowed: 0, redundant: 0, unneeded: 0, rejected: 0, 'not analyzed': 0 };
 	for (const { status } of [...a.sequences, ...a.listLines]) if (status !== 'ok') counts[status]++;
