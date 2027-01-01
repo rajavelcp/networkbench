@@ -4,7 +4,7 @@
 // The line decides, not the word: a heading such as "Status" or a state such as "Idle" stays only on a
 // line that the reader of the compare tool took into a table (show/parse.ts), or one in the detail of a
 // BGP prefix or an OSPF database. On every other line the sanitizer's own rules hold.
-import { formatAddress } from '../ip';
+import { formatAddress, parseAddress } from '../ip';
 import { type Reading, readShow, textLines } from '../show/parse';
 import { LAST_RESORT } from './secrets';
 
@@ -21,6 +21,9 @@ export interface ShowLine {
 	communities?: boolean;
 	// The line has the address of a tunnel end written in hexadecimal.
 	hexAddress?: boolean;
+	// A neighbor's device ID in CDP or LLDP output, and the model beside it, from and to.
+	device?: [number, number];
+	model?: [number, number];
 	// The command itself. The sanitizer's rules for commands read it, with these words added.
 	command?: boolean;
 }
@@ -36,7 +39,8 @@ export interface ShowText {
 const set = (words: string) => new Set(words.trim().split(/\s+/));
 
 const COMMAND = set(`brief description detail interfaces neighbors route routes status summary vpnv4 vpnv6 evpn
-	begin include exclude section asbr-summary nssa-external self-originate`);
+	begin include exclude section asbr-summary nssa-external self-originate
+	etherchannel port-channel vpc standby hsrp vrrp vrrpv3 cdp lldp`);
 
 const TABLE = set(`A AS ASB Active Address Admin Administratively BGP Base Bit Ch Closing Codes Connect Connected D Dead
 	Default Description Duplex EGP EIGRP EVPN EX EXCHANGE EXSTART DOWN ATTEMPT INIT LOADING TWOWAY 2WAY BDR DR DROTHER FULL Dynamically ENCAP Encap
@@ -53,6 +57,19 @@ const TABLE = set(`A AS ASB Active Address Admin Administratively BGP Base Bit C
 	static station string subnets subnetted summary suspended suspnd admin-up admin-down link-down segid setup static synced table tag to trunk tunnelid type ubest ucast unassigned
 	unknown unnumbered unset up using variably version via was with xcvrAbsen channelDo disabled x y
 `);
+
+// The tables of show/lan.ts, with the letters of their flags and capabilities.
+const LAN = set(`A B V IP codes A-F AF-UNDEFINED Access Active Applicable Auto Auto-recovery AutoLAG BFD Backup Bridge C CVTA Cable Capability Channel Check Codes Consistency
+	Configuration D DOCSIS Delay-restore Device Device-ID Disabled Dual-active Down Enabled Eth Failed FEX Fas Fiv Flags For FC GC Gateway Gig Global Graceful Group Grp H Ho Hldtme Hold-time Holdtme
+	Host Hot-standby Hun I ID IGMP INIT INITIAL IPv4 IPv6 IPV4 IPV6 Id Individual Init Initial Inst Interface Intf Intrfce IpVersion Ivl LACP LACP-ACTIVE LAG Layer2 Layer3 Learn Legend Listen
+	Local M MASTER BACKUP Mac Master Member Min-links Module-removed NONE N Not Number O Operational Orphan-port Other Own P Pre PAgP Peer Peer-link Peer-router Per-vlan Performed
+	Phone Platform Point Port Port- Port-Channel Port-channel Ports Pri Prio Protocol R RD RU RM Reason Relay Remote Remotely-Managed-Device Repeater Role Route Router Routed S SD SU SM
+	SVI Session Source Source-Route-Bridge Speak Standby State Station Status Supports-STP-Dispute Suspended Switch Switched T Telephone Ten Time Timer Trans Trans-Bridge Twe Two Two-port Type Type-1 Type-2 U
+	Unknown Up VLANs VR VIP Virtual Virtual-peerlink VoIP-Phone W WLAN Wait Y a active addr adjacency aggregated aggregator aggregators alive allocate an and any as auto be belongs bundle bundled bundling by bypassed
+	b cdp channel-groups check checks compat conf configured consistency consistency-parameters d default delay-lacp disabled displayed domain down entries enabled excluded f failed failure for formed forwarding from
+	global group hot-standby id impl EUI64 in inconsistent indicates is keep-alive link links local lldp member members met minimum mode mst no not of off ok on only operational
+	p peer peer-link performed port port-channel preempt primary r reachable reason reasons removed role s secondary show stand-alone state status success suspended the through timeout timer to total type type-1 type-2 u unknown
+	unsuitable up use used vPC vPCs via vlans vpc w waiting was were with address restored reload delay none`);
 
 const BGP_DETAIL = set(`AFI AGI AS AS-Path AS-Set Additional-path Advertised Advertisement Aggregated BGP Best Cluster Community Connector
 	Dampinfo ENCAP EGP EVPN Epoch ESI Distinguisher L2VPN Route VPNv4 VPNv6 Evaluation Extended Extcommunity Flag Flags HW IGP IPv4 IPv6 Imported Invalid Label Large Local MAC MED
@@ -107,6 +124,14 @@ const NAMED: [RegExp, string][] = [
 	[/^\s*OSPFv3 (\S+) address-family/g, 'PROC'],
 	[/, (?:ospf|ospfv3|eigrp|isis|rip)-([^\s,]+)/g, 'PROC'],
 ];
+// "sw1.example.net(FOX1234ABCD)": the host name, its domain and the serial number. A device that names
+// itself by an address has no name.
+export function deviceParts(id: string): { host: string; domain: string; serial: string } {
+	const [, name, serial = ''] = /^(.*?)(?:\(([^()]*)\))?$/.exec(id)!;
+	if (parseAddress(name) || /^(?:[\da-f]{4}[.:]){2}[\da-f]{4}$|^[\da-f]{2}(?:[:-][\da-f]{2}){5}$/i.test(name)) return { host: '', domain: '', serial };
+	const dot = name.includes(' ') ? -1 : name.indexOf('.', 1);
+	return { host: dot < 0 ? name : name.slice(0, dot), domain: dot < 0 ? '' : name.slice(dot + 1), serial };
+}
 const isName = (word: string) => /[A-Za-z]/.test(word) && !/^(?:denotes|default|all)$|^<string>/i.test(word) && !/^(?:Ethernet|GigabitEthernet|Vlan|Eth|Gi|Te|Po)\d/i.test(word);
 
 export function readShowText(text: string): ShowText {
@@ -142,8 +167,13 @@ export function readShowText(text: string): ShowText {
 		if (!reading.texts.has(n) && LAST_RESORT.test(line)) return;
 		if (/^Neighbor\s+V\s+AS\s/i.test(line)) summary = true;
 		else if (/^[A-Z]/i.test(line) && !/^[0-9a-f]*:/i.test(line)) summary = false;
-		const show: ShowLine = { words: detail === 'bgp' ? BGP_DETAIL : detail === 'ospf' ? OSPF_DETAIL : TABLE, text: reading.texts.get(n), as: [], names: [] };
-		if (!show.text) for (const [pattern, prefix] of NAMED) for (const [, name] of raw.matchAll(pattern)) if (isName(name)) show.names.push([name, prefix]);
+		const lan = reading.lan.get(n);
+		const show: ShowLine = { words: detail === 'bgp' ? BGP_DETAIL : detail === 'ospf' ? OSPF_DETAIL : lan ? LAN : TABLE, text: reading.texts.get(n), as: [], names: [], ...lan };
+		if (lan?.device) {
+			const { host } = deviceParts(raw.slice(...lan.device));
+			if (host) show.names.push([host, 'device']);
+		}
+		if (!show.text && !lan) for (const [pattern, prefix] of NAMED) for (const [, name] of raw.matchAll(pattern)) if (isName(name)) show.names.push([name, prefix]);
 		show.as.push(...spanOf(raw, /\blocal AS(?: number)? (\d+(?:\.\d+)?)/dg), ...spanOf(raw, /, bgp-(\d+(?:\.\d+)?)/dg), ...spanOf(raw, /\baggregated by (\d+(?:\.\d+)?) /dg));
 		if (summary) show.as.push(...spanOf(raw, /^\s*(?:\S+\s+)?\d\s+(\d+(?:\.\d+)?)(?=(?:\s+\d+){2}|\s*$)/dg));
 		if (detail === 'bgp') {

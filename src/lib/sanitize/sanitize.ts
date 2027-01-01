@@ -15,7 +15,7 @@ import { parseAddress } from '../ip';
 import { otherVendor } from '../vendor';
 import { AddressMap, isMask, maskLength } from './addresses';
 import { COMMAND_STARTS, HSRP_KEY, KEY_WORDS, LABELLED, LAST_RESORT, NO_SECRET, NTP_KEY_ID, SECRET_RULES, SECTION_KEY } from './secrets';
-import { type ShowLine, readShowText } from './show';
+import { type ShowLine, deviceParts, readShowText } from './show';
 import { VOCABULARY } from './vocabulary';
 
 export const REMOVED = '<removed>';
@@ -209,7 +209,7 @@ const LAST_KEY = /\skey\s+(?!chain\b|\d{1,3}$)(?<s>\S.*)$/di;
 const KEY_COMMANDS = /^(?:crypto|ssh|key|show|clear|debug|match|collect|flow|feature|s?ntp|mka|cts|aaa|ip\s+ssh)\b/i;
 
 // What show output is made of besides words: ages, the parts of a transceiver's name, a sequence number.
-const SHOW_VALUE = /^(?:(?:\d+[ywdhms])+|\d+(?:\.\d+)?[kmgt]?|a-(?:full|half|\d+g?)|\d+g?base-?[a-z]{1,4}\d{0,2}|(?:sfp|qsfp|sfp28|qsfp28|cfp2?)-\w+(?:-[a-z]{1,4}\d{0,2})*|(?:0x)?8[0-9a-f]{7}|0x[0-9a-f]{1,8})$/i;
+const SHOW_VALUE = /^(?:(?:\d+[ywdhms])+|\d+(?:\.\d+)?[kmgt]?|a-(?:full|half|\d+g?)|\d+g?base-?[a-z]{1,4}\d{0,2}|(?:sfp|qsfp|sfp28|qsfp28|cfp2?)-\w+(?:-[a-z]{1,4}\d{0,2})*|(?:gig|ten|fas|fiv|twe|for|hun|two|app|ser)\d[\d/.]*|(?:0x)?8[0-9a-f]{7}|0x[0-9a-f]{1,8})$/i;
 // A routing process as NX-OS names it: ospf-1, bgp-65000.
 const SHOW_SOURCE = /^(ospf|ospfv3|eigrp|isis|rip|bgp|hmm|am|static)-(\S+)$/;
 
@@ -471,6 +471,19 @@ export class Sanitizer {
 			});
 		};
 
+		// A device ID of CDP or LLDP. The host name gets the replacement it has in a prompt or a hostname
+		// command; its domain and serial number stand in no other place.
+		const ends = new Map<string, string>();
+		const end = (text: string, prefix: string) => {
+			if (!ends.has(text)) ends.set(text, nextAlias(prefix));
+			return ends.get(text)!;
+		};
+		const deviceId = (id: string) => {
+			const { host, domain, serial } = deviceParts(id);
+			if (!host) return null;
+			return `${aliases.get(host) ?? host}${domain && `.${end(domain, 'domain')}`}${serial && `(${end(serial, 'serial')})`}`;
+		};
+
 		// One word of a line of show output: what the device prints stays, and an address or a name in it
 		// is replaced. False when a part of it is none of these.
 		const readShowWord = (token: Token, { words, names: own, hexAddress, communities }: ShowLine): boolean => {
@@ -498,7 +511,8 @@ export class Sanitizer {
 					const dotted = [24n, 16n, 8n, 0n].map((shift) => (value >> shift) & 255n).join('.');
 					return `0x${parseAddress(this.addresses.map(dotted))!.value.toString(16)}`;
 				}
-				if (words.has(word) || VOCABULARY.has(word) || INTERFACE.test(word) || BUILT_IN.test(word) || SHOW_VALUE.test(word) || NUMBER.test(word) || (aliases.has(word) && !options.names)) return word;
+				// "preempt." and "off." end a sentence.
+				if (words.has(word.replace(/\.$/, '')) || VOCABULARY.has(word) || INTERFACE.test(word) || BUILT_IN.test(word) || SHOW_VALUE.test(word) || NUMBER.test(word) || (aliases.has(word) && !options.names)) return word;
 				if (aliases.has(word)) return alias(word);
 				plain = false;
 				return word;
@@ -687,6 +701,17 @@ export class Sanitizer {
 						}
 					}
 				}
+				const inside = (span: [number, number] | undefined, token: Token) => !!span && token.at + token.text.length > span[0] - indent.length && token.at < span[1] - indent.length;
+				if (options.names && shown.device) {
+					const to = deviceId(rawLine.slice(...shown.device));
+					// The name can touch the port behind it, and hold spaces.
+					if (to) for (const token of tokens.filter((each) => inside(shown.device, each))) {
+						const tail = token.text.slice(shown.device[1] - indent.length - token.at);
+						const first = token.at === shown.device[0] - indent.length;
+						Object.assign(token, { out: tail ? `${first ? to : ''} `.padEnd(shown.device[1] - indent.length - token.at) + tail : first ? to : '', change: 'name' });
+					}
+				}
+				for (const token of tokens) if (inside(shown.model, token) || (!options.names && inside(shown.device, token) && deviceParts(rawLine.slice(...shown.device!)).host)) token.done = true;
 				for (const [from, to] of shown.as) {
 					const token = tokens.find((t) => !t.done && t.at <= from - indent.length && t.at + t.text.length >= to - indent.length);
 					const number = rawLine.slice(from, to);

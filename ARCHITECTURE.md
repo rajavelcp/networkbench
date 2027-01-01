@@ -523,12 +523,18 @@ Each tool has a section here, in the order of the tools index. "Runs" says where
    opposite, that traffic is a change, named with both lines. Traffic that both versions leave
    to the implicit deny is never worked out, as it cannot be a change. Lines that are not
    analyzed or are conditional are left out of both versions and named, and the verdict says so.
+9. **Testing a list of flows** (`flows.ts`). `parseFlow` reads a line of a firewall request (source,
+   destination, protocol, ports) into boxes, or says why it cannot. `testFlow` takes those boxes through
+   the list, each line taking its part, so a flow for a whole network gets an exact answer: permit, deny,
+   or partly with the line for each part. A line that is not analyzed or is conditional makes it "cannot
+   tell", but only where the line that decides after it has the other action.
 
 **How it is tested.** `tests/acl.test.ts` pins every finding of both samples and covers the
 syntax. Random cross-checks generate lists and compare every finding with a brute-force
 first-match over a set of packets and routes that covers every boundary, and check that the
 cleaned-up list decides every packet and route exactly as the original does. `tests/acl-compare.test.ts`
-checks the comparison the same way on random pairs of lists.
+checks the comparison the same way on random pairs of lists, and `tests/acl-flows.test.ts` checks the
+answers for random flows against the packet test.
 
 **Not covered.** Cisco ASA, Juniper and other vendors (the box arithmetic is vendor-neutral, so a
 parser could be added). Reflexive ACLs and unknown options are "not analyzed". The packet test
@@ -1174,10 +1180,11 @@ syntax it does not support.
 
 - **Page:** `/tools/diff/` (`src/pages/tools/diff.astro`)
 - **Runs:** in the browser
-- **Logic:** `src/lib/diff.ts` and, for show output, `src/lib/show/` (`parse.ts`, `compare.ts`), drawn by
+- **Logic:** `src/lib/diff.ts` and, for show output, `src/lib/show/` (`parse.ts`, `lan.ts`, `compare.ts`), drawn by
   `src/ui/diff/show.ts`; tests in `tests/diff.test.ts`, `tests/show-parse.test.ts` and `tests/show-compare.test.ts`
 - **What it does:** compares two configurations or texts line by line, ignoring timestamps. With
-  Cisco `show` output, lists the routes, neighbors and interfaces lost, added or changed.
+  Cisco `show` output, lists the routes, neighbors, interfaces, port-channel members, vPCs and HSRP or VRRP
+  groups lost, added or changed.
 
 **How it works.**
 
@@ -1203,7 +1210,8 @@ syntax it does not support.
 1. **Reading** (`readShow`). A text is split into runs, one for each prompt and command, and its
    tables are found by their heading lines (routes also by their shape). Each row becomes a name
    and labeled fields; ages, timers, counters and the order of next hops are dropped there. The
-   numbers of the lines read are kept.
+   numbers of the lines read are kept. `lan.ts` reads port channels, vPC, HSRP, VRRP, CDP and LLDP; it
+   gives a port-channel member a row of its own, so that one that went down is named.
 2. **Matching** (`compareShow`). Tables are matched by kind and VRF, address family or OSPF process,
    and by device when a text has several; rows by name. A command that ran and printed nothing is
    an empty table. A table found on one side only is named and not compared.
@@ -1213,7 +1221,7 @@ syntax it does not support.
    is shown as "Other lines". "Plain text" (`?read=text`) compares every line instead.
 
 **How it is tested.** `tests/diff.test.ts` covers the preparation rules, the anchoring, the edit
-limit and the visible rows. `tests/show-parse.test.ts` holds each form of output, and
+limit and the visible rows. `tests/show-parse.test.ts` and `tests/show-lan.test.ts` hold each form of output, and
 `tests/show-compare.test.ts` prints random route tables with random ages and order and expects
 exactly the changes made to them; it also checks that no example configuration is taken for show
 output.

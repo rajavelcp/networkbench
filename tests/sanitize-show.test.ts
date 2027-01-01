@@ -17,7 +17,7 @@ const run = (text: string, options: Partial<typeof DEFAULTS> = {}) => {
 };
 
 // Fields that hold what the owner chose: only whether they are there can be compared.
-const OWNED = /^(Name|Description|Next hop|Address|VRF|Source)$/;
+const OWNED = /^(Name|Description|Next hop|Address|VRF|Source|Active|Standby|Virtual address|Master|Port ID)$/;
 const shape = ({ tables, read }: Reading) => ({
 	read: [...read],
 	tables: tables.map(({ kind, format, repeated, facts, items }) => ({
@@ -240,5 +240,28 @@ describe('where the words of show output may not stay', () => {
 	it('says which command has output it does not know', () => {
 		const out = run('r1#show inventory\nNAME: "Chassis", DESCR: "Cisco C9300-48P"\nr1#show ip interface brief\nInterface              IP-Address      OK? Method Status                Protocol\nVlan1                  10.0.0.1        YES NVRAM  up                    up\nr1#show running-config\nhostname r1');
 		expect(out.checks.filter((c) => c.kind === 'block')).toEqual([{ kind: 'block', lines: [1], message: expect.stringContaining('does not know the output') }]);
+	});
+});
+
+describe('device IDs of CDP and LLDP', () => {
+	it('replaces the name as in the prompt, and the domain and serial number', () => {
+		const out = run(SAMPLES.nxosSwitch.replaceAll('mgmt-sw             ', 'leaf1.acme.example  ').replace('spine1.example.net', 'spine1.acme.example'));
+		expect(out.text).not.toMatch(/acme|leaf1|spine1|FOX1234/);
+		const lines = out.text.split('\n');
+		expect(lines[0]).toBe('device-1# show port-channel summary');
+		expect(lines).toContain('device-2.domain-1(serial-1)');
+		expect(out.text).toMatch(/\ndevice-1\.domain-1 +mgmt0 +173 +S I +WS-C3560X-48 +Gig0\/48\n/);
+	});
+
+	it('replaces a name that touches the port, has spaces, or is an address', () => {
+		const row = (id: string) => `Device ID           Local Intf     Hold-time  Capability      Port ID\n${id.padEnd(20)}Gi1/0/2        120        B               Gi2/0/24`;
+		for (const id of ['building-4-access-07', 'door camera 2', '0011.2233.44bb', '00:11:22:33:44:bb', '10.20.30.40']) {
+			const out = run(row(id));
+			expect(out.text, id).not.toMatch(/building|camera|door|2233|22:33|10\.20\.30\.40/);
+			expect(out.text.split('\n')[1].indexOf('Gi1/0/2'), id).toBe(20);
+			expect(out.text, id).toMatch(/ Gi1\/0\/2 +120 +B +Gi2\/0\/24$/);
+			expect(out.words).toEqual([]);
+		}
+		expect(run(row('10.20.30.40'), { names: false }).text).not.toContain('10.20.30.40');
 	});
 });
