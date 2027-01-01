@@ -14,6 +14,15 @@ const days = (entries: Entry[]) => [...new Set(entries.map((e) => e.date))].map(
 const monthId = (name: string) => name.toLowerCase().replace(' ', '-');
 const months: { name: string; entries: Entry[] }[] = [
 	{
+		name: 'January 2027',
+		entries: [
+			{
+				date: '2027-01-01',
+				html: 'The <a href="/tools/config-sanitizer/">config sanitizer</a> reads show output too: routes, BGP and OSPF neighbors, the detail of a BGP prefix, an OSPF database and the interface tables. The headings and states stay, so the other tools can still read the result. I have not checked it on a device.',
+			},
+		],
+	},
+	{
 		name: 'December 2026',
 		entries: [
 			{
