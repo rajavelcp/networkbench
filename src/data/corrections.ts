@@ -127,7 +127,7 @@ export const corrections: Correction[] = [
 		tool: 'All config tools',
 		href: '/tools/',
 		date: '2026-12-24',
-		html: 'They read a paste from another platform, such as Junos or ASA, as IOS-XE. Config remediation and the reference audit did the same with part of a Nexus configuration. Do not use commands made from such a paste.',
+		html: 'A paste from another platform, such as Junos or ASA, was read as IOS-XE. In config remediation and the reference audit, so was part of a Nexus configuration. Do not use commands made from such a paste.',
 		tools: ['/tools/acl-analyzer/', '/tools/qos/', '/tools/route-policy/', '/tools/config-references/', '/tools/config-remediation/'],
 	},
 	{
