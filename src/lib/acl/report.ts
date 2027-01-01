@@ -6,11 +6,14 @@ import { refusal } from '../vendor';
 import { type Parsed, parseConfig } from './cisco';
 import { countsText, plural, pluralCount } from '../format';
 import { NO_FINDINGS } from './words';
+import { type FlowResult, MAX_FLOWS, flowLines, testFlows } from './flows';
 import { type AclComparison, type ListPairs, compareAcls, pairLists } from './compare';
 
 export type AclRequest =
 	| { kind: 'analyze'; text: string; platform: PlatformChoice }
 	| { kind: 'clean'; text: string; platform: PlatformChoice; list: number }
+	// `list`: the index of the access list among all lists of the paste.
+	| { kind: 'flows'; text: string; platform: PlatformChoice; list: number; flows: string }
 	| { kind: 'compare'; before: string; after: string; platform: PlatformChoice };
 
 export interface ListReport {
@@ -22,6 +25,7 @@ export interface ListReport {
 export type AclResult =
 	| { kind: 'analyzed'; parsed: Parsed; reports: ListReport[] }
 	| { kind: 'cleaned'; list: number; removed: number[]; text: string }
+	| { kind: 'flows'; results: FlowResult[] }
 	| { kind: 'compared'; comparisons: AclComparison[]; lists: Omit<ListPairs, 'pairs'> }
 	// The paste is another platform's, and why it was not read.
 	| { kind: 'refused'; message: string }
@@ -37,6 +41,13 @@ export function handle(request: AclRequest): AclResult {
 		if (!list) return { kind: 'error', message: 'That list is no longer in the configuration.' };
 		const removed = removableLines(list);
 		return { kind: 'cleaned', list: request.list, removed, text: listText(list, removed) };
+	}
+	if (request.kind === 'flows') {
+		const list = parsed.lists[request.list];
+		if (list?.kind !== 'acl') return { kind: 'error', message: 'That access list is no longer in the configuration.' };
+		const lines = flowLines(request.flows);
+		if (lines.length > MAX_FLOWS) return { kind: 'error', message: `There are ${lines.length.toLocaleString('en')} flows. Test at most ${MAX_FLOWS.toLocaleString('en')} at a time.` };
+		return { kind: 'flows', results: testFlows(list, lines) };
 	}
 	const reports = parsed.lists.map((list) =>
 		list.kind === 'acl'

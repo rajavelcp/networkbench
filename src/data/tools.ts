@@ -72,11 +72,11 @@ export const toolGroups: ToolGroup[] = [
 				href: '/tools/acl-analyzer/',
 				icon: 'acl',
 				title: 'ACL and prefix-list analyzer',
-				text: 'Find access-list and prefix-list lines that never match or can be removed, and test which line a packet or route meets. Cisco IOS-XE and NX-OS.',
+				text: 'Find access-list and prefix-list lines that never match or can be removed, and test a packet, a route or a whole list of flows. Cisco IOS-XE and NX-OS.',
 				short: 'Lines that never match, and a packet tester',
 				takes: 'access-list or prefix-list',
 				source: 'Follows Cisco’s IOS-XE and NX-OS access-list and prefix-list documentation.',
-				keywords: 'acl access-list access list access control list firewall filter rule rules prefix-list prefix list route filter bgp shadowed shadow redundant unused dead unreachable audit review cleanup wildcard ge le cisco ios ios-xe nx-os nexus ipv6 neighbor discovery packet tester ipv4',
+				keywords: 'acl access-list access list access control list firewall filter rule rules prefix-list prefix list route filter bgp shadowed shadow redundant unused dead unreachable audit review cleanup wildcard ge le cisco ios ios-xe nx-os nexus ipv6 neighbor discovery packet tester flow flows firewall request policy check ports bulk ipv4',
 			},
 			{
 				href: '/tools/qos/',
