@@ -164,9 +164,51 @@ describe('when the check cannot run', () => {
 		expect(await healthCheck('example.com', fake({ zone: with_({ 'example.com NS': [] }) }).services)).toEqual({ kind: 'no-ns' });
 	});
 
-	it('carries on when only some queries fail', async () => {
-		const list = await checks({ zone: with_({ 'example.com CAA': new Error('timeout'), 'mx2.example.com A': new Error('timeout') }) });
-		expect(summary(list, /CAA|mail servers do not resolve/)).toEqual(['warn: No CAA record', 'fail: Some mail servers do not resolve']);
+	it('never takes a failed query for a missing record', async () => {
+		const failed = (...keys: string[]) => checks({ zone: with_(Object.fromEntries(keys.map((key) => [key, new Error('timeout')]))) });
+		const cases: [string[], RegExp, string[]][] = [
+			[['example.com CAA'], /CAA/, ['info: CAA not checked']],
+			[['example.com SOA'], /SOA|DNSSEC/, ['info: SOA timers not checked', 'info: DNSSEC not checked']],
+			[['example.com DS'], /DNSSEC/, ['info: DNSSEC not checked']],
+			[['example.com TXT'], /SPF/, ['info: SPF not checked']],
+			[['_dmarc.example.com TXT'], /DMARC/, ['info: DMARC not checked']],
+			[['example.com MX'], /MX|mail server/i, ['info: Mail servers not checked']],
+			[['mx2.example.com A'], /mail servers/i, ['info: Some mail servers not checked', 'pass: Mail servers have IPv6']],
+			[['mx1.example.com AAAA'], /mail servers/i, ['pass: 2 mail servers', 'info: IPv6 on the mail servers not checked']],
+			[['ns1.example.net A', 'ns1.example.net AAAA'], /name servers/i, ['pass: 2 name servers', 'info: Some name servers not checked', 'info: IPv6 on the name servers not checked']],
+			[['example.com A', 'example.com AAAA'], /website|address/i, ['info: The address of the website not checked']],
+			[['example.com AAAA'], /^Website|IPv6 on the website/, ['info: IPv6 on the website not checked']],
+			[['www.example.com A'], /www/, ['info: www.example.com not checked']],
+			[['selector1._domainkey.example.com TXT'], /DKIM/, ['info: Some DKIM selectors not checked']],
+			[['_mta-sts.example.com TXT'], /MTA-STS/, ['info: MTA-STS not checked']],
+		];
+		for (const [keys, title, expected] of cases) {
+			const list = await failed(...keys);
+			expect(summary(list, title).filter((c) => !/^pass: 2 mail servers$/.test(c) || expected.includes(c)), keys.join()).toEqual(expected);
+			expect(list.filter((c) => c.level === 'fail' || c.level === 'warn'), keys.join()).toEqual([]);
+			expect(healthSummary(list).level, keys.join()).toBe('');
+		}
+	});
+
+	it('takes a resolver’s own error for no answer as well, except for a server’s address and broken DNSSEC', async () => {
+		const answering = (status: number, key: string) => {
+			const { services } = fake();
+			return healthCheck('example.com', { ...services, query: async (name, type) => (`${name} ${type}` === key ? { Status: status, AD: false } : services.query(name, type)) });
+		};
+		const titles = async (status: number, key: string, title: RegExp) => {
+			const outcome = await answering(status, key);
+			return outcome.kind === 'checks' ? summary(outcome.checks, title) : [];
+		};
+		expect(await titles(2, 'example.com TXT', /SPF/)).toEqual(['info: SPF not checked']);
+		expect(await titles(3, '_dmarc.example.com TXT', /DMARC/)).toEqual(['fail: No DMARC record']);
+		expect(await titles(2, 'example.com SOA', /DNSSEC/)).toEqual(['fail: DNSSEC is broken']);
+		expect(await titles(2, 'mx2.example.com A', /do not resolve/)).toEqual(['fail: Some mail servers do not resolve']);
+	});
+
+	it('does not need the DNSKEY records when the parent has a DS record, and says so when it has none', async () => {
+		const timeout = { 'example.com DNSKEY': new Error('timeout') };
+		expect((await one(/DNSSEC/, { zone: with_(timeout) })).level).toBe('pass');
+		expect((await one(/DNSSEC/, { zone: with_({ ...timeout, 'example.com DS': [] }), ad: false })).title).toBe('DNSSEC not checked');
 	});
 });
 
@@ -408,7 +450,7 @@ describe('the sentence over the report', () => {
 		const outcome = await healthCheck('example.com', fake(setup).services);
 		return outcome.kind === 'checks' ? outcome.checks : [];
 	};
-	const busy: Check = { area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: '', unchecked: true };
+	const busy: Check = { area: 'Certificates', level: 'info', title: 'Certificates not checked', detail: '', unchecked: 'area' };
 	const valid: Check = { area: 'Certificates', level: 'pass', title: 'Valid certificates come from CAs that CAA allows', detail: '' };
 
 	it('calls a domain healthy only when every area was checked', async () => {
@@ -422,6 +464,13 @@ describe('the sentence over the report', () => {
 
 	it('says that the certificates are still being searched for', async () => {
 		expect(healthSummary(await checks(), ['Certificates'])).toEqual({ words: 'No problems in DNS, web, email and registration. The search for certificates is still running.', level: '' });
+	});
+
+	it('names an area that was checked only in part, and is not green', async () => {
+		const noSpf = await checks({ zone: { ...HEALTHY, 'example.com TXT': new Error('timeout') } });
+		expect(healthSummary([...noSpf, valid])).toEqual({ words: 'No problems in DNS, web, email, certificates and registration. Email was only partly checked.', level: '' });
+		const hidden = await checks({ records: { [`${RDAP}domain/example.com`]: { ...REGISTERED, events: [] } } });
+		expect(healthSummary([...hidden, valid])).toEqual({ words: 'No problems in DNS, web, email, certificates and registration. Registration was only partly checked.', level: '' });
 	});
 
 	it('keeps the gap beside a problem or a warning', async () => {
