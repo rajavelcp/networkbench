@@ -50,7 +50,7 @@ const flagText = (flags: string, words: Record<string, string>) => {
 };
 
 const IF = String.raw`[A-Za-z][A-Za-z-]*\d[\w/.:]*`;
-const MEMBERS = /^(?:\S+\([A-Za-z]+\)\s*)+$/;
+const areMembers = (text: string) => text.trim().split(/\s+/).every((word) => /^[^\s()]+\([A-Za-z]+\)$/.test(word));
 const CHANNEL_ROW = /^(\d+)\s+([A-Za-z-]+\d+)\(([A-Za-z]+)\)(.*)$/;
 const HSRP_ROW = /^(\S+)\s+(\d+)([*#]*)\s+(\d+)\s+(?:(P)\s+)?([A-Z][A-Za-z]+)\s+(\S+)\s+(\S+)\s+(\S+(?:\s+\([^)]*\))?)$/;
 const VRRP_ROW = /^(\S+)\s+(\d+)\s+(?:(IPv[46])\s+)?(\d+)\s+(\d+)\s+((?:[YN]\s+){0,2})(Master|Backup|Init\w*)\s+(\S+)\s+(\S+|no address)$/i;
@@ -127,14 +127,14 @@ export function lanReader({ start, put, read, command, lines }: Context) {
 		if (/^(?:[A-Za-z]{1,2}(?:\/[a-z]+)?)\s+-\s+\S/.test(line) || /^Number of (?:channel-groups in use|aggregators):\s*\d+$/.test(line) || /^Channel$/i.test(line)) return true;
 		const row = line.match(CHANNEL_ROW);
 		if (!row) {
-			if (!channel || !MEMBERS.test(line)) return false;
+			if (!channel || !areMembers(line)) return false;
 			members(line);
 			return true;
 		}
 		const rest = row[4].trim();
 		const first = rest.search(/\S+\([A-Za-z]+\)/);
 		const words = (first < 0 ? rest : rest.slice(0, first)).split(/\s+/).filter((word) => word && !/^-+$/.test(word));
-		if (words.length > 2 || (first >= 0 && !MEMBERS.test(rest.slice(first)))) return false;
+		if (words.length > 2 || (first >= 0 && !areMembers(rest.slice(first)))) return false;
 		channel = row[2];
 		// NX-OS has the type, "Eth", before the protocol.
 		const protocol = words.at(-1) ?? 'none';

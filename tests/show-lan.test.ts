@@ -46,6 +46,13 @@ describe('port channels', () => {
 	});
 });
 
+describe('a long line', () => {
+	it('is read in no time, whatever it holds', () => {
+		const head = 'Flags:  D - down        P - bundled in port-channel\nGroup  Port-channel  Protocol    Ports\n1      Po1(SU)         LACP        Gi1/0/1(P)\n';
+		for (const part of ['!(A)', '!(A) ', 'A ', 'R - Router ', '1 ']) expect(readShow(`${head}   ${part.repeat(3000)}!`).read.has(4)).toBe(false);
+	});
+});
+
 describe('vPC', () => {
 	it('reads the domain, the peer link and each vPC, with cells that go on in the next line', () => {
 		const read = rows(SAMPLES.nxosSwitch, 'vpc');
