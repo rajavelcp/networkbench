@@ -6,14 +6,14 @@ import Tool from '../../layouts/Tool.astro';
 <Tool
 	title="Config sanitizer"
 	tabTitle="Cisco config sanitizer"
-	description="Remove passwords and keys from a Cisco IOS-XE or NX-OS configuration, and replace its names and addresses, before you share it. Runs in your browser."
+	description="Remove passwords and keys from a Cisco IOS-XE or NX-OS configuration or show output, and replace its names and addresses. Runs in your browser."
 >
 	<p class="lead">
-		Paste a Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span> configuration to take out its secrets and replace its names and
-		addresses. Read the output before you share it: no tool can promise that nothing is left.
+		Paste a Cisco <span class="nobr">IOS-XE</span> or <span class="nobr">NX-OS</span> configuration or <code>show</code> output to take out its secrets
+		and replace its names and addresses. Read the output before you share it: no tool can promise that nothing is left.
 	</p>
 
-	<ConfigInput placeholder="Paste a running-config, or drop a file here" platform={false}>
+	<ConfigInput placeholder="Paste a running-config or show output, or drop a file here" platform={false}>
 		<fieldset class="group">
 			<legend>Also replace or remove</legend>
 			<div class="fields">
@@ -70,6 +70,20 @@ import Tool from '../../layouts/Tool.astro';
 				Descriptions and remarks are removed unless you keep them. If you keep them, only what follows
 				a word such as <code>password</code>, and the secrets, names and addresses the tool found elsewhere,
 				are taken out of them, so read them well.
+			</p>
+			<h2>Show output</h2>
+			<p>
+				The words the device prints, such as headings and states, stay in the output of these commands, so
+				the other tools here can still read it: <code>show ip route</code>, <code>show ip bgp summary</code>
+				and the detail of one BGP prefix, <code>show ip ospf neighbor</code> and
+				<code>show ip ospf database</code>, <code>show interfaces status</code> and
+				<code>description</code>, and the interface <code>brief</code> tables, with their IPv6 and
+				<span class="nobr">NX-OS</span> forms. In the output of any other command most words are replaced, and
+				the tool says so.
+			</p>
+			<p>
+				The new addresses are not in the order of the old ones. Where a router chose by the lowest router
+				ID or neighbor address, its choice can look wrong afterwards.
 			</p>
 			<h2>What can still get through</h2>
 			<p>
@@ -141,7 +155,7 @@ import Tool from '../../layouts/Tool.astro';
 		const options = { names: boxes.names.checked, addresses: boxes.addresses.checked, text: boxes.text.checked, keep: [...keep], hide: hide.value.split(',') };
 		const result = resultOf(await run.run({ text, options }), 'sanitized', {
 			timeout: 'Sanitizing took too long and was stopped. Nothing was changed.',
-			failed: 'The configuration could not be sanitized.',
+			failed: 'The text could not be sanitized.',
 		});
 		if (result === undefined) return;
 		if (typeof result === 'string') return fail(result);

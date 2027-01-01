@@ -109,6 +109,8 @@ export interface Reading {
 	runs: Run[];
 	// Line numbers, from 1, that were read into a table or say nothing on their own.
 	read: Set<number>;
+	// Where a line has text its owner wrote, such as the description of an interface: from and to.
+	texts: Map<number, [number, number]>;
 }
 
 const V4 = String.raw`\d{1,3}(?:\.\d{1,3}){3}`;
@@ -270,6 +272,13 @@ export const textLines = (text: string) => text.replace(/\r\n?/g, '\n').split('\
 export function readShow(text: string): Reading {
 	const tables = new Map<string, ShowTable>();
 	const read = new Set<number>();
+	const texts = new Map<number, [number, number]>();
+	// The text stands at or after `from`.
+	const keepText = (raw: string, text: string | undefined, from = 0) => {
+		if (!text || text === '--') return;
+		const start = raw.indexOf(text, from);
+		texts.set(at, [start, start + text.length]);
+	};
 	// Output above the first prompt is of the same device as that prompt.
 	const firstDevice = textLines(text).flatMap((line) => {
 		const prompt = line.trim().match(PROMPT);
@@ -495,6 +504,7 @@ export function readShow(text: string): Reading {
 		})[0];
 		if (!split || !port || !/\d/.test(port)) return false;
 		const { front, rest } = split;
+		keepText(raw, front.slice(port.length).trim(), raw.length - line.length + port.length);
 		const fields: Field[] = [
 			['Status', rest[1]],
 			['VLAN', rest[2]],
@@ -522,15 +532,16 @@ export function readShow(text: string): Reading {
 		return true;
 	}
 
-	function descriptionRow(line: string): boolean {
+	function descriptionRow(raw: string, line: string): boolean {
 		const row = line.match(/^(\S+)\s+(admin down|\S+)\s+(up|down)(?:\s+(.*))?$/);
 		if (!row) return false;
+		keepText(raw, row[4], raw.trimEnd().length - (row[4]?.length ?? 0));
 		put(table!, row[1], { name: row[1], fields: [['Status', row[2]], ['Protocol', row[3]], ['Description', row[4] ?? '']], up: row[2] === 'up' && row[3] === 'up' });
 		return true;
 	}
 
 	// NX-OS "show interface brief": a table for each kind of interface.
-	function briefRow(line: string): boolean {
+	function briefRow(raw: string, line: string): boolean {
 		if (/^Interface(?:\s+Ch #)?$/i.test(line)) return true;
 		const row = line.match(
 			{
@@ -543,6 +554,7 @@ export function readShow(text: string): Reading {
 		if (!row) return false;
 		const labels = { status: 'Status', reason: 'Reason', vlan: 'VLAN', mode: 'Mode', speed: 'Speed', group: /^po/i.test(row[1]) ? 'Protocol' : 'Port channel', vrf: 'VRF', address: 'Address', mtu: 'MTU', description: 'Description' };
 		const groups = row.groups!;
+		keepText(raw, groups.description, raw.trimEnd().length - (groups.description?.length ?? 0));
 		const fields = Object.entries(labels).flatMap(([key, label]): Field[] => (groups[key] === undefined ? [] : [[label, groups[key]]]));
 		put(table!, row[1], { name: row[1], fields, up: groups.status === 'up' });
 		return true;
@@ -693,8 +705,8 @@ export function readShow(text: string): Reading {
 		}
 		if (section === 'status') return statusRow(raw);
 		if (section === 'ip') return ipRow(line);
-		if (section === 'description') return descriptionRow(line);
-		if (section === 'brief') return briefRow(line);
+		if (section === 'description') return descriptionRow(raw, line);
+		if (section === 'brief') return briefRow(raw, line);
 
 		const brief = line.match(IPV6_BRIEF);
 		if (brief) {
@@ -777,5 +789,5 @@ export function readShow(text: string): Reading {
 	endRoute();
 	if (pager) (routes as ShowTable | null)?.facts.push({ kind: 'cut', run, line: at });
 	dropReruns();
-	return { tables: [...tables.values()], runs, read };
+	return { tables: [...tables.values()], runs, read, texts };
 }

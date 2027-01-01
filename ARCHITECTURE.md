@@ -1050,8 +1050,8 @@ tunnels, private VLANs, VLAN mapping, service instances, VXLAN, double VLAN tags
 - **Runs:** in the browser, in a Web Worker
 - **Logic:** `src/lib/sanitize/`; tests in `tests/sanitize.test.ts` and
   `tests/sanitize-secrets.test.ts`. The result is drawn in `src/ui/sanitize/result.ts`
-- **What it does:** takes the secrets out of an IOS-XE or NX-OS configuration and replaces its names,
-  addresses and texts, so that it can be shared and still be followed.
+- **What it does:** takes the secrets out of an IOS-XE or NX-OS configuration or `show` output and replaces
+  its names, addresses and texts, so that it can be shared and still be followed.
 
 **How it works.**
 
@@ -1076,13 +1076,20 @@ tunnels, private VLANs, VLAN mapping, service instances, VXLAN, double VLAN tags
    no rule knows. `COMMAND_STARTS` finds a command inside another line (a script, a log message, the
    output of grep), and the rules read it from there. Each word left must then be a command word
    (`vocabulary.ts`), a number, a mask or an interface name, or it is replaced and listed.
-5. **A second look.** The output is searched once more for every secret and name found, in case one
+5. **Show output** (`show.ts`). `readShow` of the compare tool says which lines are in a table it knows, and
+   the detail of a BGP prefix and an OSPF database are found by their headings. On those lines only, the
+   words the device prints stay; names, addresses, AS numbers and the owner's text are found by their place.
+   The next column keeps its place where the replacement leaves room. A command whose output is not known
+   is listed.
+6. **A second look.** The output is searched once more for every secret and name found, in case one
    stands inside a kept description. One that is also a command word or a number is only listed.
-6. **Results.** The list of what to check, then the output with each replaced part marked. A word the
+7. **Results.** The list of what to check, then the output with each replaced part marked. A word the
    visitor chooses to keep is kept for that paste only.
 
 **How it is tested.** `tests/sanitize-secrets.test.ts` plants six kinds of secret, among them command
 words and plain numbers, in about 280 forms of command, and none may be in the output.
+`tests/sanitize-show.test.ts` sanitizes every sample of show output and checks that the compare tool, the route
+lookup, the best-path explainer and the OSPF explainer read the same in it as in the original.
 `tests/sanitize.test.ts` checks that random addresses share as many leading bits as before, that nothing
 of the owner is left in the samples, and that the reference audit finds the same faults in the output as
 in the configuration.
@@ -1704,8 +1711,9 @@ cannot read it), and the port-43 WHOIS protocol, which a browser cannot speak.
 **How it is tested.** `tests/x509.test.ts` uses the sample certificates in `tests/fixtures/`: a
 root, an intermediate, a leaf, an expired one and CSRs.
 
-**Not covered.** Signatures are not verified cryptographically; the chain is matched by names and
-key identifiers. Revocation (CRL, OCSP) is not checked, as that would mean contacting the CA.
+**Not covered.** The chain is ordered by names and key identifiers; then each signature is verified with
+the browser’s own crypto (`verifySignature`), or “Not checked” for a key or algorithm the browser does not
+offer. Whether a root is one that browsers trust is not checked. Revocation (CRL, OCSP) is not checked, as that would mean contacting the CA.
 
 #### Email header analyzer
 

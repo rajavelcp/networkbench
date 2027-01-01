@@ -1430,6 +1430,11 @@ These apply to prose on the site: page intros, tool descriptions, explanations.
 - Replacements are random and not kept, so there is no table to turn the output back.
 - Public IPv4 addresses go to 240.0.0.0/4, not to the documentation blocks: three /24s cannot hold a
   network's subnets apart.
+- Show output (2027-01-01, Rajavel's choice): the words a device prints stay only on a line the site's own
+  readers know (`src/lib/sanitize/show.ts`), never in the whole paste: "Idle" is a state in a BGP summary and
+  may be a user name in a configuration. Do not add them to `vocabulary.ts`. A format added to
+  `tests/show-samples.ts` has to come out of the sanitizer readable, with no word listed as unknown; a test
+  holds that. Every place for an AS number or a name in a new format needs its own pattern there.
 - The words a visitor keeps or hides are never stored or put in the address bar.
 - It is not in "Open this configuration in": those tools read a configuration, this one is for giving
   it away.

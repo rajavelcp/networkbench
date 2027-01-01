@@ -7,12 +7,15 @@
 // interface name. Everything else is replaced, and what no rule accounts for is listed for the visitor
 // to check. What can still get through is a number, or a secret that is itself a command word, in a
 // command no rule knows; the page says so, and never calls the output safe.
+//
+// Show output that the site's other tools read keeps the words the device prints (show.ts).
 import { type Kind, namesIn } from '../config/references';
 import { parseTree } from '../config/tree';
 import { parseAddress } from '../ip';
 import { otherVendor } from '../vendor';
 import { AddressMap, isMask, maskLength } from './addresses';
 import { COMMAND_STARTS, HSRP_KEY, KEY_WORDS, LABELLED, LAST_RESORT, NO_SECRET, NTP_KEY_ID, SECRET_RULES, SECTION_KEY } from './secrets';
+import { type ShowLine, readShowText } from './show';
 import { VOCABULARY } from './vocabulary';
 
 export const REMOVED = '<removed>';
@@ -205,6 +208,11 @@ const readable = (source: string) =>
 const LAST_KEY = /\skey\s+(?!chain\b|\d{1,3}$)(?<s>\S.*)$/di;
 const KEY_COMMANDS = /^(?:crypto|ssh|key|show|clear|debug|match|collect|flow|feature|s?ntp|mka|cts|aaa|ip\s+ssh)\b/i;
 
+// What show output is made of besides words: ages, the parts of a transceiver's name, a sequence number.
+const SHOW_VALUE = /^(?:(?:\d+[ywdhms])+|\d+(?:\.\d+)?[kmgt]?|a-(?:full|half|\d+g?)|\d+g?base-?[a-z]{1,4}\d{0,2}|(?:sfp|qsfp|sfp28|qsfp28|cfp2?)-\w+(?:-[a-z]{1,4}\d{0,2})*|(?:0x)?8[0-9a-f]{7}|0x[0-9a-f]{1,8})$/i;
+// A routing process as NX-OS names it: ospf-1, bgp-65000.
+const SHOW_SOURCE = /^(ospf|ospfv3|eigrp|isis|rip|bgp|hmm|am|static)-(\S+)$/;
+
 // How many double quotes stand between two places of a line.
 const quotesIn = (tokens: Token[], from: number, to: number) => tokens.reduce((n, t) => n + [...t.text].filter((c, i) => c === '"' && t.at + i >= from && t.at + i < to).length, 0);
 // An identifier in hexadecimal, which may hold an address: "client-identifier 0100.1122", "option 43 hex 0104".
@@ -233,6 +241,9 @@ export class Sanitizer {
 	run(source: string, options: Options): Sanitized {
 		const text = readable(source);
 		const raw = text.split('\n');
+		const show = readShowText(text);
+		// A line of show output holds no command, so the rules for commands pass over it.
+		const inTable = (i: number) => show.lines.has(i + 1) && !show.lines.get(i + 1)!.command;
 		const keep = new Set(options.keep);
 		// The same address or mask stands on many lines, and is read once.
 		const parsedOnce = new Map<string, ReturnType<typeof parseAddress>>();
@@ -276,6 +287,8 @@ export class Sanitizer {
 			if (aliases.has(word)) namedAt.set(line, (namedAt.get(line) ?? new Set()).add(word));
 		};
 		raw.forEach((line, i) => {
+			for (const [word, prefix] of show.lines.get(i + 1)?.names ?? []) addName(i, word, prefix);
+			if (inTable(i)) return;
 			const { device, command } = beforeCommand(line.trim());
 			if (device) addName(i, device, 'device');
 			for (const [pattern, prefix] of NAME_RULES) {
@@ -283,8 +296,9 @@ export class Sanitizer {
 				if (found) addName(i, bare(found), prefix);
 			}
 		});
-		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l) => l.replace(DIFF_SIGN, (sign) => sign.replace(/\S/g, ''))).join('\n')))) if (!/[.:]/.test(word) || !parse(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+		for (const { kind, name: word, line } of namesIn(parseTree(raw.map((l, i) => (inTable(i) ? '' : l).replace(DIFF_SIGN, (sign) => sign.replace(/\S/g, ''))).join('\n')))) if (!/[.:]/.test(word) || !parse(word)) addName(line - 1, bare(word), KIND_ALIAS[kind] ?? kind.toUpperCase().replace(/[^A-Z0-9]/g, ''));
 		raw.forEach((line, i) => {
+			if (inTable(i)) return;
 			const found = ANY_NAME.exec(beforeCommand(line.trim()).command)?.groups?.n;
 			if (found && !INTERFACE.test(bare(found))) addName(i, bare(found), 'NAME');
 		});
@@ -294,7 +308,7 @@ export class Sanitizer {
 		const found = new Set<string>();
 		const starts = new Set<string>();
 		const starts2 = new Set<string>();
-		const networks = new Map<string, number>();
+		const networks = new Map(show.networks);
 		for (const line of raw)
 			for (const m of line.matchAll(ADDRESS)) {
 				if (isMask(m[0])) continue;
@@ -383,6 +397,11 @@ export class Sanitizer {
 		// Public AS numbers named as such somewhere: "3356:100" is one of theirs on any line.
 		const knownAs = new Set<string>();
 		for (const line of raw) for (const m of line.matchAll(AS_POSITION)) if (asn(m[1]) !== m[1]) knownAs.add(m[1]);
+		for (const [n, { as }] of show.lines)
+			for (const [from, to] of as) {
+				const number = raw[n - 1].slice(from, to);
+				if (asn(number) !== number) knownAs.add(number);
+			}
 		// IS-IS system IDs, which are often made from an address or a MAC address.
 		const systems = new Map<string, string>();
 		const system = (id: string) => {
@@ -452,6 +471,69 @@ export class Sanitizer {
 			});
 		};
 
+		// One word of a line of show output: what the device prints stays, and an address or a name in it
+		// is replaced. False when a part of it is none of these.
+		const readShowWord = (token: Token, { words, names: own, hexAddress, communities }: ShowLine): boolean => {
+			let change: Change | undefined;
+			let plain = true;
+			const as = (number: string) => {
+				const to = asn(number);
+				if (to !== number) change = 'address';
+				return to;
+			};
+			const isOwn = (word: string) => aliases.has(word) && own.some(([name]) => name === word);
+			const alias = (word: string) => {
+				if (!options.names) return word;
+				change = 'name';
+				return aliases.get(word)!;
+			};
+			const part = (word: string): string => {
+				if (isOwn(word)) return alias(word);
+				const source = SHOW_SOURCE.exec(word);
+				if (source) return `${source[1]}-${/^\d+(?:\.\d+)?$/.test(source[2]) ? (source[1] === 'bgp' ? as(source[2]) : source[2]) : isOwn(source[2]) ? alias(source[2]) : part(source[2])}`;
+				if (hexAddress && /^0x[0-9a-f]{7,8}$/i.test(word)) {
+					if (!options.addresses) return word;
+					change = 'address';
+					const value = BigInt(word);
+					const dotted = [24n, 16n, 8n, 0n].map((shift) => (value >> shift) & 255n).join('.');
+					return `0x${parseAddress(this.addresses.map(dotted))!.value.toString(16)}`;
+				}
+				if (words.has(word) || VOCABULARY.has(word) || INTERFACE.test(word) || BUILT_IN.test(word) || SHOW_VALUE.test(word) || NUMBER.test(word) || (aliases.has(word) && !options.names)) return word;
+				if (aliases.has(word)) return alias(word);
+				plain = false;
+				return word;
+			};
+			const pieces = (text: string) =>
+				(communities ? text.replace(/(?<![\d.]|[\d\]]:)(\d+(?:\.\d+)?)(?=:[\d])/g, (number) => as(number)) : text)
+					// The colons of a MAC address are no marks between words.
+					.split(/([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?![\w.:])/i)
+					.map((each, i) => {
+						if (i % 2 === 0) return each.replace(/[^\s()[\]{}"',;:%<>/*=|#&+@]+/g, (word) => part(word));
+						if (!options.addresses) return each;
+						change = 'address';
+						return mac(each);
+					})
+					.join('');
+			let at = 0;
+			let out = '';
+			// "3356:1:10.0.0.0/8" and "RT:10.0.0.1:5": an address behind a colon that is not an IPv6 one.
+			const whole = [...token.text.matchAll(ADDRESS)].filter((m) => parse(m[0].split('/')[0]));
+			for (const m of whole.length ? whole : token.text.matchAll(/(?<=[:[])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)(?:\/\d{1,2}(?!\d))?/g)) {
+				if (!parse(m[0].split('/')[0])) continue;
+				const mapped = options.addresses ? mapAddresses(m[0], tokensOf(token.text.slice(m.index + m[0].length)).map((t) => t.text)) : m[0];
+				if (mapped !== m[0]) change = 'address';
+				out += pieces(token.text.slice(at, m.index)) + mapped;
+				at = m.index + m[0].length;
+			}
+			out += pieces(token.text.slice(at));
+			if (!plain) return false;
+			if (out !== token.text && change) {
+				Object.assign(token, { out, change });
+				if (change === 'address') counts.addresses++;
+			}
+			return true;
+		};
+
 		// One word that no rule has accounted for.
 		const readWord = (token: Token, i: number, tokens: Token[], line: number, freeText: boolean) => {
 			const [, head, word, tail] = EDGES.exec(token.text)!;
@@ -498,7 +580,7 @@ export class Sanitizer {
 				if (!options.addresses || rest === ' ' && isMask(word)) return;
 				if (!word.includes('\\')) return put(mapped, 'address');
 			} else if (!isIdentifier(tokens, i) && ((NUMBER.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)) || HEX.test(word) || PUNCTUATION.test(word) || (EXPRESSION.test(word) && !QUAD.test(word) && !DOTTED_HEX.test(word)))) return options.addresses ? put(mapParts(word), 'address') : undefined;
-			if (VOCABULARY.has(word) || (i === 0 && VOCABULARY.has(word.toLowerCase())) || INTERFACE.test(word) || ENCAPSULATION.test(word) || BUILT_IN.test(word) || isImage(word) || (MODEL.test(word) && BEFORE_MODEL.test(tokens[i - 1]?.text))) return;
+			if (VOCABULARY.has(word) || show.lines.get(line + 1)?.words.has(word) || (i === 0 && VOCABULARY.has(word.toLowerCase())) || INTERFACE.test(word) || ENCAPSULATION.test(word) || BUILT_IN.test(word) || isImage(word) || (MODEL.test(word) && BEFORE_MODEL.test(tokens[i - 1]?.text))) return;
 			// "10,Vlan20" and other lists of what may stay.
 			if (/^[\w./-]+(,[\w./-]+)+$/.test(word) && word.split(',').every((part) => NUMBER.test(part) || INTERFACE.test(part) || VOCABULARY.has(part))) return;
 			if (freeText && !options.text) return;
@@ -527,9 +609,13 @@ export class Sanitizer {
 			return !!first;
 		};
 
-		const write = (line: number, indent: string, body: string, tokens: Token[]) => {
+		// In the columns of show output the next word keeps its place where the replacement leaves room.
+		const write = (line: number, indent: string, body: string, tokens: Token[], columns = false) => {
 			const pieces: Piece[] = indent ? [[indent]] : [];
 			let at = 0;
+			// How far the line has been written, and whether the owner's text was last taken out of it.
+			let column = 0;
+			let shortened = false;
 			const plain = (s: string) => {
 				if (!s) return;
 				const last = pieces.at(-1);
@@ -537,7 +623,13 @@ export class Sanitizer {
 				else pieces.push([s]);
 			};
 			for (const token of tokens) {
-				if (token.out !== '') plain(body.slice(at, token.at));
+				let gap = token.out === '' ? '' : body.slice(at, token.at);
+				if (columns && at && (gap.length > 1 || (gap && shortened))) gap = ' '.repeat(Math.max(1, token.at - column));
+				plain(gap);
+				if (token.out !== '') {
+					column += gap.length + (token.out ?? token.text).length;
+					shortened = token.change === 'text';
+				}
 				if (token.out === undefined) plain(token.text);
 				else if (token.out) pieces.push([token.out, token.change]);
 				at = token.at + token.text.length;
@@ -573,6 +665,46 @@ export class Sanitizer {
 				}
 				return tokens;
 			};
+
+			const shown = show.lines.get(i + 1);
+			if (shown && !shown.command) {
+				const tokens = tokensOf(trimmed);
+				if (shown.text) {
+					const [from, to] = shown.text.map((at) => at - indent.length);
+					const text = trimmed.slice(from, to);
+					if (options.text) {
+						hide(tokens, from, to, 'text');
+						counts.texts++;
+					} else {
+						const found = LAST_RESORT.exec(text)?.indices?.groups?.s;
+						if (found && hide(tokens, from + found[0], to, 'secret')) {
+							secret(text.slice(found[0]), i);
+							checks.push({ kind: 'secret', lines: [i + 1], message: 'This text has a word such as “password”, so everything after that word was removed.' });
+						}
+						for (const token of tokens) if (!token.done && token.at >= from && token.at < to) {
+							readWord(token, 1, tokens, i, true);
+							token.done = true;
+						}
+					}
+				}
+				for (const [from, to] of shown.as) {
+					const token = tokens.find((t) => !t.done && t.at <= from - indent.length && t.at + t.text.length >= to - indent.length);
+					const number = rawLine.slice(from, to);
+					if (!token || asn(number) === number) continue;
+					// Two numbers can stand in one word of a set: {3356,174}.
+					const at = (token.out ?? token.text).search(new RegExp(`(?<![\\d.])${number.replace('.', '\\.')}(?![\\d.]*\\d)`));
+					if (at < 0) continue;
+					const now = token.out ?? token.text;
+					Object.assign(token, { out: now.slice(0, at) + asn(number) + now.slice(at + number.length), change: 'address' });
+					counts.addresses++;
+				}
+				tokens.forEach((token, n) => {
+					if (token.done || token.out !== undefined || readShowWord(token, shown)) return;
+					readWord(token, n, tokens, i, false);
+				});
+				write(i, indent, trimmed, tokens, true);
+				continue;
+			}
 
 			// Blocks: a banner, a certificate, a public key.
 			const banner = /^((?:(?:no|default|do)\s+)?(?:banner\s+(?!\^C)\S+\s+|banner\s+(?=\^C)|aaa\s+authentication\s+(?:banner|fail-message)\s+|(?:vacant|refuse|busy)-message\s+|menu\s+\S+\s+(?:title|prompt)\s+|(?:.*\s)?(?:login-string|auth-proxy-banner\s+(?:http|ftp|telnet))\s+|(?!.*character\b).*\s(?=(?:\^C|\x03))))(\^C|\S)(.*)$/i.exec(body);
@@ -754,6 +886,8 @@ export class Sanitizer {
 			});
 			write(i, indent, trimmed, tokens);
 		}
+
+		for (const { line } of show.unknown) checks.push({ kind: 'block', lines: [line], message: 'The tool does not know the output of this command, so most of its words were replaced.' });
 
 		this.secondLook(out, { secrets, aliases, options, checks, counts });
 
