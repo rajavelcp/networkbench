@@ -195,6 +195,10 @@ export const FAN = 8;
 // The most links a neighbor may have on that side for it, such as a leaf's to its spines: every
 // other one's costs then stand clear of the next's.
 const BRANCHES = 5;
+// How much farther apart two columns move the first time a cost between them finds no free place
+// (each time after that a little more), and how many times at most.
+const SPREAD = 28;
+const SPREADS = 20;
 // Paths written out for a chosen route; equal-cost paths can multiply.
 export const MAX_PATHS = 8;
 
@@ -657,11 +661,20 @@ function bend(points: Point[]): Point[] {
 	return out;
 }
 
+// The columns whose inner links are brackets, and how much farther each stands from the next.
+interface Room {
+	brackets: Set<number>;
+	spread: Map<number, number>;
+	tries: number;
+}
+
 // Columns by the number of links from the root in the tree, rows ordered by their parents' rows;
 // what the tree does not reach goes in a last column. The boxes stay where the area as pasted puts
 // them (`placed`), so nothing moves when the what-if takes something away; what is drawn on them,
-// the tree, the costs and what is reached, is the area after it (`result`, `afterDb`).
-function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResult, result: SpfResult, onPath: Set<string>, afterDb: D): GraphLayout {
+// the tree, the costs and what is reached, is the area after it (`result`, `afterDb`). When a cost
+// finds no free place, the area is laid out again with more room there (`room`): the links within
+// that column as brackets (`brackets`), then, if need be, the columns farther apart (`spread`).
+function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResult, result: SpfResult, onPath: Set<string>, afterDb: D, room: Room = { brackets: new Set(), spread: new Map(), tries: 0 }): GraphLayout {
 	const reached = new Map<string, Reached>(result.tree.map((t) => [t.key, t]));
 	const first = new Map<string, Reached>(placed.tree.map((t) => [t.key, t]));
 	const depth = new Map<string, number>();
@@ -749,7 +762,7 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 		const f = (k: 'x' | 'y') => u * u * u * p0[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t * t * t * p3[k];
 		return { x: Math.round(f('x')), y: Math.round(f('y')) };
 	};
-	let bulge = false;
+	let bulge = 0;
 	const links = [...pairs.values()].map(({ key, a, b, slot, costs, back }) => {
 		const [left, right, swap] = depth.get(a)! <= depth.get(b)! ? [a, b, false] : [b, a, true];
 		return { key, a, b, slot, left, right, swap, costs, back, from: depth.get(left)!, to: depth.get(right)! };
@@ -811,32 +824,6 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 			}
 	}
 
-	// The lines that run up or down beside the boxes, each on a track of its own: from the boxes
-	// outward, the links to the lanes, highest first, then one for each hub. The columns move
-	// apart to leave the room between them to the costs.
-	const tracks = new Map<string, number>();
-	const used = new Map<string, number>();
-	const track = (key: string, side: Side, line: string) => {
-		const k = `${key} ${side} ${line}`;
-		const beside = `${depth.get(key)} ${side}`;
-		if (tracks.has(k)) return;
-		used.set(beside, (used.get(beside) ?? 0) + 1);
-		tracks.set(k, used.get(beside)!);
-	};
-	for (const [i] of [...lanes].sort(([i, p], [j, q]) => q - p || i - j)) {
-		if (!isTop(links[i].left)) track(links[i].left, 'right', `${i}`);
-		if (!isTop(links[i].right)) track(links[i].right, 'left', `${i}`);
-	}
-	for (const [i, end] of hubEnd) track(end === 0 ? links[i].left : links[i].right, end === 0 ? 'right' : 'left', 'hub');
-	const columnsUsed = Math.max(...depth.values()) + 1;
-	const columnX: number[] = [NODE.margin];
-	for (let c = 1; c < columnsUsed; c++) columnX.push(columnX[c - 1] + w + gap * (apart.has(c - 1) ? 2 : 1) + TRACK * ((used.get(`${c - 1} right`) ?? 0) + (used.get(`${c} left`) ?? 0)));
-	for (const n of nodes) n.x = columnX[depth.get(n.key)!];
-	const trackX = (key: string, side: Side, line: string) => {
-		const n = tracks.get(`${key} ${side} ${line}`)! * TRACK;
-		return side === 'right' ? nodeOf.get(key)!.x + w + n : nodeOf.get(key)!.x - n;
-	};
-
 	// Where each link meets its box: a box spreads the lines on one side along its height, those
 	// to the lanes first, then by where they go, so neither they nor their costs meet.
 	const portY = new Map<string, number>();
@@ -857,6 +844,55 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 			}),
 		);
 	}
+	// The links within a column of `room.brackets`: each leaves its boxes straight, with its cost
+	// beside each box on the link's own line, and runs up or down on the innermost track free
+	// there, the shortest first. Costs on lines close together stand in turn farther along.
+	const costWidth = Math.ceil(digits * NODE.char) + 4;
+	const brackets = new Map<number, number>();
+	const places = new Map<number, number>();
+	const zone = new Map<number, number>();
+	for (const c of room.brackets) {
+		const inner = links.map((l, i) => ({ l, i })).filter(({ l }) => l.from === c && l.to === c);
+		const ends = inner.map(({ l, i }) => ({ i, y: [portY.get(`${i} ${l.left}`)!, portY.get(`${i} ${l.right}`)!].sort((p, q) => p - q) }));
+		ends.sort((p, q) => p.y[1] - p.y[0] - (q.y[1] - q.y[0]) || p.i - q.i);
+		const filled: number[][][] = [];
+		for (const { i, y } of ends) {
+			let n = filled.findIndex((t) => t.every((o) => y[1] + 4 < o[0] || o[1] + 4 < y[0]));
+			if (n < 0) n = filled.push([]) - 1;
+			filled[n].push(y);
+			brackets.set(i, n);
+		}
+		const most = Math.max(...inner.flatMap(({ l }) => [l.left, l.right]).map((key) => beside.get(`${key} right`)!.length));
+		places.set(c, Math.ceil(13 / (NODE.height / (most + 1))));
+		zone.set(c, TRACK + places.get(c)! * costWidth + filled.length * TRACK);
+	}
+
+	// The lines that run up or down beside the boxes, each on a track of its own: from the boxes
+	// outward, the links to the lanes, highest first, then one for each hub. The columns move
+	// apart to leave the room between them to the costs.
+	const tracks = new Map<string, number>();
+	const used = new Map<string, number>();
+	const track = (key: string, side: Side, line: string) => {
+		const k = `${key} ${side} ${line}`;
+		const beside = `${depth.get(key)} ${side}`;
+		if (tracks.has(k)) return;
+		used.set(beside, (used.get(beside) ?? 0) + 1);
+		tracks.set(k, used.get(beside)!);
+	};
+	for (const [i] of [...lanes].sort(([i, p], [j, q]) => q - p || i - j)) {
+		if (!isTop(links[i].left)) track(links[i].left, 'right', `${i}`);
+		if (!isTop(links[i].right)) track(links[i].right, 'left', `${i}`);
+	}
+	for (const [i, end] of hubEnd) track(end === 0 ? links[i].left : links[i].right, end === 0 ? 'right' : 'left', 'hub');
+	const columnsUsed = Math.max(...depth.values()) + 1;
+	const columnX: number[] = [NODE.margin];
+	for (let c = 1; c < columnsUsed; c++) columnX.push(columnX[c - 1] + w + gap * (apart.has(c - 1) ? 2 : 1) + (room.spread.get(c - 1) ?? 0) + (zone.get(c - 1) ?? 0) + TRACK * ((used.get(`${c - 1} right`) ?? 0) + (used.get(`${c} left`) ?? 0)));
+	for (const n of nodes) n.x = columnX[depth.get(n.key)!];
+	const trackX = (key: string, side: Side, line: string) => {
+		const n = tracks.get(`${key} ${side} ${line}`)! * TRACK;
+		return side === 'right' ? nodeOf.get(key)!.x + w + n : nodeOf.get(key)!.x - n;
+	};
+
 	// On top of a box, the links that end there come before those that start there, the higher
 	// lanes outside.
 	const portX = new Map<string, number>();
@@ -891,19 +927,27 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 				...(portX.has(`${i} ${right}`) ? [{ x: end, y: r.y }] : [{ x: end, y: rightY }, { x: r.x, y: rightY }]),
 			]);
 			// Just past the bend at each end.
-			const room = (c: number | null) => BEND + 4 + Math.ceil((String(c ?? '').length * NODE.char) / 2);
-			spots = [{ x: start + room(swap ? costs[1] : costs[0]), y }, { x: end - room(swap ? costs[0] : costs[1]), y }];
+			const past = (c: number | null) => BEND + 4 + Math.ceil((String(c ?? '').length * NODE.char) / 2);
+			spots = [{ x: start + past(swap ? costs[1] : costs[0]), y }, { x: end - past(swap ? costs[0] : costs[1]), y }];
+		} else if (brackets.has(i)) {
+			const start = l.x + w + TRACK * (used.get(`${from} right`) ?? 0) + TRACK / 2;
+			const x = start + places.get(from)! * costWidth + TRACK * (brackets.get(i)! + 1);
+			if (from === columnsUsed - 1) bulge = zone.get(from)!;
+			curve = bend([{ x: l.x + w, y: leftY }, { x, y: leftY }, { x, y: rightY }, { x: l.x + w, y: rightY }]);
+			const spot = (key: string, y: number) => ({ x: Math.round(start + ((portNth.get(`${i} ${key}`)! % places.get(from)!) + 0.5) * costWidth), y });
+			spots = [spot(left, leftY), spot(right, rightY)];
 		} else if (from === to) {
-			bulge = true;
 			const x = l.x + w;
-			curve = [{ x, y: leftY }, { x: x + NODE.columnGap / 2, y: leftY }, { x: x + NODE.columnGap / 2, y: rightY }, { x, y: rightY }];
+			const out = (NODE.columnGap + (room.spread.get(from) ?? 0)) / 2;
+			if (from === columnsUsed - 1) bulge = out;
+			curve = [{ x, y: leftY }, { x: x + out, y: leftY }, { x: x + out, y: rightY }, { x, y: rightY }];
 			spots = [at(curve, ends[0]), at(curve, ends[1])];
 		} else if (hubEnd.has(i)) {
 			const x = hubEnd.get(i) === 0 ? trackX(left, 'right', 'hub') : trackX(right, 'left', 'hub');
 			curve = bend([{ x: l.x + w, y: leftY }, { x, y: leftY }, { x, y: rightY }, { x: r.x, y: rightY }]);
 			// Both costs on the neighbor's own row, between the tracks on either side.
 			const y = hubEnd.get(i) === 0 ? rightY : leftY;
-			const free = [l.x + w + TRACK * (used.get(`${from} right`) ?? 0), r.x - TRACK * (used.get(`${to} left`) ?? 0)];
+			const free = [l.x + w + TRACK * (used.get(`${from} right`) ?? 0) + (zone.get(from) ?? 0), r.x - TRACK * (used.get(`${to} left`) ?? 0)];
 			const nthRow = portNth.get(`${i} ${hubEnd.get(i) === 0 ? right : left}`)!;
 			const [near, far] = !apart.has(from) ? [0.3, 0.7] : nthRow % 2 ? [0.37, 0.87] : [0.13, 0.63];
 			spots = [{ x: Math.round(free[0] + (free[1] - free[0]) * near), y }, { x: Math.round(free[0] + (free[1] - free[0]) * far), y }];
@@ -932,14 +976,16 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 
 	// A cost on a curve that would touch another moves along its own half of the curve to the
 	// nearest free place; those on straight lines have theirs already. Links within a column go
-	// first, as their short curves have the fewest places.
+	// first, as their short curves have the fewest places. Where there is none, the area is laid out
+	// again with more room.
 	type Cost = Point & { half: number };
 	const costAt = (p: Point, cost: number | null): Cost => ({ ...p, half: (String(cost).length * NODE.char) / 2 });
 	const touches = (p: Cost, q: Cost) => Math.abs(p.x - q.x) < p.half + q.half + 2 && Math.abs(p.y - q.y) < 12;
-	const curved = (i: number) => !lanes.has(i) && !hubEnd.has(i);
+	const curved = (i: number) => !lanes.has(i) && !hubEnd.has(i) && !brackets.has(i);
 	const taken = edges.flatMap((e, i) => (curved(i) ? [] : e.labels.flatMap((p, k) => (p ? [costAt(p, e.costs[k])] : []))));
 	const within = (i: number) => links[i].from === links[i].to;
 	const order = edges.map((_, i) => i).filter(curved).sort((i, j) => Number(within(j)) - Number(within(i)) || i - j);
+	const stuck = new Set<number>();
 	for (const i of order) {
 		const e = edges[i];
 		const from = nodeOf.get(e.from)!.x + w;
@@ -947,17 +993,26 @@ function layout<D extends AreaLsas>(adapter: Adapter<D>, db: D, placed: SpfResul
 		for (const k of [0, 1] as const) {
 			const spot = e.labels[k];
 			if (!spot) continue;
-			const places = Array.from({ length: 41 }, (_, n) => at(e.curve, k === 0 ? 0.08 + n * 0.01 : 0.92 - n * 0.01))
+			const along = Array.from({ length: 41 }, (_, n) => at(e.curve, k === 0 ? 0.08 + n * 0.01 : 0.92 - n * 0.01))
 				.sort((p, q) => Math.hypot(p.x - spot.x, p.y - spot.y) - Math.hypot(q.x - spot.x, q.y - spot.y))
 				.map((p) => costAt(p, e.costs[k]))
 				.filter((p) => p.x - p.half > from && p.x + p.half < to);
-			const free = [costAt(spot, e.costs[k]), ...places].find((p) => !taken.some((q) => touches(p, q)));
+			const free = [costAt(spot, e.costs[k]), ...along].find((p) => !taken.some((q) => touches(p, q)));
 			if (free) e.labels[k] = { x: free.x, y: free.y };
+			else stuck.add(links[i].from);
 			taken.push(free ?? costAt(spot, e.costs[k]));
 		}
 	}
+	if (stuck.size && room.tries < SPREADS) {
+		const more: Room = { brackets: new Set(room.brackets), spread: new Map(room.spread), tries: room.tries + 1 };
+		for (const c of stuck) {
+			if (!room.brackets.has(c) && links.some((l) => l.from === c && l.to === c)) more.brackets.add(c);
+			else more.spread.set(c, Math.round((room.spread.get(c) ?? 0) * 1.25) + SPREAD);
+		}
+		return layout(adapter, db, placed, result, onPath, afterDb, more);
+	}
 	return {
-		width: columnX[columnsUsed - 1] + w + NODE.margin + (bulge ? NODE.columnGap / 2 : 0),
+		width: columnX[columnsUsed - 1] + w + NODE.margin + bulge,
 		height: band + NODE.margin * 2 + tallest * NODE.height + (tallest - 1) * NODE.rowGap,
 		nodeWidth: w,
 		nodes,
